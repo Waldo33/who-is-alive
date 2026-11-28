@@ -34,7 +34,7 @@ export interface ShopItem {
 export const SHOP_ITEMS: ShopItem[] = [
   { id: 'kotBanan', stars: 79, was: 129, isNew: true },
   // «Огнетушка»: всё горит, а он по сценарию (идея владельца 28.11.2026 по мему про спокойствие среди пожара)
-  { id: 'extinguisher', stars: 49, was: 79, isNew: true, sale: { stars: 39, until: '2026-11-29T21:00:00Z' } },
+  { id: 'extinguisher', stars: 99, was: 149, isNew: true, sale: { stars: 39, until: '2026-11-29T21:00:00Z' } },
   // «темпераменты» к Кот-банану (меланхолику): флегматик, холерик, сангвиник
   { id: 'capybara', stars: 79, was: 129, isNew: true },
   { id: 'goose', stars: 79, was: 129, isNew: true },
