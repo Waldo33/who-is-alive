@@ -2,7 +2,7 @@
 
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
-import { DICTS, SHOP_ITEMS, STICKER_LIST, earnOnly, fmt, isEffect, isSkin, shopItem } from '@kto/game-core';
+import { DICTS, SHOP_ITEMS, STICKER_LIST, earnOnly, fmt, isEffect, isSkin, saleLeft, shopItem, wasOf } from '@kto/game-core';
 import type { Lang, ShopItemId } from '@kto/game-core';
 import { track } from '@/lib/analytics';
 import { TG_APP } from '@/lib/env';
@@ -18,6 +18,11 @@ import { CARD_H, CARD_W, buyLabel, drawCard, itemIcon, starsIcon } from '@/game/
 /** Скины гардероба. */
 const SKINS = SHOP_ITEMS.filter((x) => !x.effect);
 /** Пустые места под будущие скины в ленте (эффектов в гардеробе нет — решение владельца 28.11.2026, они в стикерпаке). */
+/** Таймер скидки: «23:59:12». */
+const clock = (ms: number): string => {
+  const s = Math.ceil(ms / 1000);
+  return [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60].map((n) => String(n).padStart(2, '0')).join(':');
+};
 const SOON_SLOTS = Math.max(3, 6 - SKINS.length);
 // оплата прошла, набор ещё не записан: помним на телефоне, ждём до PAID_KEEP_MS, после PAID_LATE_MS — подсказка про поддержку
 const PAID_KEY = 'kto:paid';
@@ -44,6 +49,15 @@ export default function WardrobeClient({ embedded = false }: { embedded?: boolea
   const router = useRouter();
   const prOn = usePremiereOn();
   const [ITEM, setItem] = useState<ShopItemId>(SKINS[0].id);
+  // часы для таймера скидки: тикают раз в секунду, только пока у выбранной вещи идёт скидка
+  const [now, setNow] = useState(0);
+  const onSale = !!shopItem(ITEM)?.sale;
+  useEffect(() => {
+    setNow(Date.now());
+    if (!onSale) return;
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [onSale]);
   const [icons, setIcons] = useState<Record<string, string>>({});
   const [lang, setLang] = useState<Lang>('ru');
   const t = DICTS[lang].shop;
@@ -292,7 +306,8 @@ export default function WardrobeClient({ embedded = false }: { embedded?: boolea
   const packLink = st?.pack ?? null;
 
   const bot = TG_APP ? `https://t.me/${TG_APP.split('/')[0]}` : 'https://t.me/be_nobody_bot';
-  const was = shopItem(ITEM)?.was;
+  const was = wasOf(shopItem(ITEM), now);
+  const sale = saleLeft(shopItem(ITEM), now);
   const byOwned = (a: (typeof SHOP_ITEMS)[number], b: (typeof SHOP_ITEMS)[number]) => Number(!!st?.items.includes(b.id)) - Number(!!st?.items.includes(a.id));
   // только скины: купленные первыми, потом новые; за ними — пустые места под будущие.
   // Снеговик («Новогодняя премьера») не продаётся: в ленте — пока идёт премьера или если уже получен
@@ -322,6 +337,12 @@ export default function WardrobeClient({ embedded = false }: { embedded?: boolea
           <div className="daily-stage" style={{ width: (CARD_W * scale) / (globalThis.devicePixelRatio || 1), height: (CARD_H * scale) / (globalThis.devicePixelRatio || 1), visibility: scale && known ? 'visible' : 'hidden' }}>
             <canvas ref={canvasRef} className="daily-canvas" style={{ width: '100%', height: '100%' }} />
             {/* подсказка — поверх витрины, а не строкой под кнопкой: иначе поле сжимается и карточка прыгает */}
+            {/* скидка до срока — таймер в углу витрины (не строкой: витрина не должна прыгать) */}
+            {sale > 0 && !owned && (
+              <p className="wardrobe-sale" role="timer">
+                {fmt(t.sale, { t: clock(sale) })}
+              </p>
+            )}
             {note && (
               <p className="wardrobe-note" role="status">
                 {note}

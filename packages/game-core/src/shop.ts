@@ -21,6 +21,8 @@ export interface ShopItem {
   stars: number;
   /** Зачёркнутая «старая» цена на витрине. */
   was?: number;
+  /** Скидка до срока: цена `stars` до `until` (ISO), потом сама возвращается обычная; на витрине — таймер. */
+  sale?: { stars: number; until: string };
   /** Ярлык «НОВОЕ» на витрине и точка на ячейке в списке. */
   isNew?: boolean;
   /** Эффект стикеров (не набор): накидывается на любой стикер пака (`fx:<стикер>:<эффект>`, у своих — поле `fx`). */
@@ -32,7 +34,7 @@ export interface ShopItem {
 export const SHOP_ITEMS: ShopItem[] = [
   { id: 'kotBanan', stars: 79, was: 129, isNew: true },
   // «Огнетушка»: всё горит, а он по сценарию (идея владельца 28.11.2026 по мему про спокойствие среди пожара)
-  { id: 'extinguisher', stars: 49, was: 79, isNew: true },
+  { id: 'extinguisher', stars: 49, was: 79, isNew: true, sale: { stars: 39, until: '2026-11-29T21:00:00Z' } },
   // «темпераменты» к Кот-банану (меланхолику): флегматик, холерик, сангвиник
   { id: 'capybara', stars: 79, was: 129, isNew: true },
   { id: 'goose', stars: 79, was: 129, isNew: true },
@@ -220,6 +222,24 @@ export const STICKER_LIST: StickerMeta[] = [
 export const RETIRED_STICKERS: Readonly<Record<string, string>> = { notCrying: '😭' };
 
 export const shopItem = (id: unknown): ShopItem | undefined => SHOP_ITEMS.find((x) => x.id === id);
+
+/** Сколько ещё (мс) длится скидка на вещь; 0 — скидки нет или она кончилась. */
+export const saleLeft = (item: { sale?: ShopItem['sale'] } | undefined, now: number): number => {
+  const end = item?.sale ? Date.parse(item.sale.until) : NaN;
+  return end > now ? end - now : 0;
+};
+/** Цена сейчас: со скидкой, пока она идёт. */
+export const priceOf = (item: { stars: number; sale?: ShopItem['sale'] }, now: number): number => (saleLeft(item, now) ? item.sale!.stars : item.stars);
+/** Зачёркнутая цена сейчас: во время скидки — обычная цена, иначе `was`. */
+export const wasOf = (item: ShopItem | undefined, now: number): number | undefined => (item && saleLeft(item, now) ? item.stars : item?.was);
+/** Счёт со скидкой, выставленный до конца скидки, ещё можно оплатить: столько после конца. */
+export const SALE_GRACE_MS = 60 * 60_000;
+/**
+ * Подходит ли сумма оплаты: обычная цена (счёт мог быть выставлен до скидки) или цена скидки, пока она идёт
+ * и ещё `SALE_GRACE_MS` после конца.
+ */
+export const priceOk = (item: { stars: number; sale?: ShopItem['sale'] }, amount: number, now: number): boolean =>
+  amount === item.stars || (!!item.sale && amount === item.sale.stars && saleLeft(item, now - SALE_GRACE_MS) > 0);
 
 /**
  * Проверочная покупка (не набор, на витрине её нет): 1 звезда, ничего не даёт, сразу возвращается кнопкой
