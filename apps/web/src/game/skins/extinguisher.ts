@@ -138,40 +138,29 @@ const HOSE: Record<Exclude<Hose, 'none'>, { core: [number, number][]; tip: [numb
   front: { core: [[9, 1], [10, 2], [11, 3], [12, 4], [12, 5], [12, 6], [12, 7], [12, 8]], tip: [] },
 };
 
-/** Клетки отрезка (Брезенхэм), без первой точки. */
-function line(x0: number, y0: number, x1: number, y1: number): [number, number][] {
-  const out: [number, number][] = [];
-  const dx = Math.abs(x1 - x0);
-  const dy = -Math.abs(y1 - y0);
-  const sx = x0 < x1 ? 1 : -1;
-  const sy = y0 < y1 ? 1 : -1;
-  let err = dx + dy;
-  let x = x0;
-  let y = y0;
-  while (x !== x1 || y !== y1) {
-    const e2 = 2 * err;
-    if (e2 >= dy) {
-      err += dy;
-      x += sx;
-    }
-    if (e2 <= dx) {
-      err += dx;
-      y += sy;
-    }
-    out.push([x, y]);
-  }
-  return out;
-}
-
-// «Слонёнок крутит хоботом»: шланг поднят над головой и описывает круг по часовой вокруг точки SPIN
-const SPIN = { x: 11, y: -5, r: 3 };
-const spinTip = (ph: number): [number, number] => {
-  const a = -Math.PI / 2 + ((ph % 8) * Math.PI) / 4;
-  return [Math.round(SPIN.x + SPIN.r * Math.cos(a)), Math.round(SPIN.y + SPIN.r * Math.sin(a))];
+// «Слонёнок крутит хоботом»: весь шланг вращается вокруг крепления у вентиля по часовой и проходит перед лицом.
+// Кадр: SPIN_N фаз, 0 — наконечник вверх. Круг — эллипс: вправо до края кадра 5 клеток, влево 7, вниз — через лицо.
+export const SPIN_N = 12;
+const PIVOT = { x: 9, y: 1, rxL: 7, rxR: 5, ry: 9 };
+const spinAt = (ph: number, grow = 0): [number, number] => {
+  const a = -Math.PI / 2 + (ph * 2 * Math.PI) / SPIN_N;
+  const cos = Math.cos(a);
+  return [PIVOT.x + ((cos < 0 ? PIVOT.rxL : PIVOT.rxR) + grow) * cos, PIVOT.y + (PIVOT.ry + grow) * Math.sin(a)];
 };
 function spinPath(ph: number): { core: [number, number][]; tip: [number, number][] } {
-  const [tx, ty] = spinTip(ph);
-  const path: [number, number][] = [[9, 1], ...line(9, 1, SPIN.x, SPIN.y), ...line(SPIN.x, SPIN.y, tx, ty)];
+  const [tx, ty] = spinAt(ph);
+  // середина шланга отстаёт от вращения — изгиб, как у хобота
+  const [bx, by] = spinAt(ph - 0.7, -3);
+  const cx = (PIVOT.x + bx) / 2 + (bx - PIVOT.x) * 0.3;
+  const cy = (PIVOT.y + by) / 2 + (by - PIVOT.y) * 0.3;
+  const path: [number, number][] = [];
+  for (let i = 0; i <= 40; i++) {
+    const t = i / 40;
+    const x = Math.round((1 - t) ** 2 * PIVOT.x + 2 * (1 - t) * t * cx + t * t * tx);
+    const y = Math.round((1 - t) ** 2 * PIVOT.y + 2 * (1 - t) * t * cy + t * t * ty);
+    const last = path[path.length - 1];
+    if (!last || last[0] !== x || last[1] !== y) path.push([x, y]);
+  }
   return { core: path.slice(0, -1), tip: path.slice(-1) };
 }
 
@@ -193,7 +182,7 @@ export interface ExOpts {
   foam?: number | null;
   /** Копоть на корпусе (стикер «Норм»). */
   soot?: boolean;
-  /** Крутит шлангом по часовой, как хоботом: фаза 0…7 (0 — наконечник вверх, шаг — 45°). */
+  /** Крутит шлангом по часовой от самого крепления, как хоботом: фаза 0…SPIN_N-1 (0 — наконечник вверх). */
   spin?: number;
   /** Пшик из наконечника (удар в бое с тенью): 1 — есть, 0 — нет. */
   jet?: number;
@@ -261,8 +250,13 @@ export function extinguisherFrame(frame: number, o: ExOpts = {}): HTMLCanvasElem
     }
   }
   for (const [x, y, ch] of core) set(x, y, ch);
+  // контур — по пустому; у крутящегося шланга — и поверх корпуса, иначе сталь теряется на красном
+  const onHose = new Set(core.map(([x, y]) => `${x},${y}`));
   for (const [x, y] of core) {
-    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) if (get(x + dx, y + dy) === '.') set(x + dx, y + dy, 'o');
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+      const v = get(x + dx, y + dy);
+      if (v === '.' || (o.spin !== undefined && v !== undefined && !onHose.has(`${x + dx},${y + dy}`))) set(x + dx, y + dy, 'o');
+    }
   }
   // ноги
   const legs = LEGS[view === 'S' ? 'S' : 'D'][spec.legs];
@@ -298,11 +292,11 @@ export function extinguisherFrame(frame: number, o: ExOpts = {}): HTMLCanvasElem
   }
   if (jet && hose === 'aim') for (const [x, y, ch] of [[14, 10, 'w'], [14, 9, 'm'], [14, 11, 'm']] as const) foam.push([x, y, ch]);
   if (face === 'dizzy' && view === 'D') for (const [x, y, ch] of [[6, -1, 'm'], [7, -2, 'w'], [8, -1, 'm'], [5, -2, 'm'], [9, -3, 'm'], [7, -3, 'm']] as const) foam.push([x + shift, y, ch]);
-  // след от вращения: дуга позади наконечника на чуть большем круге — ближе светлее, дальше тусклее
+  // след от вращения: дуга позади наконечника — ближе светлее, дальше тусклее
   if (o.spin !== undefined)
-    for (let back = 0.35; back <= 1.7; back += 0.15) {
-      const a = -Math.PI / 2 + ((o.spin - back) * Math.PI) / 4;
-      foam.push([Math.round(SPIN.x + (SPIN.r + 1) * Math.cos(a)), Math.round(SPIN.y + (SPIN.r + 1) * Math.sin(a)), back < 1 ? 'w' : 'm']);
+    for (let back = 0.3; back <= 1.6; back += 0.1) {
+      const [x, y] = spinAt(o.spin - back, 1);
+      foam.push([Math.round(x), Math.round(y), back < 0.9 ? 'w' : 'm']);
     }
   for (const [x, y, ch] of foam) if (get(x, y) === '.') set(x, y, ch);
   const { c, g } = canvas(EX_W, EX_H);
