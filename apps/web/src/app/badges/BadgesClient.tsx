@@ -8,6 +8,7 @@ import { track } from '@/lib/analytics';
 import { detectLang } from '@/lib/lang';
 import { bootTelegram, emojiStatusCaps, haptic, inTelegram, linkTelegramOnce, openTelegram, shopCached, shopSignedIn, shopState, setEmojiStatus, tgLink } from '@/lib/telegram';
 import type { ShopState } from '@/lib/telegram';
+import { usePremiereOn } from '@/lib/premiere-on';
 import { TopBar } from '@/ui/TopBarView';
 import { badgeIcon } from '@/game/skins/badges';
 import { SLOT_BADGE_FPS, SLOT_BADGE_MS } from '@/game/skins/badge-slots';
@@ -35,6 +36,7 @@ function BadgeImg({ ic, play }: { ic: Icon; play: boolean }) {
  */
 export default function BadgesClient() {
   const router = useRouter();
+  const prOn = usePremiereOn();
   const [lang, setLang] = useState<Lang>('ru');
   const t = DICTS[lang].shop.badges;
   const [icons, setIcons] = useState<Partial<Record<BadgeId, Icon>>>({});
@@ -143,7 +145,10 @@ export default function BadgesClient() {
         <p className="badges-hint">{note || t.hint}</p>
       )}
       <ul className="badges-list" style={{ visibility: known ? 'visible' : 'hidden' }}>
-        {(list ?? BADGE_IDS.map((id): Badge => ({ id, have: false, n: 0, of: 1, until: null, emoji: null }))).map((b) => {
+        {(list ?? BADGE_IDS.map((id): Badge => ({ id, have: false, n: 0, of: 1, until: null, emoji: null })))
+          // значок «Премьера» (награда «Новогодней премьеры») — в сезон или когда уже получен
+          .filter((b) => (b.id !== 'premiere' && b.id !== 'snowman') || b.have || prOn)
+          .map((b) => {
           const ic = icons[b.id];
           return (
             <li key={b.id} className={b.have ? 'have' : ''}>

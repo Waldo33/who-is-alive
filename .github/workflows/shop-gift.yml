@@ -27,6 +27,9 @@ on:
           - 'gold — эффект Золото'
           - 'ice — эффект Лёд'
           - 'sepia — эффект Сепия'
+          - 'snow — эффект Снегопад'
+          - 'garland — эффект Гирлянда'
+          - 'snowman — скин Снеговик'
 
 permissions:
   contents: read

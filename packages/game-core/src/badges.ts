@@ -9,7 +9,7 @@ import type { SkinId } from './shop';
  *
  * Счёт ведёт игровой сервер по связке «игрок ↔ Telegram» (`tg_stats`); здесь — только правила.
  */
-export type PlayBadgeId = 'onSet' | 'star' | 'director' | 'reel' | 'oscar' | 'jackpot' | 'skulls';
+export type PlayBadgeId = 'onSet' | 'star' | 'director' | 'reel' | 'oscar' | 'jackpot' | 'skulls' | 'premiere';
 export type BadgeId = PlayBadgeId | SkinId;
 
 /** Счётчики игрока Telegram (`tg_stats`). */
@@ -53,7 +53,12 @@ export const PLAY_BADGES: readonly PlayBadge[] = [
   // «Казино» (решение владельца 28.11.2026): значки-слоты, в статусе — анимация барабанов
   { id: 'jackpot', emoji: '🎰', of: 1, count: (s) => s.jackpots },
   { id: 'skulls', emoji: '💀', of: 1, count: (s) => s.skulls },
+  // «Новогодняя премьера» (декабрь 2026): 30 контрамарок — отметка `PREMIERE_BADGE` в учёте гардероба
+  { id: 'premiere', emoji: '🎫', of: 1, count: () => 0 },
 ];
+
+/** Отметка в учёте гардероба: значок «Премьера» выдан (apps/server/src/shop.ts › premiereReward). */
+export const PREMIERE_BADGE = 'pm:badge';
 
 /** Значки с анимацией (видео-эмодзи): блик на звезде, автомат крутит барабаны. Картинки — `skins/badges.ts`, `skins/badge-slots.ts`. */
 export const ANIMATED_BADGES: readonly BadgeId[] = ['star', 'jackpot', 'skulls'];
@@ -78,7 +83,7 @@ export function slotHits(rounds: readonly { reveal: readonly { pid: string; eid:
 }
 
 /** Эмодзи значков скинов (голова скина). */
-export const SKIN_BADGE_EMOJI: Record<SkinId, string> = { kotBanan: '🍌', extinguisher: '🧯' };
+export const SKIN_BADGE_EMOJI: Record<SkinId, string> = { kotBanan: '🍌', extinguisher: '🧯', snowman: '⛄' };
 
 export const BADGE_IDS: readonly BadgeId[] = [...PLAY_BADGES.map((b) => b.id), ...SKINS];
 export const isBadgeId = (x: unknown): x is BadgeId => BADGE_IDS.includes(x as BadgeId);
@@ -101,6 +106,10 @@ export function badgesOf(stats: BadgeStats, items: readonly string[], now: numbe
     if (b.id === 'star') {
       const until = stats.lastWin !== null && now - stats.lastWin < STAR_MS ? stats.lastWin + STAR_MS : null;
       return { id: b.id, have: until !== null, n: until !== null ? 1 : 0, of: 1, until };
+    }
+    if (b.id === 'premiere') {
+      const have = items.includes(PREMIERE_BADGE);
+      return { id: b.id, have, n: have ? 1 : 0, of: 1, until: null };
     }
     const n = Math.min(b.of, Math.max(0, b.count(stats)));
     return { id: b.id, have: n >= b.of, n, of: b.of, until: null };
