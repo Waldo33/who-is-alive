@@ -2,17 +2,18 @@
 
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { DICTS, EFFECTS, LURE_FX, MY_COLORS, MY_FIGS, MY_MAX, MY_POSES, MY_SLOT_EVERY, STICKER_LIST, THEME_RULES, canDrop, earnOnly, fmt, isEffect, myCaption, myTop, rude } from '@kto/game-core';
+import { DICTS, EFFECTS, LURE_FX, MY_COLORS, MY_FIGS, MY_COMMON_POSES, MY_MAX, MY_SLOT_EVERY, STICKER_LIST, THEME_RULES, canDrop, earnOnly, fmt, isEffect, myCaption, myPosesOf, myTop, rude } from '@kto/game-core';
 import type { EffectId, Lang, MyFig, MyPose, MySticker, ShopItemId, StickerId, StickerMeta } from '@kto/game-core';
 import { PAL } from '@kto/assets';
 import { track } from '@/lib/analytics';
 import { detectLang } from '@/lib/lang';
-import { bootTelegram, haptic, inTelegram, linkTelegramOnce, openTelegram, shopClaim, shopMy, shopMyDel, shopFx, shopPick, shopRemind, shopBuy, prefetchInvoice, shopCached, shopSignedIn, shopState, tgLink, premiereOn } from '@/lib/telegram';
+import { bootTelegram, haptic, inTelegram, linkTelegramOnce, openTelegram, shopClaim, shopMy, shopMyDel, shopFx, shopPick, shopRemind, shopBuy, prefetchInvoice, shopCached, shopSignedIn, shopState, tgLink } from '@/lib/telegram';
 import type { ShopState } from '@/lib/telegram';
 import { prepareWebLogin, resumeWebLogin, startWebLogin } from '@/lib/tg-login';
 import type { TgLogin } from '@/lib/tg-login';
+import { usePremiereOn } from '@/lib/premiere-on';
 import { TopBar } from '@/ui/TopBarView';
-import { ST_SIZE, STICKERS, stickerFrame, withCapColor } from '@/game/skins/stickers';
+import { ST_SIZE, STICKERS, stickerFrame, stickerFrames, withCapColor } from '@/game/skins/stickers';
 import type { StickerDef } from '@/game/skins/stickers';
 import { myDef } from '@/game/skins/my-sticker';
 import { holoStrip, withFx } from '@/game/skins/shine';
@@ -46,7 +47,7 @@ interface Draft {
   std: StickerId | null;
   stdColor: number | null;
 }
-const NEW_DRAFT: Draft = { slot: null, fig: 'actor', pose: 'wave', color: 1, caption: '', top: '', fx: null, std: null, stdColor: null };
+const NEW_DRAFT: Draft = { slot: null, fig: 'actor', pose: 'snap', color: 1, caption: '', top: '', fx: null, std: null, stdColor: null };
 
 const png = (c: HTMLCanvasElement) => c.toDataURL('image/png');
 const themeName = (lang: Lang, id: string) => DICTS[lang].themes[THEME_RULES.findIndex((r) => r.id === id)] ?? id;
@@ -62,6 +63,7 @@ const CHANNEL = 'https://t.me/benobody_app';
 
 export default function StickersClient() {
   const router = useRouter();
+  const prOn = usePremiereOn();
   const [lang, setLang] = useState<Lang>('ru');
   const t = DICTS[lang].shop;
   const b = t.build;
@@ -106,14 +108,14 @@ export default function StickersClient() {
   const gridRef = useRef<HTMLDivElement>(null);
   const slotRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const lookRef = useRef<MyLook>({ fig: 'actor', pose: 'wave', color: 1, text: [] });
+  const lookRef = useRef<MyLook>({ fig: 'actor', pose: 'snap', color: 1, text: [] });
   // витрина эффекта: стикер, на котором его показываем
   const fxBaseRef = useRef<Pick<StickerDef, 'draw'>>(STICKERS[0]);
 
   const s = st ?? PREVIEW;
   const open = useMemo(() => new Set(s.open ?? []), [s.open]);
   // стикер «Премьера!» (награда «Новогодней премьеры») виден в сезон или когда уже открыт
-  const list = useMemo(() => STICKER_LIST.filter((m) => m.id !== 'premiere' || open.has(m.id) || premiereOn()), [open]);
+  const list = useMemo(() => STICKER_LIST.filter((m) => m.id !== 'premiere' || open.has(m.id) || prOn), [open, prOn]);
   const off = useMemo(() => new Set(s.off ?? []), [s.off]);
   const my = s.my ?? [];
   const figs = new Set(s.figs ?? ['actor']);
@@ -269,12 +271,12 @@ export default function StickersClient() {
     let raf = 0;
     const loop = (now: number) => {
       raf = requestAnimationFrame(loop);
-      const f = Math.floor((now - t0) / 100) % 20;
+      const def = tab === 'make' ? (stdDefRef.current ?? myDef(lookRef.current)) : withFx(fxBaseRef.current, fxSelRef.current);
+      const f = Math.floor((now - t0) / 100) % stickerFrames(def);
       if (f === last) return;
       last = f;
       g.setTransform(1, 0, 0, 1, 0, 0);
       g.clearRect(0, 0, c.width, c.height);
-      const def = tab === 'make' ? (stdDefRef.current ?? myDef(lookRef.current)) : withFx(fxBaseRef.current, fxSelRef.current);
       g.drawImage(stickerFrame(def, f, lang), 0, 0, c.width, c.height);
     };
     raf = requestAnimationFrame(loop);
@@ -294,7 +296,7 @@ export default function StickersClient() {
     if ('theme' in d) return fmt(b.earn.theme, { theme: themeName(lang, d.theme) });
     return '';
   };
-  const figName = (f: MyFig): string => (f === 'actor' || f === 'kotBanan' ? b.figs[f] : themeName(lang, (MY_FIGS.find((x) => x.id === f) as { theme: string }).theme));
+  const figName = (f: MyFig): string => (f === 'actor' || f === 'kotBanan' || f === 'extinguisher' ? b.figs[f] : themeName(lang, (MY_FIGS.find((x) => x.id === f) as { theme: string }).theme));
 
   const apply = (r: Awaited<ReturnType<typeof shopPick>>): boolean => {
     if (!r) {
@@ -483,7 +485,7 @@ export default function StickersClient() {
   // витрина эффекта — на выбранном открытом стикере, иначе на своём, иначе на первом открытом
   const owns = new Set(st?.effects ?? []);
   // эффекты «Новогодней премьеры» не продаются: на витрине — пока идёт премьера, в строке выбора — только полученные
-  const fxShop = EFFECTS.filter((fx) => !earnOnly(fx) || premiereOn() || owns.has(fx));
+  const fxShop = EFFECTS.filter((fx) => !earnOnly(fx) || prOn || owns.has(fx));
   const fxPickable = EFFECTS.filter((fx) => !earnOnly(fx) || owns.has(fx));
   const fxBase = ((): { def: Pick<StickerDef, 'draw'>; name: string } => {
     if (fxFor?.std) return { def: withCapColor(STICKERS.find((x) => x.id === fxFor.std)!, fxFor.stdColor), name: t.stickers[fxFor.std].join(' ') };
@@ -832,7 +834,8 @@ export default function StickersClient() {
                     onClick={() => {
                       // фигурку набора из гардероба можно примерить до покупки: кнопка станет «Купить …»
                       if (!isOpen && !('item' in f)) return setNote(`${figName(f.id)}: ${fmt(b.locked, { how: figHow(f.id) })}`);
-                      setDraft((d) => ({ ...d, fig: f.id }));
+                      // у каждой фигурки свои жесты: общая поза остаётся, свой жест прошлой фигурки — на первый жест новой
+                      setDraft((d) => ({ ...d, fig: f.id, pose: (MY_COMMON_POSES as readonly MyPose[]).includes(d.pose) ? d.pose : myPosesOf(f.id)[0] }));
                       if (!isOpen) return setNote(`${figName(f.id)}: ${fmt(b.locked, { how: figHow(f.id) })}`);
                       setNote(figName(f.id));
                     }}
@@ -845,7 +848,8 @@ export default function StickersClient() {
               })}
             </div>
             <div className="stickers-row stickers-poses" role="radiogroup" aria-label={b.pose}>
-              {MY_POSES.map((p) => (
+              {/* свои жесты фигурки, потом общие; у старого стикера со снятой позой (Привет, Танец…) — и она, чтобы было видно выбранное */}
+              {[...myPosesOf(draft.fig), ...(myPosesOf(draft.fig).includes(draft.pose) ? [] : [draft.pose])].map((p) => (
                 <button key={p} role="radio" aria-checked={draft.pose === p} className={draft.pose === p ? 'on' : ''} onClick={() => setDraft((d) => ({ ...d, pose: p }))}>
                   {b.poses[p]}
                 </button>

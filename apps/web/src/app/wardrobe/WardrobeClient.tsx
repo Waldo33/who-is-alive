@@ -7,10 +7,11 @@ import type { Lang, ShopItemId } from '@kto/game-core';
 import { track } from '@/lib/analytics';
 import { TG_APP } from '@/lib/env';
 import { detectLang } from '@/lib/lang';
-import { bootTelegram, haptic, inTelegram, linkTelegramOnce, openTelegram, prefetchInvoice, premiereOn, shopBuy, shopCached, shopSignedIn, shopState, shopWear, shopAura, tgLink } from '@/lib/telegram';
+import { bootTelegram, haptic, inTelegram, linkTelegramOnce, openTelegram, prefetchInvoice, shopBuy, shopCached, shopSignedIn, shopState, shopWear, shopAura, tgLink } from '@/lib/telegram';
 import { currentWebLogin, prepareWebLogin, resumeWebLogin, startWebLogin, webLogout } from '@/lib/tg-login';
 import type { TgLogin } from '@/lib/tg-login';
 import type { ShopState } from '@/lib/telegram';
+import { usePremiereOn } from '@/lib/premiere-on';
 import { TopBar } from '@/ui/TopBarView';
 import { CARD_H, CARD_W, buyLabel, drawCard, itemIcon, starsIcon } from '@/game/skins/wardrobe';
 
@@ -44,6 +45,7 @@ function paidSince(item: string): number {
 /** «Гардероб» (/wardrobe, за флагом shop): витрина Кот-банана, покупка за звёзды, стикеры набора — в личный пак игрока. */
 export default function WardrobeClient() {
   const router = useRouter();
+  const prOn = usePremiereOn();
   const [ITEM, setItem] = useState<ShopItemId>(SKINS[0].id);
   const [icons, setIcons] = useState<Record<string, string>>({});
   const [lang, setLang] = useState<Lang>('ru');
@@ -78,8 +80,8 @@ export default function WardrobeClient() {
   // не показываем снова кнопку «Купить», ждём и опрашиваем — и после перезагрузки страницы тоже
   const [paidAt, setPaidAt] = useState(0);
   const waiting = !owned && paidAt > 0;
-  // эффект на витрине — на том, кто ты в игре: в надетом Кот-банане или обычным актёром
-  const skin = isSkin(st?.worn) ? st.worn : undefined;
+  // эффект на витрине — на том, кто ты в игре: в надетом скине или обычным актёром
+  const skin = isSkin(st?.worn) ? st.worn : null;
   const stRef = useRef({ lang, owned, item: ITEM, skin });
   stRef.current = { lang, owned, item: ITEM, skin };
 
@@ -297,7 +299,7 @@ export default function WardrobeClient() {
   const byOwned = (a: (typeof SHOP_ITEMS)[number], b: (typeof SHOP_ITEMS)[number]) => Number(!!st?.items.includes(b.id)) - Number(!!st?.items.includes(a.id));
   // скины, потом эффекты; купленные — первыми
   // вещи «Новогодней премьеры» не продаются: в ленте — пока идёт премьера или если уже получены
-  const shown = (x: (typeof SHOP_ITEMS)[number]) => !x.earn || premiereOn() || !!st?.items.includes(x.id);
+  const shown = (x: (typeof SHOP_ITEMS)[number]) => !x.earn || prOn || !!st?.items.includes(x.id);
   const list = [...[...SKINS].filter(shown).sort((a, b) => byOwned(a, b) || Number(!!b.isNew) - Number(!!a.isNew)), ...[...FXS].filter(shown).sort(byOwned)];
   return (
     <main className="daily wardrobe">

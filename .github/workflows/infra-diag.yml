@@ -1,4 +1,4 @@
-# Диагностика серверов (Европа и Нидерланды): службы, наблюдение, сторож и журналы (без секретов). Запуск — правкой этого файла (27.11 22:30).
+# Диагностика серверов (Европа и Нидерланды): службы, наблюдение, сторож и журналы (без секретов). Запуск — правкой этого файла (28.11 19:30).
 name: infra-diag
 
 on:
@@ -30,6 +30,17 @@ jobs:
       - id: infra
         env: { SERVER_NAME: massovka-infra }
         run: /tmp/py/bin/python infra/game/provision.py
+      - name: Игроки Telegram (28.11) — только чтение
+        env:
+          GAME: ${{ steps.game.outputs.ip }}
+        run: |
+          ssh $SSH_OPTS root@$GAME "sudo -u postgres psql massovka -P pager=off -c \"
+            select (select count(distinct tg_user) from tg_links) as tg_accounts,
+                   (select count(*) from tg_links) as linked_game_users,
+                   (select count(*) filter (where matches > 0) from tg_stats) as played_1plus,
+                   (select count(*) filter (where matches > 0 and updated_at > now() - interval '7 days') from tg_stats) as played_7d,
+                   (select count(distinct tg_user) from tg_links where updated_at > now() - interval '7 days') as linked_7d,
+                   (select count(*) from shop_users) as shop_users\"" || true
       - name: Нидерланды
         env:
           IP: ${{ steps.infra.outputs.ip }}

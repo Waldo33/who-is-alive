@@ -7,6 +7,8 @@ import type { Ctx } from '../pixels';
 import { themeLook } from '../themes';
 import type { Pose } from '../themes/types';
 import { kotBananFrame } from './kot-banan';
+import { extinguisherFrame } from './extinguisher';
+import { drawGesture, hasGesture } from './gestures';
 import { iceFrost, withFx } from './shine';
 import { R, ST_SIZE, actorFrame, orbit, put, say, star } from './stickers';
 import type { StickerDef } from './stickers';
@@ -104,6 +106,7 @@ function jumpFigure(fig: MyFig, t: number): { fr: HTMLCanvasElement; k: number }
     if (ph === 'crouch' || ph === 'land') return { fr: kotBananFrame(F.D, 'D', 0, 2), k: 2 };
     return { fr: kotBananFrame(ph === 'stand' ? F.D : F.DANCE + 3, 'D'), k: 2 };
   }
+  if (fig === 'extinguisher') return { fr: extinguisherFrame(ph === 'stand' || ph === 'crouch' || ph === 'land' ? F.D : F.DANCE + 3), k: 2 };
   const def = MY_FIGS.find((f) => f.id === fig);
   const theme = def && 'theme' in def ? THEME_RULES.findIndex((r) => r.id === def.theme) : -1;
   const j = jumpOf(theme);
@@ -117,6 +120,7 @@ function figure(fig: MyFig, pose: MyPose, t: number): { fr: HTMLCanvasElement; k
   const p = poseFrame(pose, t);
   if (fig === 'actor') return { fr: actorFrame(p.frame), k: 3, dx: p.dx * 3, dy: p.dy * 3, flip: false };
   if (fig === 'kotBanan') return { fr: kotBananFrame(p.frame, 'D'), k: 2, dx: p.dx * 2, dy: p.dy * 2, flip: false };
+  if (fig === 'extinguisher') return { fr: extinguisherFrame(p.frame), k: 2, dx: p.dx * 2, dy: p.dy * 2, flip: false };
   const def = MY_FIGS.find((f) => f.id === fig);
   const theme = def && 'theme' in def ? THEME_RULES.findIndex((r) => r.id === def.theme) : -1;
   if (theme < 0) return { fr: actorFrame(p.frame), k: 3, dx: 0, dy: 0, flip: false };
@@ -135,12 +139,19 @@ export function drawMy(g: Ctx, s: MyLook, t: number): void {
   const head = s.top ?? '';
   // без подписи фигурка ниже и по центру; с двумя строками — выше; строка сверху сдвигает фигурку вниз
   const top = head ? (lines.length === 2 ? 14 : 16) : lines.length === 0 ? 20 : lines.length === 1 ? 12 : 6;
+  const y0 = lines.length === 2 ? 76 : 84;
+  if (hasGesture(s.pose)) {
+    // свой жест фигурки — целая сцена с предметами (skins/gestures.ts), подпись — как у всех
+    drawGesture(g, s.pose, t, { lines: lines.length, head: !!head });
+    lines.forEach((ln, i) => say(g, ln, MID, y0 + i * 10, col));
+    if (head) say(g, head, MID, 2, col);
+    return;
+  }
   const { fr, k, dx, dy, flip } = figure(s.fig, s.pose, t);
   const w = fr.width * k;
   const h = fr.height * k;
   const x = Math.round(MID - w / 2 + dx);
   // «Прыжок»: земля — чуть ниже обычного, насколько пускает подпись снизу; потолок — край или строка сверху
-  const y0 = lines.length === 2 ? 76 : 84;
   const ground = s.pose === 'jump' ? Math.max(top, Math.min(top + 9, (lines.length ? y0 - 7 : ST_SIZE - 3) - h)) : top;
   const lift = s.pose === 'jump' ? Math.round(jumpAt(t).h * Math.min(18, ground - (head ? 12 : 0))) : 0;
   const y = ground + dy - lift;
