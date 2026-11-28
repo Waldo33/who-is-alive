@@ -98,6 +98,17 @@ export function planTasks(p: PlanInput): PlanTask[] {
   return [...tasks.filter((t) => !t.done), ...tasks.filter((t) => t.done)];
 }
 
+/**
+ * Задание «Съёмочного плана», которое откроет закрытый стикер (кнопка у «?» в стикерпаке): стартовый без бесплатного
+ * пака — «Забери бесплатный стикерпак», остальные — их событие матча. null — задания нет (набор надо купить, «сразу»,
+ * награда премьеры).
+ */
+export function planTaskOf(s: StickerMeta, items: readonly string[]): PlanTaskId | null {
+  if (s.set === 'starter' && !items.includes('starter')) return s.lure ? null : 'free';
+  if (!s.earn || (s.set !== 'starter' && s.set !== 'play' && !items.includes(s.set))) return null;
+  return (ORDER as readonly string[]).includes(s.earn) ? (s.earn as PlanTaskId) : null;
+}
+
 /** Награды задания для показа: сначала ещё закрытые (их и надо получить), не больше `max`. */
 export function planShown(t: PlanTask, max = 3): PlanReward[] {
   return [...t.rewards.filter((r) => !r.have), ...t.rewards.filter((r) => r.have)].slice(0, max);
