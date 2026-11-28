@@ -555,77 +555,79 @@ function build(): void {
     note(fx, 40, 16 - ((t + 4) % 8), PAL.yellow);
   }, 2);
 
-  // «Угроза»: как в меме — крупная голова гуся анфас, кухонный нож поперёк клюва, взгляд исподлобья
-  const GOOSE_HEAD = [
-    '......wwwwww......',
-    '....wwwwwwwwww....',
-    '...wwwwwwwwwwww...',
-    '..wkkwwwwwwwwkkw..',
-    '..wwwkkwwwwkkwww..',
-    '..wwwwwkwwkwwwww..',
-    '..wwwkkkwwkkkwww..',
-    '..gwwkkwwwwkkwwg..',
-    '..gwoooooooooowg..',
-    '..goooooooooooog..',
-    '..gOOOOOOOOOOOOg..',
-    '..gwOOOOOOOOOOwg..',
-    '....gwOOOOOOwg....',
-    '......wwwwww......',
-    '......gwwwwg......',
-    '.....gwwwwwwg.....',
-    '....gwwwwwwwwg....',
-    '...ggwwwwwwwwgg...',
-    '..ggwwwwwwwwwwgg..',
-    '.ggwwwwwwwwwwwwgg.',
-    '.ggwwwwwwwwwwwwgg.',
+  // «Угроза»: как в меме — гусь в профиль, кухонный нож поперёк клюва (лезвие вперёд, рукоять у щеки)
+  const GOOSE = [
+    '........wwwww..................',
+    '......wwwwwwwww................',
+    '.....wwwwwwwwwww...............',
+    '.....wwwwkwwwwwww..............',
+    '..ooooowwwwwwwwww..............',
+    'oooooooowwwwwwwww..............',
+    'ooooooooowwwwwwwg..............',
+    'OOOOOOOOwwwwwwwwg..............',
+    '.OOOOOOwwwwwwwwg...............',
+    '......wwwwwwwwg................',
+    '......wwwwwwwwg................',
+    '......wwwwwwwwg................',
+    '......wwwwwwwwwg...........w...',
+    '......wwwwwwwwwwg.........ww...',
+    '.....wwwwwwwwwwwwwg......www...',
+    '.....wwwwwwwwwwwwwwwwwwwwwww...',
+    '....wwwwwwwwwwwwwwwwwwwwwwww...',
+    '....wwwwwwwwwggggggwwwwwwwg....',
+    '....wwwwwwwwwwwwwwggggwwwwg....',
+    '....wwwwwwwwwwwwwwwwwwwwwg.....',
+    '....gwwwwwwwwwwwwwwwwwwwg......',
+    '.....gwwwwwwwwwwwwwwwwwg.......',
+    '......ggwwwwwwwwwwwwwgg........',
+    '........gggggggggggg...........',
+    '..........ff.....ff............',
+    '..........ff.....ff............',
+    '.........fFf....fFf............',
+    '........ffff...ffff............',
   ];
-  const GOOSE_COL: Record<string, string> = { w: PAL.white, g: PAL.mist, k: PAL.ink, o: PAL.orange, O: PAL.clay };
+  const GOOSE_COL: Record<string, string> = { w: PAL.white, g: PAL.mist, k: PAL.ink, o: PAL.orange, O: PAL.clay, f: PAL.orange, F: PAL.clay };
   add('knife', (l) => {
     const { t, ink, fx } = l;
-    const bob = t >= 6 && t % 8 < 4 ? 1 : 0;
-    const hx = 12;
-    const hy = 5 + bob;
-    const rows = (from: number, to: number) => {
-      for (let y = from; y < to; y++)
-        for (let x = 0; x < GOOSE_HEAD[y].length; x++) {
-          const c = GOOSE_COL[GOOSE_HEAD[y][x]];
-          if (c) P(ink, hx + x, hy + y, c, 1, 1);
-        }
-    };
-    rows(0, GOOSE_HEAD.length);
-    // нож поперёк клюва (строки 10–11 головы): слева рукоять, справа широкое лезвие с изгибом к острию
-    const ky = hy + 10;
-    // нож целиком лежит перед головой: рукоять на левой щеке, лезвие уходит вправо за голову
-    // рукоять: чёрная, две заклёпки
-    P(ink, hx - 6, ky, PAL.night, 11, 2);
-    P(ink, hx - 4, ky, PAL.mist, 1, 1);
-    P(ink, hx - 1, ky, PAL.mist, 1, 1);
-    // упор между рукоятью и лезвием
-    P(ink, hx + 5, ky - 1, PAL.steel, 1, 3);
-    // лезвие: прямой обух сверху (строка выше), голубая сталь, светлая кромка снизу; кромка плавно поднимается к острию
-    const x0 = hx + 6;
-    const len = 24;
-    for (let i = 0; i < len; i++) {
-      const x = x0 + i;
-      const belly = i < len - 5 ? 0 : i < len - 2 ? 1 : 2;
-      P(ink, x, ky - 1, PAL.navy, 1, 1);
-      if (belly < 2) P(ink, x, ky, PAL.cyan, 1, 1);
-      if (belly < 1) P(ink, x, ky + 1, PAL.white, 1, 1);
-    }
-    // нож лежит поверх щёк (он перед головой), а клюв зажимает его: верхний клюв
-    // накрывает обух, нижний — кромку, посередине между ними видна сталь
-    const beak = (y: number) => {
-      for (let x = 0; x < GOOSE_HEAD[y].length; x++) {
-        const ch = GOOSE_HEAD[y][x];
-        if (ch === 'o' || ch === 'O') P(ink, hx + x, hy + y, GOOSE_COL[ch], 1, 1);
+    // шаг вразвалку: тело качается на пиксель, лапы переступают
+    const bob = t % 4 < 2 ? 0 : 1;
+    const gx = 15;
+    const gy = 3 + bob;
+    const at = (y: number, only?: string) => {
+      const row = GOOSE[y];
+      for (let x = 0; x < row.length; x++) {
+        const ch = row[x];
+        if (ch === '.' || (only && !only.includes(ch))) continue;
+        P(ink, gx + x, gy + y, GOOSE_COL[ch], 1, 1);
       }
     };
-    for (const y of [8, 9, 11, 12]) beak(y);
-    // блик бежит по лезвию, на острие — вспышка
-    const gl = (t * 2) % (len + 6);
-    if (gl < len - 2) P(fx, x0 + gl, ky, PAL.white, 2, 1);
-    if (gl >= len && gl < len + 3) spark(fx, x0 + len, ky - 3, PAL.white);
-    if (t >= 6 && t % 6 < 4) l.text.push({ s: '!', x: 10, y: 4, col: PAL.red, size: 2 });
+    for (let y = 0; y < GOOSE.length; y++) at(y);
+    // нож поперёк клюва, как в меме: лезвие торчит вперёд, рукоять — на щеке, клюв поверх середины
+    const ky = gy + 5;
+    const len = 13;
+    const bx = gx - len + 2;
+    for (let i = 0; i < len; i++) {
+      const x = bx + i;
+      // обух прямой, кромка у острия загибается вверх
+      P(ink, x, ky, i < 1 ? PAL.cyan : PAL.white, 1, 1);
+      if (i >= 1) P(ink, x, ky + 1, PAL.cyan, 1, 1);
+      if (i >= 3) P(ink, x, ky + 2, PAL.steel, 1, 1);
+    }
+    P(ink, bx - 1, ky, PAL.white, 1, 1);
+    // упор и рукоять за клювом
+    P(ink, gx + 8, ky, PAL.steel, 1, 3);
+    P(ink, gx + 9, ky, PAL.night, 6, 2);
+    P(ink, gx + 10, ky, PAL.mist, 1, 1);
+    P(ink, gx + 13, ky, PAL.mist, 1, 1);
+    // клюв целиком поверх ножа — гусь его зажал
+    for (let y = 4; y <= 8; y++) at(y, 'oO');
+    // ноздря
+    P(ink, gx + 4, gy + 5, PAL.clay, 1, 1);
+    // блик бежит по лезвию к острию
+    const gl = len - 2 - ((t * 2) % (len + 6));
+    if (gl >= 1) P(fx, bx + gl, ky, PAL.white, 2, 1);
+    if (gl === -1 || gl === -3) spark(fx, bx - 2, ky - 2, PAL.white);
+    if (t >= 6 && t % 6 < 4) l.text.push({ s: '!', x: 70, y: 4, col: PAL.red, size: 2 });
   }, 2);
 
   // «Га!»: крылья в стороны, клюв раскрыт, волны крика
