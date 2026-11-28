@@ -8,8 +8,8 @@ import type { Ctx } from '../pixels';
 import { F } from '../sprites';
 import type { View } from '../themes/types';
 import { KB_W, kotBananFrame, tearArcs, wailFace } from './kot-banan';
-import { SPIN_N, extinguisherFrame } from './extinguisher';
-import type { ExOpts, Hose } from './extinguisher';
+import { SPIN_N, extinguisherFrame, fire } from './extinguisher';
+import type { ExOpts, FireKind, Hose } from './extinguisher';
 import { skinFigure } from './figures';
 import { critterFrame, isCritter } from './critters';
 import { critterScene } from './critters-card';
@@ -205,19 +205,6 @@ const EX_SEQ: ExPose[] = [
 ];
 const EX_MS = EX_SEQ.reduce((a, p) => a + p.ms, 0);
 
-// Язык пламени крупным пикселем (клетка = пиксель костюма): r — край, o — середина, y — сердцевина; два кадра — дрожит
-const FIRE: Record<'big' | 'small', [string[], string[]]> = {
-  big: [
-    ['..r....', '..rr..r', '.rorr.r', '.roorrr', 'rrooyor', 'royyyor', 'royyyyr', 'oyyyyyo'],
-    ['....r..', 'r..rr..', 'r.rror.', 'rrroor.', 'royoorr', 'royyyor', 'ryyyyor', 'oyyyyyo'],
-  ],
-  small: [
-    ['.r...', '.rr.r', 'rorrr', 'royor', 'oyyyo'],
-    ['...r.', 'r.rr.', 'rrror', 'royor', 'oyyyo'],
-  ],
-};
-const FIRE_COL: Record<string, string> = { r: PAL.red, o: PAL.orange, y: PAL.yellow };
-
 /** Витрина Огнетушки: тёмный павильон, горят фанерные декорации, прожектор, на полу — пена.
  *  Всё, кроме костюма, — в его же крупном пикселе (×4), чтобы фон не был мельче героя. */
 function exScene(g: Ctx, ms: number, SY: number, SH: number, FLOOR: number): void {
@@ -248,11 +235,8 @@ function exScene(g: Ctx, ms: number, SY: number, SH: number, FLOOR: number): voi
     R(x, 13, 9, 1, PAL.clay);
     for (let i = 2; i < 9; i += 3) R(x + i, 14, 1, fl - 14, PAL.umber);
   }
-  const flames: [number, 'big' | 'small'][] = [[0, 'small'], [3, 'big'], [W - 11, 'big'], [W - 5, 'small']];
-  flames.forEach(([x, kind], i) => {
-    const spr = FIRE[kind][Math.floor(ms / 150 + i) % 2];
-    spr.forEach((row, y) => [...row].forEach((ch, dx) => ch !== '.' && R(x + dx, fl - spr.length + y, 1, 1, FIRE_COL[ch])));
-  });
+  const flames: [number, FireKind][] = [[0, 'small'], [3, 'big'], [W - 11, 'big'], [W - 5, 'small']];
+  flames.forEach(([x, kind], i) => fire(b, x, fl, kind, Math.floor(ms / 150 + i)));
   // искры: по клетке вверх от огня
   for (let i = 0; i < 6; i++) {
     const x = i % 2 ? W - 7 + (i % 3) : 4 + (i % 3);

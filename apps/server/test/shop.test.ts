@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { Bot } from '../src/bot';
 import { silentLogger } from '../src/log';
 import { GameServer } from '../src/server';
-import { RemoteLedger, Shop, localLedger, packName, shopLedgerOp, wantedStickers } from '../src/shop';
+import { RemoteLedger, Shop, boughtText, localLedger, packName, shopLedgerOp, wantedStickers } from '../src/shop';
 import { MemoryStore } from '../src/store';
 import { MY_MAX, NO_STATS, PREMIERE_BADGE, mySlots, SHOP_ITEMS, buyItem, shopItem, auraOf, badgesOf, skinOf } from '@kto/game-core';
 
@@ -97,6 +97,12 @@ describe('гардероб', () => {
     calls.length = 0;
     await bot.handle('POST', '/shop/claim', {}, { initData: initData(ANYA) });
     expect(calls.filter((c) => /StickerSet|StickerToSet/.test(c.method))).toHaveLength(0);
+  });
+
+  it('сообщение после покупки — про купленный набор, а не всегда про Кот-банана', () => {
+    expect(boughtText('ru', 'extinguisher')).toBe('🧯 Набор «Огнетушка» твой! Его стикеры уже в твоём паке: 2 сразу, ещё 5 откроются в матчах.');
+    expect(boughtText('ru', 'kotBanan')).toContain('🍌 Набор «Кот-банан»');
+    expect(boughtText('en', 'goose')).toMatch(/^🪿 The .+ set is yours!/);
   });
 
   it('скидка до срока: счёт по цене скидки, оплата по ней проходит ещё час после конца', async () => {

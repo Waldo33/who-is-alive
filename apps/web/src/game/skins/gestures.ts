@@ -7,7 +7,7 @@ import { canvas, outlineOf } from '../pixels';
 import type { Ctx } from '../pixels';
 import { text } from '../art';
 import type { CharStyle, Pose } from '../themes/types';
-import { themeLook, themePack } from '../themes';
+import { isThemeLoaded, themeLook, themePack } from '../themes';
 import { kotBananFrame, tearArcs, wailFace } from './kot-banan';
 
 /**
@@ -166,7 +166,8 @@ function sheets(key: string, chars: CharStyle, poses: Pose[] = []): CharSheets {
 /** Лента героя площадки: его позы + наши (номер нашей позы i → `extra(theme, i)`). */
 const themeSheets = (theme: number, look = 0, mine: Pose[] = []) => {
   const l = themeLook(theme, look);
-  return sheets(`t${theme}.${look}.${mine.length}`, l.chars, [...(l.poses ?? []), ...mine]);
+  // пока пакет темы не загружен, themeLook отдаёт парк — такую ленту под именем темы не запоминаем
+  return sheets(`t${theme}.${look}.${mine.length}.${isThemeLoaded(theme) ? 1 : 0}`, l.chars, [...(l.poses ?? []), ...mine]);
 };
 const own = (theme: number, i: number, look = 0) => F.COUNT + (themeLook(theme, look).poses?.length ?? 0) + i;
 const tp = (i: number) => F.COUNT + i;
@@ -212,12 +213,18 @@ const ti = (id: ThemeId) => THEME_RULES.findIndex((r) => r.id === id);
 
 const OX = 10;
 const OY = 5;
-let built = false;
+/** Какие темы были загружены, когда собирали сцены ('' — ещё не собирали). */
+let built = '';
 
-/** Собрать сцены (костюмы тем к этому времени загружены). */
+/**
+ * Собрать сцены. Костюмы тем берутся в момент сборки, поэтому, если с тех пор догрузилась тема, сцены
+ * собираются заново: иначе мем, нарисованный раньше `loadAllThemes` (например, наградой в «Съёмочном плане»),
+ * навсегда оставлял героев площадок в костюме актёра.
+ */
 function build(): void {
-  if (built) return;
-  built = true;
+  const now = THEME_RULES.map((_, i) => (isThemeLoaded(i) ? 1 : 0)).join('');
+  if (built === now) return;
+  built = now;
   const actor = sheets('actor', PARK_CHARS, MINE);
   const mine = (i: number) => F.COUNT + i;
   const add = (pose: MyPose, draw: Draw, k = 3) => (GESTURES[pose] = scene(k, draw));

@@ -3,7 +3,7 @@ import type { Lang, StickerId } from '@kto/game-core';
 import { DICTS } from '@kto/game-core';
 import { F } from '../sprites';
 import type { Ctx } from '../pixels';
-import { disc, extinguisherFrame, flame } from './extinguisher';
+import { disc, extinguisherFrame, fire } from './extinguisher';
 import { R, cap, put, star } from './stickers';
 import type { Art } from './stickers';
 
@@ -24,9 +24,12 @@ export const SPRAY_FRAMES = 30;
 const capAt = (g: Ctx, id: StickerId, lang: Lang, col?: string) => cap(g, id, lang, DICTS[lang].shop.stickers[id].length > 1 ? 76 : 84, col);
 
 /** Пламя по бокам кадра: языки дышат по кадру `t`. */
-function fireSides(g: Ctx, t: number, base = 72, tall = 1): void {
-  const L: [number, number, number][] = [[8, 10, 30], [17, 12, 44], [26, 8, 24], [70, 8, 26], [79, 12, 46], [88, 10, 32]];
-  L.forEach(([x, w, h], i) => flame(g, x, base, w + ((t + i) % 2), Math.round((h + (((t + i * 3) % 4) - 1) * 3) * tall)));
+function fireSides(g: Ctx, t: number, base = 72, tall = true): void {
+  // клетка пламени — пиксель костюма (×2); языки дрожат через кадр, соседние — вразнобой
+  const L: [number, 'tall' | 'big' | 'small'][] = tall
+    ? [[2, 'tall'], [20, 'small'], [66, 'small'], [76, 'tall']]
+    : [[4, 'big'], [18, 'small'], [68, 'small'], [78, 'big']];
+  L.forEach(([x, kind], i) => fire(g, x, base, kind, Math.floor(t / 2) + i, K));
 }
 
 /** Повторяемый «случай»: одно и то же в браузере и на сервере. */
@@ -204,7 +207,7 @@ export const EX_ART: Art[] = [
       const dy = Math.floor(t / 2) % 6;
       R(g, CX + 30, 34 + dy, 2, 3, PAL.cyan);
       R(g, CX + 30, 37 + dy, 2, 1, PAL.blue);
-      flame(g, 22, 72, 8, 10 + (t % 3));
+      fire(g, 14, 72, 'small', Math.floor(t / 2), K);
       capAt(g, 'fine', lang);
     },
   },
@@ -212,7 +215,7 @@ export const EX_ART: Art[] = [
     // пьёт чай с закрытыми глазами, пока всё горит
     id: 'noDisturb',
     draw(g, t, lang) {
-      fireSides(g, t, 72, 0.7);
+      fireSides(g, t, 72, false);
       put(g, extinguisherFrame(F.D, { face: 'blink' }), CX, 12, K);
       // кружка у наконечника
       const mx = CX + 30;

@@ -814,7 +814,7 @@ export const en: Dict = {
     botGift: '🎁 A gift from Be Nobody: {name} is yours! Its stickers are already in your pack, the rest unlock in matches.',
     botFxGift: '🎁 A gift from Be Nobody: the {name} effect! Put it on any sticker: My sticker pack → tap a sticker → pick the effect.',
     botFxBought: '✨ The {name} effect is yours! Put it on any sticker: My sticker pack → tap a sticker → pick the effect.',
-    botBought: '🍌 Catnana is yours! Its stickers are already in your pack: 2 now, 5 more unlock in matches.',
+    botBought: '{emoji} The {name} set is yours! Its stickers are already in your pack: {now} now, {later} more unlock in matches.',
     botFree: '🎬 Your sticker pack is ready: 4 stickers with your actor.',
     /** Make-good: bought a set before the free pack — the starter stickers never reached the pack (before 28.11.2026). */
     botFreeBack: '🎬 We added the free stickers with your actor to your pack. New ones unlock in matches — see the tasks in the Shooting plan.',

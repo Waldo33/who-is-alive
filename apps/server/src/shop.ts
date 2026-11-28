@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DICTS, EMOJI_PACK, emojiIssued, emojiWanted, isRewardId, openRewards, rewardMark, STARTER_DRIP, MY_SLOT_EVERY, mySlots, mySlotIn, packGames, starterOpen, EFFECTS, EARN_PER_DAY, NO_STATS, badgesOf, EARN_PER_MATCH, MY_FIGS, MY_ISSUED, MY_MARKS, MY_MAX, MY_POSE_EMOJI, RETIRED_STICKERS, SHOP_ITEMS, STICKER_LIST, TEST_ITEM, buyItem, shopItem, priceOf, priceOk, canDrop, colMark, fmt, fxMark, isEffect, isLookIssued, lookIssued, stdLook, MY_COLORS, isMySticker, issuedBase, stickerFx, isSkin, isStickerId, myFigOpen, myIssued, offSticker, parseMySticker, pickEarned, skinOf, wearItems, auraOf, auraItems } from '@kto/game-core';
+import { SKIN_BADGE_EMOJI } from '@kto/game-core';
 import { PREMIERE, PREMIERE_BADGE, PREMIERE_ENTRY, premierePhase } from '@kto/game-core';
 import type { MilestoneId, ShopItemId } from '@kto/game-core';
 import { DRAND, PRIZES, drandRound, drandTime, drawWinners, entrantsText, sha256 } from './premiere-draw';
@@ -150,6 +151,13 @@ export class RemoteLedger implements ShopLedger {
   tgStats(userId: number) {
     return this.op<BadgeStats>({ op: 'stats', userId });
   }
+}
+
+/** Сообщение после покупки набора: его значок, имя и стикеры «сразу» / «за матчи» — по каталогу, не одним текстом на всех. */
+export function boughtText(lang: Lang, item: ShopItemId): string {
+  const set = STICKER_LIST.filter((s) => s.set === item);
+  const emoji = isSkin(item) ? SKIN_BADGE_EMOJI[item] : '🎬';
+  return fmt(DICTS[lang].shop.botBought, { emoji, name: DICTS[lang].shop.items[item].title, now: set.filter((s) => s.now).length, later: set.filter((s) => !s.now).length });
 }
 
 const userId = (x: unknown): x is number => typeof x === 'number' && Number.isSafeInteger(x) && x > 0;
@@ -1256,7 +1264,7 @@ export class Shop {
     this.d.log('info', 'shop_paid', { item: p.item.id, stars: sp.total_amount });
     if (test) return;
     const t = DICTS[u.lang].shop;
-    await this.deliver(u, isEffect(p.item.id) ? fmt(t.botFxBought, { name: t.items[p.item.id].title }) : t.botBought);
+    await this.deliver(u, isEffect(p.item.id) ? fmt(t.botFxBought, { name: t.items[p.item.id].title }) : boughtText(u.lang, p.item.id as ShopItemId));
   }
 
   /** Записать игроку вещь (и пак: один на игрока, «Массовка · Имя»; нет — создастся) — до выдачи стикеров. */
