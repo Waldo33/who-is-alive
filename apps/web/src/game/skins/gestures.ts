@@ -1130,24 +1130,30 @@ function build(): void {
       P(ink, x + 2, y - 2, PAL.white, 3, 1);
       P(ink, x + 3, y - 1, PAL.white, 1, 1);
     };
-    const stack = (x: number, n: number, col: string, dark: string, light: string) => {
-      const base = 30 + push;
+    const stack = (x: number, base: number, n: number, col: string, dark: string, light: string) => {
       for (let i = 0; i < n; i++) chip(x, base - i * 2, col, dark);
       top(x, base - (n - 1) * 2, light);
     };
-    stack(9, 5, PAL.red, PAL.wine, PAL.coral);
-    stack(20, 7, PAL.night, PAL.ink, PAL.steel);
-    stack(31, 4, PAL.blue, PAL.navy, PAL.cyan);
+    // кучка у самых рук игрока: задний ряд выше, передний ниже и чуть ближе; вся кучка едет вперёд
+    const b0 = 25 + push;
+    stack(13, b0, 4, PAL.blue, PAL.navy, PAL.cyan);
+    stack(20, b0 - 1, 6, PAL.night, PAL.ink, PAL.steel);
+    stack(27, b0, 5, PAL.red, PAL.wine, PAL.coral);
+    stack(16, b0 + 4, 3, PAL.red, PAL.wine, PAL.coral);
+    stack(24, b0 + 4, 4, PAL.green, PAL.forest, PAL.white);
+    // рассыпанные фишки рядом
+    top(10, b0 + 6, PAL.coral);
+    top(32, b0 + 5, PAL.cyan);
     // две карты рубашкой вверх
-    P(ink, 1, 30, PAL.white, 6, 5);
-    P(ink, 2, 31, PAL.red, 4, 3);
-    P(ink, 40, 31, PAL.white, 6, 5);
-    P(ink, 41, 32, PAL.red, 4, 3);
+    P(ink, 1, 26, PAL.white, 6, 5);
+    P(ink, 2, 27, PAL.red, 4, 3);
+    P(ink, 40, 27, PAL.white, 6, 5);
+    P(ink, 41, 28, PAL.red, 4, 3);
     // верхние фишки слетают со стопок
     if (t >= 12) {
       const k = t - 12;
-      P(fx, 27 + k * 2, 16 + Math.min(14, k * k), PAL.steel, 4, 1);
-      P(fx, 13 - k * 2, 20 + Math.min(10, k * k), PAL.coral, 4, 1);
+      P(fx, 26 + k * 2, 14 + Math.min(16, k * k), PAL.steel, 4, 1);
+      P(fx, 14 - k * 2, 18 + Math.min(12, k * k), PAL.coral, 4, 1);
     }
     // пот со лба и блеск
     if (t % 6 < 4) P(fx, 19, 8 + (t % 6), PAL.cyan, 1, 2);
