@@ -869,7 +869,7 @@ export const ru = {
         thisFine: 'Всё норм', coolIt: 'Остынь', deadline: 'Дедлайн',
         zen: 'Дзен', birds: 'Мне норм', pullUp: 'Подъехала',
         knife: 'Угроза', honk: 'Га!', steal: 'Стащил',
-        scream: 'Ааа!', gnaw: 'Грызу', build: 'Стройка',
+        scream: 'Ааа!', gnaw: 'Грызу', build: 'Stonks',
       },
       figs: { actor: 'Актёр', kotBanan: 'Кот-банан', extinguisher: 'Огнетушка', capybara: 'Капибара', goose: 'Гусь', beaver: 'Бобр' },
       /** За что открываются стикеры и фигурки. */

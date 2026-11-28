@@ -555,46 +555,69 @@ function build(): void {
     note(fx, 40, 16 - ((t + 4) % 8), PAL.yellow);
   }, 2);
 
-  // «Угроза»: крупный план в профиль — гусь держит в клюве кухонный нож лезвием вперёд, бровь насуплена
+  // «Угроза»: как в меме — крупная голова гуся анфас, кухонный нож поперёк клюва, взгляд исподлобья
+  const GOOSE_HEAD = [
+    '......wwwwww......',
+    '....wwwwwwwwww....',
+    '...wwwwwwwwwwww...',
+    '..wwwkwwwwwwkwww..',
+    '..wwwwkkwwkkwwww..',
+    '..wwwwkkwwkkwwww..',
+    '..wwwwwwwwwwwwww..',
+    '..gwwwwwwwwwwwwg..',
+    '..gwwwooooooowwg..',
+    '...gwoooooooowg...',
+    '...gwOOOOOOOOwg...',
+    '....gwOOOOOOwg....',
+    '.....gwwwwwwg.....',
+    '......wwwwww......',
+    '......gwwwwg......',
+    '.....gwwwwwwg.....',
+    '....gwwwwwwwwg....',
+    '...ggwwwwwwwwgg...',
+    '..ggwwwwwwwwwwgg..',
+    '.ggwwwwwwwwwwwwgg.',
+    '.ggwwwwwwwwwwwwgg.',
+  ];
+  const GOOSE_COL: Record<string, string> = { w: PAL.white, g: PAL.mist, k: PAL.ink, o: PAL.orange, O: PAL.clay };
   add('knife', (l) => {
     const { t, ink, fx } = l;
-    // сетка ×3; в профиль клюв длинный — нож видно прямо в нём
-    const step = t < 8 ? Math.floor(t / 2) % 2 : 0;
-    const h = cr('goose', F.S);
-    const g = h.getContext('2d') as Ctx;
-    // насупленная бровь над глазом
-    P(g, 10, 8, PAL.ink, 3, 1);
-    // клюв приоткрыт: нижняя половина опущена на пиксель, между ними — рукоять
-    g.clearRect(12, 13, 3, 1);
-    const gx = -2 + Math.min(3, Math.floor(t / 2));
-    const gy = -1 + step;
-    ink.drawImage(h, gx, gy);
-    const hy = gy + 12;
-    // нож наклонён: рукоять в клюве уходит вверх-назад, лезвие — вниз-вперёд (по пикселю вниз на каждые два вперёд)
-    const dy = (i: number) => Math.floor(i / 2);
-    for (let i = -6; i <= 1; i++) P(ink, gx + 17 + i, hy + dy(i), PAL.night, 1, 2);
-    P(ink, gx + 12, hy - 2, PAL.mist, 1, 1);
-    // нижняя половина клюва под рукоятью
-    P(ink, gx + 12, hy + 2, PAL.clay, 3, 1);
-    // верхняя половина клюва поверх рукояти — зажал
-    P(ink, gx + 13, hy - 1, PAL.orange, 4, 1);
-    P(ink, gx + 12, hy, PAL.orange, 5, 1);
-    // гарда и лезвие: тёмный обух сверху, голубая сталь, светлая кромка снизу, острие
-    const x0 = gx + 19;
-    P(ink, x0, hy - 1, PAL.steel, 1, 4);
-    for (let i = 1; i <= 11; i++) {
-      const tall = i < 7 ? 3 : i < 10 ? 2 : 1;
-      const y = hy - 1 + dy(i);
-      P(ink, x0 + i, y, PAL.navy, 1, 1);
-      if (tall >= 2) P(ink, x0 + i, y + 1, PAL.cyan, 1, 1);
-      if (tall === 3) P(ink, x0 + i, y + 2, PAL.white, 1, 1);
+    const bob = t >= 6 && t % 8 < 4 ? 1 : 0;
+    const hx = 12;
+    const hy = 5 + bob;
+    const rows = (from: number, to: number) => {
+      for (let y = from; y < to; y++)
+        for (let x = 0; x < GOOSE_HEAD[y].length; x++) {
+          const c = GOOSE_COL[GOOSE_HEAD[y][x]];
+          if (c) P(ink, hx + x, hy + y, c, 1, 1);
+        }
+    };
+    rows(0, GOOSE_HEAD.length);
+    // нож поперёк клюва (строки 10–11 головы): слева рукоять, справа широкое лезвие с изгибом к острию
+    const ky = hy + 10;
+    // рукоять: чёрная, две заклёпки
+    P(ink, hx - 8, ky, PAL.night, 9, 2);
+    P(ink, hx - 6, ky, PAL.mist, 1, 1);
+    P(ink, hx - 3, ky, PAL.mist, 1, 1);
+    // лезвие: прямой обух сверху (строка выше), голубая сталь, светлая кромка снизу; кромка плавно поднимается к острию
+    const x0 = hx + 14;
+    const len = 16;
+    P(ink, x0 - 1, ky - 2, PAL.steel, 1, 5);
+    for (let i = 0; i < len; i++) {
+      const x = x0 + i;
+      const belly = i < len - 5 ? 0 : i < len - 2 ? 1 : 2;
+      P(ink, x, ky - 1, PAL.navy, 1, 1);
+      if (belly < 2) P(ink, x, ky, PAL.cyan, 1, 1);
+      if (belly < 1) P(ink, x, ky + 1, PAL.white, 1, 1);
     }
+    // середина ножа под клювом не видна: клюв поверх
+    rows(8, 12);
     // блик бежит по лезвию, на острие — вспышка
-    const gl = (t * 2) % 16;
-    if (gl < 9) P(fx, x0 + 1 + gl, hy + dy(1 + gl), PAL.white, 1, 1);
-    if (gl >= 10 && gl < 13) spark(fx, x0 + 12, hy + dy(11) - 2, PAL.white);
-    if (t >= 8 && t % 6 < 4) l.text.push({ s: '!', x: 8, y: 6, col: PAL.red, size: 2 });
-  }, 3);
+    const gl = (t * 2) % 22;
+    if (gl < len - 2) P(fx, x0 + gl, ky, PAL.white, 2, 1);
+    if (gl >= len && gl < len + 3) spark(fx, x0 + len, ky - 3, PAL.white);
+    if (t >= 6 && t % 6 < 4) l.text.push({ s: '!', x: 10, y: 4, col: PAL.red, size: 2 });
+  }, 2);
 
   // «Га!»: крылья в стороны, клюв раскрыт, волны крика
   add('honk', (l) => {
