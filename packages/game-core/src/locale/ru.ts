@@ -857,7 +857,7 @@ export const ru = {
       poses: {
         wave: 'Привет', dance: 'Танец', stun: 'Оглушён', startle: 'Испуг', jump: 'Прыжок', freeze: 'Замри', ask: 'Вопрос',
         snap: 'Снято!', facepalm: 'Фейспалм', wait: 'Жду',
-        sob: 'Рыдает', hide: 'Меня нет', plead: 'Ну пожалуйста',
+        sob: 'Рыдает', hide: 'Меня нет', plead: 'Ну пжлст',
         chefKiss: 'Шедевр', onFire: 'Горит!', orderUp: 'Готово!',
         shiver: 'Дрожит', leave: 'Я ушёл', flop: 'Всё',
         liftoff: 'Поехали!', float: 'Невесомость', ping: 'Приём?',

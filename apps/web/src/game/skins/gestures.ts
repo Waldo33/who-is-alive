@@ -159,16 +159,17 @@ const coin = (g: Ctx, x: number, y: number, f: number) => {
   if (w > 1) P(g, x + (3 - w) / 2, y, PAL.yellow, w - 1, 2);
 };
 
-/** Большая кружка 4×5 с ручкой справа (left — слева); (x, y) — левый верхний угол тела кружки. */
+/** Большая кружка 5×6 с ручкой справа (left — слева); (x, y) — левый верхний угол тела кружки. */
 const mug = (g: Ctx, x: number, y: number, left = false) => {
-  P(g, x, y, PAL.umber, 4, 1);
-  P(g, x, y + 1, PAL.white, 4, 4);
-  P(g, x + 3, y + 1, PAL.mist, 1, 4);
-  P(g, x + 1, y + 2, PAL.coral, 2, 2);
-  const h = left ? -1 : 4;
-  const o = left ? -2 : 5;
+  P(g, x, y, PAL.umber, 5, 1);
+  P(g, x, y + 1, PAL.white, 5, 5);
+  P(g, x + 4, y + 1, PAL.mist, 1, 5);
+  P(g, x + 1, y + 2, PAL.red, 3, 2);
+  P(g, x + 2, y + 2, PAL.coral, 1, 1);
+  const h = left ? -1 : 5;
+  const o = left ? -2 : 6;
   P(g, x + h, y + 2, PAL.white, 1, 1);
-  P(g, x + o, y + 2, PAL.white, 1, 2);
+  P(g, x + o, y + 2, PAL.white, 1, 3);
   P(g, x + h, y + 4, PAL.white, 1, 1);
 };
 
@@ -189,8 +190,9 @@ const peel = (g: Ctx, cx: number, y: number, bounce = 0) => {
   P(g, cx - 2, yy - 11, PAL.yellow, 4, 2);
   P(g, cx - 1, yy - 13, PAL.umber, 2, 2);
   P(g, cx - 2, yy - 6, PAL.amber, 1, 4);
-  // внутри — светлая пустота (кота нет)
-  P(g, cx - 2, yy - 4, PAL.night, 4, 2);
+  // внутри — светлая мякоть кожуры (кота нет), тень по краю
+  P(g, cx - 2, yy - 5, PAL.sand, 4, 3);
+  P(g, cx - 2, yy - 5, PAL.amber, 4, 1);
   // лепестки: влево, вправо и вперёд
   petal([[-5, -3], [-7, -2], [-9, -1], [-11, 0], [-13, 0]]);
   petal([[2, -3], [4, -2], [6, -1], [8, 0], [10, 0]]);
@@ -368,22 +370,23 @@ function build(): void {
   add('hide', (l) => {
     // «Меня нет»: от кота осталась одна кожура — лежит раскрытой звёздочкой, следы лапок уходят за край
     const { t, ink, fx } = l;
-    peel(ink, 15, 25, t >= 2 && t < 4 ? 1 : 0);
+    // кожура повыше: под ней помещаются две строки подписи
+    peel(ink, 15, 21, t >= 2 && t < 4 ? 1 : 0);
     // пыль от того, кто только что выскочил
-    if (t < 4) for (const [dx, dy] of [[-8, -1], [8, -2], [-5, -4], [6, -5]]) P(fx, 16 + dx - (dx < 0 ? t : -t), 25 + dy - t, PAL.mist, 1, 1);
+    if (t < 4) for (const [dx, dy] of [[-8, -1], [8, -2], [-5, -4], [6, -5]]) P(fx, 16 + dx - (dx < 0 ? t : -t), 21 + dy - t, PAL.mist, 1, 1);
     // следы: пара точек за парой, вправо за край
     const steps = Math.min(5, Math.floor(t / 2));
     for (let i = 0; i < steps; i++) {
       const x = 20 + i * 3;
-      const y = 29 + (i % 2);
+      const y = 24 + (i % 2);
       P(l.bg, x, y, PAL.steel, 2, 1);
     }
     // «...» и «?» — пусто
-    if (t >= 10 && t % 6 < 4) l.text.push({ s: '?', x: 70, y: 24, col: PAL.white, size: 2 });
+    if (t >= 10 && t % 6 < 4) l.text.push({ s: '?', x: 72, y: 12, col: PAL.white, size: 2 });
   }, 3);
 
   add('plead', (l) => {
-    // «Ну пожалуйста»: крупный план, глаза-блюдца с бликами, лапки сложены под подбородком, сердечки
+    // «Ну пжлст»: крупный план, глаза-блюдца с бликами, лапки сложены под подбородком, сердечки
     const { t, ink, fx } = l;
     const tilt = [0, 0, 1, 1, 1, 0, 0, 0][Math.floor(t / 2) % 8];
     const h = kot(F.D);
@@ -1108,12 +1111,12 @@ function build(): void {
     P(ink, 0, OY + 13, PAL.umber, 32, 1);
     P(ink, 0, OY + 14, PAL.green, 32, 1);
     P(ink, 0, OY + 15, PAL.forest, 32, 3);
-    // фишки: ребро цвета стопки с белыми насечками через ряд, верх — светлее, в центре белая точка
+    // фишки: сплошные стопки; ребро — цвет фишки, насечки — его светлый оттенок через ряд, верх — светлый с точкой
     const stack = (x: number, n: number, col: string, top: string) => {
       for (let i = 0; i < n; i++) {
         const y = OY + 14 - i;
         P(ink, x, y, col, 4, 1);
-        P(ink, x + (i % 2 ? 0 : 3), y, PAL.white, 1, 1);
+        P(ink, x + (i % 2 ? 0 : 2), y, top, 2, 1);
       }
       P(ink, x, OY + 13 - n, top, 4, 1);
       P(ink, x + 1, OY + 13 - n, PAL.white, 2, 1);
