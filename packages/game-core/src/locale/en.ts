@@ -516,7 +516,7 @@ export const en: Dict = {
       preparing: 'Badges are getting ready, check back in a minute',
       progress: '{n} of {of}',
       hoursLeft: '{h} h left',
-      names: { onSet: 'On set', star: 'Star of the take', director: 'Director', reel: 'Film reel', oscar: 'Statuette', jackpot: 'Jackpot', skulls: 'Three skulls', kotBanan: 'Catnana' },
+      names: { onSet: 'On set', star: 'Star of the take', director: 'Director', reel: 'Film reel', oscar: 'Statuette', jackpot: 'Jackpot', skulls: 'Three skulls', premiere: 'Premiere', kotBanan: 'Catnana' },
       how: {
         onSet: 'Play your first match',
         star: 'Win a match, lasts a day',
@@ -525,6 +525,7 @@ export const en: Dict = {
         oscar: 'Win 100 matches',
         jackpot: 'Hit 777 on a casino spin',
         skulls: 'Hit a skull on a casino spin',
+        premiere: '30 tickets in the New Year Premiere',
         kotBanan: 'Buy the set in the wardrobe',
       },
     },
@@ -637,6 +638,7 @@ export const en: Dict = {
       party: ["Let's go!"],
       kupala: ['Midsummer'],
       casino: ['All in!'],
+      premiere: ['Premiere!'],
     },
     /** «Build your sticker pack» (/stickers): which stickers are in the pack, plus your own. */
     build: {
@@ -723,6 +725,7 @@ export const en: Dict = {
         accuse: 'place a «?» off screen',
         survive: 'survive to the end of a take',
         theme: 'play a «{theme}» take',
+        premiere: '10 tickets in the New Year Premiere',
         buy: 'the «{item}» set in the wardrobe',
         starter: 'the free pack',
         next: 'your next match',
@@ -825,6 +828,9 @@ export const en: Dict = {
     retry: 'Retry',
     botWin: '🎬 Your ticket won the New Year Premiere! Here’s Telegram Premium for {m} months. Happy New Year!',
     giftText: 'Be Nobody New Year Premiere — Happy New Year!',
+    botSticker: '🎟 10 tickets! The “Premiere!” sticker is in your pack',
+    botBadge: '🎟 30 tickets! The Premiere status badge is in the game’s Badges',
+    botEffect: '🎟 60 tickets! Here’s the Gold effect — put it on a sticker or your actor',
   },
   share: {
     text: '{title} {name}: {points}, {kills}. {squares}',

@@ -7,7 +7,7 @@ import type { EffectId, Lang, MyFig, MyPose, MySticker, ShopItemId, StickerId, S
 import { PAL } from '@kto/assets';
 import { track } from '@/lib/analytics';
 import { detectLang } from '@/lib/lang';
-import { bootTelegram, haptic, inTelegram, linkTelegramOnce, openTelegram, shopClaim, shopMy, shopMyDel, shopFx, shopPick, shopRemind, shopBuy, prefetchInvoice, shopCached, shopSignedIn, shopState, tgLink } from '@/lib/telegram';
+import { bootTelegram, haptic, inTelegram, linkTelegramOnce, openTelegram, shopClaim, shopMy, shopMyDel, shopFx, shopPick, shopRemind, shopBuy, prefetchInvoice, shopCached, shopSignedIn, shopState, tgLink, premiereOn } from '@/lib/telegram';
 import type { ShopState } from '@/lib/telegram';
 import { prepareWebLogin, resumeWebLogin, startWebLogin } from '@/lib/tg-login';
 import type { TgLogin } from '@/lib/tg-login';
@@ -112,6 +112,8 @@ export default function StickersClient() {
 
   const s = st ?? PREVIEW;
   const open = useMemo(() => new Set(s.open ?? []), [s.open]);
+  // стикер «Премьера!» (награда «Новогодней премьеры») виден в сезон или когда уже открыт
+  const list = useMemo(() => STICKER_LIST.filter((m) => m.id !== 'premiere' || open.has(m.id) || premiereOn()), [open]);
   const off = useMemo(() => new Set(s.off ?? []), [s.off]);
   const my = s.my ?? [];
   const figs = new Set(s.figs ?? ['actor']);
@@ -219,7 +221,7 @@ export default function StickersClient() {
   // сетка: размер ячейки — самый крупный, при котором всё влезает без прокрутки
   // места под свои стикеры открываются постепенно: закрытые — замочками в конце сетки
   const slots = Math.max(my.length, Math.min(MY_MAX, st?.slots ?? MY_MAX));
-  const count = STICKER_LIST.length + my.length + (my.length < slots ? 1 : 0) + (MY_MAX - slots);
+  const count = list.length + my.length + (my.length < slots ? 1 : 0) + (MY_MAX - slots);
   useEffect(() => {
     const el = gridRef.current;
     if (!el || tab !== 'pack') return;
@@ -657,7 +659,7 @@ export default function StickersClient() {
             )}
             {ready && (
               <div className="stickers-grid" style={{ gridTemplateColumns: `repeat(${cols}, ${tile}px)`, gridAutoRows: `${tile}px` }}>
-                {STICKER_LIST.map((m) => {
+                {list.map((m) => {
                   const isOpen = open.has(m.id);
                   const isOff = off.has(m.id);
                   const look = lookOf(m.id);

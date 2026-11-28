@@ -207,6 +207,8 @@ export interface PremiereState {
   /** Друзей засчитано; контрамарок получено долей с друзей. */
   friends: number;
   shared: number;
+  /** Выданные «награды по пути» (MILESTONES › id); старые записи — без поля. */
+  ms?: string[];
 }
 
 export const SEEN_MAX = 300;
@@ -337,4 +339,11 @@ export function premiereShare(s: PremiereState, friendGains: readonly Gain[]): {
 }
 
 /** Друг засчитывается пригласившему, когда сыграл нужное число матчей (и ещё не засчитан). */
+/** «Награды по пути»: какие пороги контрамарок пройдены впервые — отметить в состоянии и выдать. */
+export function premiereMilestones(s: PremiereState): { state: PremiereState; reached: (typeof MILESTONES)[number]['id'][] } {
+  const got = s.ms ?? [];
+  const reached = MILESTONES.filter((m) => s.tickets >= m.at && !got.includes(m.id)).map((m) => m.id);
+  return reached.length ? { state: { ...s, ms: [...got, ...reached] }, reached } : { state: s, reached };
+}
+
 export const friendReady = (s: PremiereState) => s.refBy !== undefined && !s.refPaid && s.refMatches >= FRIEND_MATCHES;

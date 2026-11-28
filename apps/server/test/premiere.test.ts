@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FRIEND_REWARD, dayTasks } from '@kto/game-core';
+import { FRIEND_REWARD, dayTasks, newPremiere } from '@kto/game-core';
 import type { PremiereFacts } from '@kto/game-core';
 import { MemoryStore } from '../src/store';
 import { bindPremiereRef, premiereAfterMatch, premiereView } from '../src/premiere';
@@ -60,4 +60,18 @@ describe('премьера на сервере', () => {
     expect(before.day.map((t) => t.id)).toEqual(dayTasks('2026-12-17').map((t) => t.id));
     expect(before.day.every((t) => t.progress === 0 && !t.done)).toBe(true);
   });
+});
+
+describe('награды по пути', () => {
+  it('порог пройден — награда один раз', async () => {
+    const store = new MemoryStore();
+    await store.premiereUpdate(1, () => ({ state: { ...newPremiere(), tickets: 8 }, log: [] }));
+    const got: [number, string][] = [];
+    const on = (tg: number, id: string) => void got.push([tg, id]);
+    await premiereAfterMatch(store, links(1, 2), { director: null, facts: facts(1, 2) }, at('2026-12-17'), on);
+    await premiereAfterMatch(store, links(1, 2), { director: null, facts: facts(1, 2) }, at('2026-12-17', 13), on);
+    expect(got).toEqual([[1, 'sticker']]);
+    expect((await store.premiere(1))!.ms).toEqual(['sticker']);
+  });
+
 });

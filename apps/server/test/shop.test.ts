@@ -7,7 +7,7 @@ import { silentLogger } from '../src/log';
 import { GameServer } from '../src/server';
 import { RemoteLedger, Shop, localLedger, packName, shopLedgerOp, wantedStickers } from '../src/shop';
 import { MemoryStore } from '../src/store';
-import { SHOP_ITEMS, auraOf, skinOf } from '@kto/game-core';
+import { NO_STATS, PREMIERE_BADGE, SHOP_ITEMS, auraOf, badgesOf, skinOf } from '@kto/game-core';
 
 /** Гардероб: бесплатный пак, покупка за звёзды, выдача стикеров в личный пак (shop.ts). */
 
@@ -584,6 +584,19 @@ describe('гардероб', () => {
     } finally {
       await srv.close();
     }
+  });
+
+  it('премьера, награды по пути: стикер в пак, значок, эффект «Золото» подарком — по одному разу', async () => {
+    const { bot, calls, store } = makeBot();
+    await bot.shop.premiereReward(77, 'sticker');
+    await bot.shop.premiereReward(77, 'badge');
+    await bot.shop.premiereReward(77, 'effect');
+    await bot.shop.premiereReward(77, 'effect');
+    const u = (await store.shopUser(77))!;
+    expect(u.items).toEqual(expect.arrayContaining(['st:premiere', PREMIERE_BADGE, 'gold']));
+    expect(u.items.filter((x) => x === 'gold')).toHaveLength(1);
+    expect(badgesOf(NO_STATS, u.items, 0).find((b) => b.id === 'premiere')?.have).toBe(true);
+    expect(calls.filter((c) => c.method === 'sendMessage').length).toBeGreaterThanOrEqual(3);
   });
 
   it('список кнопки shop-gift — весь каталог гардероба', async () => {

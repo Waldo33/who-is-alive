@@ -13,6 +13,7 @@ import {
   newPremiere,
   premiereDay,
   premiereFriend,
+  premiereMilestones,
   premiereMatch,
   premierePhase,
   premiereShare,
@@ -31,6 +32,28 @@ import type { Store, TgLink } from './store';
 
 export type PremiereStore = Pick<Store, 'premiere' | 'premiereUpdate' | 'tgStats'>;
 
+/** Награда по пути пройдена — выдать (shop.ts › premiereReward). */
+export type OnMilestone = (tgUser: number, id: 'sticker' | 'badge' | 'effect') => void;
+
+/** Изменить учёт и в той же блокировке отметить пройденные «награды по пути» (выдача — после). */
+async function update(
+  store: PremiereStore,
+  tg: number,
+  fn: (s: PremiereState | null) => { state: PremiereState; log: ReturnType<typeof logOf> } | null,
+  on?: OnMilestone,
+): Promise<PremiereState | null> {
+  let reached: ('sticker' | 'badge' | 'effect')[] = [];
+  const after = await store.premiereUpdate(tg, (s) => {
+    const r = fn(s);
+    if (!r) return null;
+    const m = premiereMilestones(r.state);
+    reached = m.reached;
+    return { state: m.state, log: r.log };
+  });
+  for (const id of reached) on?.(tg, id);
+  return after;
+}
+
 const logOf = (gains: Gain[]) => gains.map((g) => ({ reason: g.reason, n: g.n, ...(g.ref ? { ref: g.ref } : {}) }));
 
 /** Матч сыгран: начислить всем людям с Telegram. Возвращает, сколько контрамарок раздано (для журнала). */
@@ -39,6 +62,7 @@ export async function premiereAfterMatch(
   links: readonly TgLink[],
   m: { director: string | null; facts?: Record<string, PremiereFacts> },
   now: number,
+  onMilestone?: OnMilestone,
 ): Promise<number> {
   if (premierePhase(now) !== 'on' || !m.facts) return 0;
   // один аккаунт Telegram на двух телефонах — один игрок
@@ -53,29 +77,44 @@ export async function premiereAfterMatch(
     const directed = m.director !== null && pids.includes(m.director);
     let gains: Gain[] = [];
     let after: PremiereState | null = null;
-    after = await store.premiereUpdate(tg, (s) => {
-      const r = premiereMatch(s ?? newPremiere(), m.facts![pid], { others, directed }, now);
-      gains = r.gains;
-      return r.gains.length || s ? { state: r.state, log: logOf(r.gains) } : null;
-    });
+    after = await update(
+      store,
+      tg,
+      (s) => {
+        const r = premiereMatch(s ?? newPremiere(), m.facts![pid], { others, directed }, now);
+        gains = r.gains;
+        return r.gains.length || s ? { state: r.state, log: logOf(r.gains) } : null;
+      },
+      onMilestone,
+    );
     total += gains.reduce((a, g) => a + g.n, 0);
     if (!after || after.refBy === undefined) continue;
     const ref = after.refBy;
     // друг сыграл свои матчи — засчитать пригласившему (отметка у друга — в той же логике, без повторов)
     if (friendReady(after)) {
       await store.premiereUpdate(tg, (s) => (s && friendReady(s) ? { state: { ...s, refPaid: true }, log: [] } : null));
-      await store.premiereUpdate(ref, (s) => {
-        const r = premiereFriend(s ?? newPremiere());
-        return r.gains.length ? { state: r.state, log: logOf(r.gains) } : null;
-      });
+      await update(
+        store,
+        ref,
+        (s) => {
+          const r = premiereFriend(s ?? newPremiere());
+          return r.gains.length ? { state: r.state, log: logOf(r.gains) } : null;
+        },
+        onMilestone,
+      );
     }
     // доля с друга — с того, что он получил за игру
     const played = gains;
     if (played.length) {
-      await store.premiereUpdate(ref, (s) => {
-        const r = premiereShare(s ?? newPremiere(), played);
-        return r.gains.length ? { state: r.state, log: logOf(r.gains) } : null;
-      });
+      await update(
+        store,
+        ref,
+        (s) => {
+          const r = premiereShare(s ?? newPremiere(), played);
+          return r.gains.length ? { state: r.state, log: logOf(r.gains) } : null;
+        },
+        onMilestone,
+      );
     }
   }
   return total;

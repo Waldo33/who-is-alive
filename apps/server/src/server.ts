@@ -810,7 +810,8 @@ export class GameServer {
         }
         if (seen.size) this.log('info', 'badge_stats', { room: room.code, users: seen.size, ...(m.director ? { director: true } : {}) });
         // «Новогодняя премьера»: контрамарки за матч (вне сезона — ничего)
-        const tickets = await premiereAfterMatch(this.store, links, m, at);
+        // награды по пути (стикер, значок, эффект) выдаёт бот; бот на другом сервере — без них
+        const tickets = await premiereAfterMatch(this.store, links, m, at, this.o.bot ? (tg, id) => void this.o.bot!.shop.premiereReward(tg, id) : undefined);
         if (tickets) this.log('info', 'premiere_match', { room: room.code, users: seen.size, tickets });
       })
       .catch((e) => this.log('warn', 'badge_stats', { room: room.code, err: String(e) }));

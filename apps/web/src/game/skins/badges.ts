@@ -13,7 +13,28 @@ import { kotBananFrame } from './kot-banan';
  */
 const K: Record<string, string> = { o: PAL.ink, w: PAL.white, y: PAL.yellow, a: PAL.amber, r: PAL.red, v: PAL.wine, d: PAL.dusk, s: PAL.slate, u: PAL.umber };
 
-const ROWS: Record<'onSet' | 'star' | 'director' | 'oscar', string[]> = {
+const ROWS: Record<'onSet' | 'star' | 'director' | 'oscar' | 'premiere', string[]> = {
+  // контрамарка «Новогодней премьеры»: билет с вырезами по бокам, перфорация, звезда
+  premiere: [
+    '..................',
+    '..................',
+    '..................',
+    'oooooooooooooooooo',
+    'oyyyyyyyyyyyyyyyyo',
+    'oaaaaoaaaaaaaaaaao',
+    'ooaaaaaaaaawaaaaoo',
+    '..oaaoaaaawwwaao..',
+    '..oaaaaaawwwwwao..',
+    '..oaaoaaaawwwaao..',
+    '..oaaaaaaawawaao..',
+    'ooaaaoaaaaaaaaaaoo',
+    'oaaaaaaaaaaaaaaaao',
+    'ouuuuouuuuuuuuuuuo',
+    'oooooooooooooooooo',
+    '..................',
+    '..................',
+    '..................',
+  ],
   // хлопушка
   onSet: [
     '..........ooo.....',

@@ -126,7 +126,9 @@ export type EarnId =
   /** Дожил до конца дубля. */
   | 'survive'
   /** Сыграл дубль на площадке `theme`. */
-  | 'theme';
+  | 'theme'
+  /** «Новогодняя премьера»: 10 контрамарок (выдаёт сервер по учёту премьеры, не матч — earnedEvents его не даёт). */
+  | 'premiere';
 
 /** Порядок — порядок в паке. Индексы не уходят в сеть: стикер называют по id. */
 export const STICKER_LIST: StickerMeta[] = [
@@ -161,6 +163,7 @@ export const STICKER_LIST: StickerMeta[] = [
   { id: 'party', set: 'play', emoji: ['🥳', '🎉'], now: false, earn: 'theme', theme: 'party' },
   { id: 'kupala', set: 'play', emoji: ['🔥', '🌿'], now: false, earn: 'theme', theme: 'kupala' },
   { id: 'casino', set: 'play', emoji: ['🎲', '💰'], now: false, earn: 'theme', theme: 'casino' },
+  { id: 'premiere', set: 'play', emoji: ['🎟', '🎄'], now: false, earn: 'premiere' },
 ];
 
 /**

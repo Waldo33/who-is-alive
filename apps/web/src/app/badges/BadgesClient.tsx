@@ -6,7 +6,7 @@ import { ANIMATED_BADGES, BADGE_IDS, DICTS, fmt } from '@kto/game-core';
 import type { BadgeId, Lang } from '@kto/game-core';
 import { track } from '@/lib/analytics';
 import { detectLang } from '@/lib/lang';
-import { bootTelegram, emojiStatusCaps, haptic, inTelegram, linkTelegramOnce, openTelegram, shopCached, shopSignedIn, shopState, setEmojiStatus, tgLink } from '@/lib/telegram';
+import { bootTelegram, emojiStatusCaps, haptic, inTelegram, linkTelegramOnce, openTelegram, shopCached, shopSignedIn, shopState, setEmojiStatus, tgLink, premiereOn } from '@/lib/telegram';
 import type { ShopState } from '@/lib/telegram';
 import { TopBar } from '@/ui/TopBarView';
 import { badgeIcon } from '@/game/skins/badges';
@@ -143,7 +143,10 @@ export default function BadgesClient() {
         <p className="badges-hint">{note || t.hint}</p>
       )}
       <ul className="badges-list" style={{ visibility: known ? 'visible' : 'hidden' }}>
-        {(list ?? BADGE_IDS.map((id): Badge => ({ id, have: false, n: 0, of: 1, until: null, emoji: null }))).map((b) => {
+        {(list ?? BADGE_IDS.map((id): Badge => ({ id, have: false, n: 0, of: 1, until: null, emoji: null })))
+          // значок «Премьера» (награда «Новогодней премьеры») — в сезон или когда уже получен
+          .filter((b) => b.id !== 'premiere' || b.have || premiereOn())
+          .map((b) => {
           const ic = icons[b.id];
           return (
             <li key={b.id} className={b.have ? 'have' : ''}>

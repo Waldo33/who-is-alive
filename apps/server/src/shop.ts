@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DICTS, EMOJI_PACK, emojiIssued, emojiWanted, isRewardId, openRewards, rewardMark, STARTER_DRIP, mySlots, mySlotIn, packGames, starterOpen, EFFECTS, EARN_PER_DAY, NO_STATS, badgesOf, EARN_PER_MATCH, MY_FIGS, MY_ISSUED, MY_MARKS, MY_MAX, MY_POSE_EMOJI, RETIRED_STICKERS, SHOP_ITEMS, STICKER_LIST, TEST_ITEM, buyItem, shopItem, canDrop, colMark, fmt, fxMark, isEffect, isLookIssued, lookIssued, stdLook, MY_COLORS, isMySticker, issuedBase, stickerFx, isSkin, isStickerId, myFigOpen, myIssued, offSticker, parseMySticker, pickEarned, skinOf, wearItems, auraOf, auraItems } from '@kto/game-core';
-import { PREMIERE, PREMIERE_ENTRY, premierePhase } from '@kto/game-core';
+import { PREMIERE, PREMIERE_BADGE, PREMIERE_ENTRY, premierePhase } from '@kto/game-core';
 import { DRAND, PRIZES, drandRound, drandTime, drawWinners, entrantsText, sha256 } from './premiere-draw';
 import type { DrawRecord, Entrant } from './premiere-draw';
 import type { BadgeId, BadgeStats, EffectId, MySticker, StickerId, StickerMeta } from '@kto/game-core';
@@ -13,6 +13,9 @@ import { isTz } from './nudges';
 import { errFields } from './log';
 import type { Logger } from './log';
 import type { ShopPayment, ShopUser, Store, TgLink } from './store';
+
+/** Эффект за 60 контрамарок «Новогодней премьеры». */
+const PREMIERE_EFFECT = 'gold';
 
 /**
  * Гардероб (за флагом shop в клиенте): наборы за звёзды Telegram и личный стикерпак игрока.
@@ -1313,6 +1316,43 @@ export class Shop {
       return { status: failed.length ? 502 : 200, body: { ...brief({ ...rec, gifted }), failed } };
     }
     return { status: 200, body: brief(rec) };
+  }
+
+  /**
+   * «Награды по пути» премьеры (premiere.ts › premiereMilestones, один раз на игрока): 10 контрамарок — стикер
+   * «Премьера!» в пак (без дневного лимита стикеров), 30 — значок «Премьера» для статуса, 60 — эффект «Золото»
+   * (как подарок: если уже куплен — только сообщение). В очереди игрока, как выдача стикеров за матч.
+   */
+  premiereReward(tgUser: number, id: 'sticker' | 'badge' | 'effect'): Promise<void> {
+    const prev = this.queue.get(tgUser) ?? Promise.resolve();
+    const run = prev
+      .then(async () => {
+        const u = await this.user({ id: tgUser, language_code: 'ru' });
+        const t = DICTS[u.lang].premiere;
+        const mark = id === 'sticker' ? 'st:premiere' : id === 'badge' ? PREMIERE_BADGE : PREMIERE_EFFECT;
+        const fresh = !u.items.includes(mark);
+        if (fresh && id === 'effect') {
+          // как подарок (shop-gift): «покупка» на 0 звёзд в учёте, эффект и пак — у игрока
+          await this.d.ledger.saveShopPayment({ charge: `premiere:${tgUser}:${PREMIERE_EFFECT}`, userId: tgUser, item: PREMIERE_EFFECT, stars: 0, refunded: false });
+          await this.give(u, PREMIERE_EFFECT, true);
+        } else if (fresh) {
+          u.items.push(mark);
+          await this.d.ledger.saveShopUser(u);
+        }
+        this.d.log('info', 'premiere_reward', { id });
+        const text = id === 'sticker' ? t.botSticker : id === 'badge' ? t.botBadge : t.botEffect;
+        if (id === 'badge') return void (await this.d.api('sendMessage', { chat_id: tgUser, text }).catch(() => undefined));
+        // уже в очереди игрока — выдаём напрямую (deliver встал бы в ту же очередь и ждал сам себя)
+        if (fresh) await this.issueRun(tgUser).catch((e: unknown) => this.d.log('warn', 'shop_issue', errFields(e)));
+        const st = await this.state(tgUser, false);
+        await this.notify(tgUser, u.lang, text, st.pack, true);
+      })
+      .catch((e: unknown) => this.d.log('warn', 'premiere_reward', errFields(e)));
+    this.queue.set(tgUser, run);
+    void run.finally(() => {
+      if (this.queue.get(tgUser) === run) this.queue.delete(tgUser);
+    });
+    return run;
   }
 
   /** Подписка для жеребьёвки: не смогли проверить — не участник (в отличие от бесплатного пака). */
