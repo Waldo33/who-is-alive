@@ -115,7 +115,7 @@ const LEGS: Record<'D' | 'S', Record<Legs, [string, string]>> = {
 };
 
 /** Как держит шланг. */
-export type Hose = 'hang' | 'back' | 'up' | 'upL' | 'upR' | 'aim' | 'front' | 'none';
+export type Hose = 'hang' | 'back' | 'up' | 'upL' | 'upR' | 'aim' | 'front' | 'out' | 'curl' | 'none';
 
 /** Путь шланга (клетки сетки) и наконечник: тело шланга — сталь, контур дорисуется сам. */
 const HOSE: Record<Exclude<Hose, 'none'>, { core: [number, number][]; tip: [number, number][] }> = {
@@ -128,6 +128,10 @@ const HOSE: Record<Exclude<Hose, 'none'>, { core: [number, number][]; tip: [numb
   // машет: наконечник то влево, то вправо
   upL: { core: [[9, 1], [10, 0], [10, -1], [10, -2], [9, -3]], tip: [[9, -4], [8, -5]] },
   upR: { core: [[9, 1], [10, 0], [11, -1], [12, -2], [13, -2]], tip: [[14, -3], [14, -4]] },
+  // слонёнок: шланг-хобот качнулся наружу, кончик подогнут внутрь
+  out: { core: [[9, 1], [10, 2], [11, 3], [12, 4], [13, 5], [14, 6], [14, 7], [14, 8]], tip: [[14, 9], [13, 10]] },
+  // слонёнок: хобот вскинут вбок, кончик завит к голове
+  curl: { core: [[9, 1], [10, 0], [11, -1], [12, -1], [13, -2], [14, -3]], tip: [[14, -4], [13, -5]] },
   // сбоку: нацелен вперёд, на уровне этикетки
   aim: { core: [[9, 1], [10, 2], [11, 3], [11, 4], [11, 5], [11, 6], [11, 7], [11, 8], [11, 9]], tip: [[12, 10], [13, 10]] },
   // спереди: шланг загибается к зрителю, наконечник смотрит прямо в камеру
@@ -240,7 +244,7 @@ export function extinguisherFrame(frame: number, o: ExOpts = {}): HTMLCanvasElem
   legs.forEach((row, i) => [...row].forEach((ch, x) => ch !== '.' && set(x, 18 + i, ch)));
   // пена: фонтанчик из поднятого наконечника (танец) или струя вперёд (удар)
   const foam: [number, number, string][] = [];
-  if (foamPh !== null && hose !== 'none' && hose !== 'hang' && hose !== 'back' && hose !== 'aim' && hose !== 'front') {
+  if (foamPh !== null && hose !== 'none' && hose !== 'hang' && hose !== 'back' && hose !== 'aim' && hose !== 'front' && hose !== 'out') {
     const tip = HOSE[hose].tip[HOSE[hose].tip.length - 1];
     const tx = tip[0] + shift;
     const ty = tip[1] - 1;

@@ -8,7 +8,8 @@ import type { Ctx } from '../pixels';
 import { F } from '../sprites';
 import type { View } from '../themes/types';
 import { KB_W, kotBananFrame, tearArcs, wailFace } from './kot-banan';
-import { disc, extinguisherFrame, flame } from './extinguisher';
+import { extinguisherFrame } from './extinguisher';
+import type { ExOpts, Hose } from './extinguisher';
 import { skinFigure } from './figures';
 import { fxOver, holoOver, holoSparks } from './shine';
 import { actorFrame } from './stickers';
@@ -116,7 +117,7 @@ export function drawCard(g: Ctx, ms: number, st: CardState): void {
   const SH = 146;
   const FLOOR = SY + SH - 8;
   const k = Math.floor(ms / 100);
-  if (st.item === 'extinguisher') exScene(g, ms, R, SY, SH, FLOOR);
+  if (st.item === 'extinguisher') exScene(g, ms, SY, SH, FLOOR);
   else rainScene(g, k, R, SY, SH, FLOOR);
   // ярлык «НОВОЕ» — у новых наборов (каталог: isNew)
   if (shopItem(st.item)?.isNew) {
@@ -155,66 +156,109 @@ function rainScene(g: Ctx, k: number, R: Rect, SY: number, SH: number, FLOOR: nu
   R(66, FLOOR, 18, 1, PAL.cyan);
 }
 
-// Огнетушка: стоит → моргает → машет шлангом → «танцует» фонтанчиком пены; вокруг горит декорация
-const EX_SEQ: { f: number; ms: number }[] = [
+// Огнетушка: стоит → моргает → машет шлангом → мотает шлангом, как слонёнок хоботом (и трубит пеной) → «танцует»
+type ExPose = { f: number; ms: number; o?: ExOpts };
+const TRUNK = (hose: Hose, ms: number, foam: number | null = null): ExPose => ({ f: F.D, ms, o: { hose, face: 'happy', foam } });
+const EX_SEQ: ExPose[] = [
   { f: F.D, ms: 900 },
   { f: F.D + 1, ms: 150 },
   { f: F.D, ms: 500 },
   ...[0, 1, 0, 1].map((i) => ({ f: F.WAVE + i, ms: 220 })),
+  { f: F.D, ms: 300 },
+  ...[0, 1].flatMap(() => [TRUNK('hang', 160), TRUNK('out', 140), TRUNK('curl', 140), TRUNK('out', 140)]),
+  TRUNK('hang', 160),
+  TRUNK('out', 120),
+  TRUNK('curl', 120),
+  ...[0, 1, 2, 3].map((i) => TRUNK('upR', 110, i)),
+  TRUNK('curl', 140),
+  TRUNK('out', 140),
   { f: F.D, ms: 400 },
   ...[0, 1, 2].flatMap(() => [0, 1, 2, 3].map((i) => ({ f: F.DANCE + i, ms: 160 }))),
   { f: F.D, ms: 300 },
 ];
 const EX_MS = EX_SEQ.reduce((a, p) => a + p.ms, 0);
 
-/** Витрина Огнетушки: тёмный павильон, горят фанерные декорации, прожектор, на полу — пена. */
-function exScene(g: Ctx, ms: number, R: Rect, SY: number, SH: number, FLOOR: number): void {
+// Язык пламени крупным пикселем (клетка = пиксель костюма): r — край, o — середина, y — сердцевина; два кадра — дрожит
+const FIRE: Record<'big' | 'small', [string[], string[]]> = {
+  big: [
+    ['..r....', '..rr..r', '.rorr.r', '.roorrr', 'rrooyor', 'royyyor', 'royyyyr', 'oyyyyyo'],
+    ['....r..', 'r..rr..', 'r.rror.', 'rrroor.', 'royoorr', 'royyyor', 'ryyyyor', 'oyyyyyo'],
+  ],
+  small: [
+    ['.r...', '.rr.r', 'rorrr', 'royor', 'oyyyo'],
+    ['...r.', 'r.rr.', 'rrror', 'royor', 'oyyyo'],
+  ],
+};
+const FIRE_COL: Record<string, string> = { r: PAL.red, o: PAL.orange, y: PAL.yellow };
+
+/** Витрина Огнетушки: тёмный павильон, горят фанерные декорации, прожектор, на полу — пена.
+ *  Всё, кроме костюма, — в его же крупном пикселе (×4), чтобы фон не был мельче героя. */
+function exScene(g: Ctx, ms: number, SY: number, SH: number, FLOOR: number): void {
   const k = Math.floor(ms / 100);
-  R(0, SY, CARD_W, SH, PAL.night);
-  dither(g, 0, SY, CARD_W, 30, PAL.ink);
-  // дым под потолком
-  for (let i = 0; i < 9; i++) {
-    const x = ((i * 23 + k) % (CARD_W + 30)) - 15;
-    disc(g, x, SY + 14 + (i % 3) * 5, 10 + (i % 2) * 4, PAL.dusk);
+  const P = 4;
+  // сетка фона совпадает с сеткой костюма: он стоит с x = 54 → сдвиг 2
+  const OX = -2;
+  const W = Math.ceil((CARD_W - OX) / P);
+  const H = Math.ceil(SH / P);
+  const fl = Math.round((FLOOR - SY) / P);
+  const { c, g: b } = canvas(W, H);
+  const R = (x: number, y: number, w: number, h: number, col: string) => {
+    b.fillStyle = col;
+    b.fillRect(x, y, w, h);
+  };
+  R(0, 0, W, H, PAL.night);
+  dither(b, 0, 0, W, 4, PAL.ink);
+  // дым под потолком: комки по 2–3 клетки, плывут медленно
+  const SMOKE: [number, number][] = [[0, 0], [1, 0], [2, 0], [-1, 1], [0, 1], [1, 1], [2, 1], [3, 1], [0, 2], [1, 2], [2, 2]];
+  for (let i = 0; i < 5; i++) {
+    const x = ((i * 11 + Math.floor(ms / 600)) % (W + 6)) - 3;
+    const y = 2 + (i % 2) * 2;
+    for (const [dx, dy] of SMOKE) R(x + dx, y + dy, 1, 1, dy === 0 && dx < 2 ? PAL.slate : PAL.dusk);
   }
   // фанерные декорации по бокам — горят
-  for (const [x, w] of [[6, 34], [CARD_W - 40, 34]] as const) {
-    R(x, SY + 56, w, FLOOR - SY - 56, PAL.brick);
-    R(x, SY + 56, w, 2, PAL.clay);
-    for (let i = 6; i < w; i += 8) R(x + i, SY + 58, 1, FLOOR - SY - 58, PAL.umber);
-    R(x + w / 2 - 1, FLOOR - 10, 2, 10, PAL.umber);
+  for (const x of [1, W - 10]) {
+    R(x, 13, 9, fl - 13, PAL.brick);
+    R(x, 13, 9, 1, PAL.clay);
+    for (let i = 2; i < 9; i += 3) R(x + i, 14, 1, fl - 14, PAL.umber);
   }
-  const fl: [number, number, number][] = [[10, 12, 46], [22, 14, 62], [34, 10, 40], [CARD_W - 34, 10, 44], [CARD_W - 22, 14, 66], [CARD_W - 10, 12, 50]];
-  fl.forEach(([cx, w, h], i) => flame(g, cx, FLOOR - 1, w + ((k + i) % 2), h + (((k + i * 2) % 4) - 1) * 3));
-  // искры
-  for (let i = 0; i < 10; i++) {
-    const side = i % 2 ? CARD_W - 24 : 24;
-    const y = FLOOR - 20 - ((i * 17 + k * 4) % 90);
-    R(side + ((i * 7) % 15) - 7, SY + y, 1, 1, i % 3 ? PAL.amber : PAL.yellow);
+  const flames: [number, 'big' | 'small'][] = [[0, 'small'], [3, 'big'], [W - 11, 'big'], [W - 5, 'small']];
+  flames.forEach(([x, kind], i) => {
+    const spr = FIRE[kind][Math.floor(ms / 150 + i) % 2];
+    spr.forEach((row, y) => [...row].forEach((ch, dx) => ch !== '.' && R(x + dx, fl - spr.length + y, 1, 1, FIRE_COL[ch])));
+  });
+  // искры: по клетке вверх от огня
+  for (let i = 0; i < 6; i++) {
+    const x = i % 2 ? W - 7 + (i % 3) : 4 + (i % 3);
+    const y = fl - 9 - ((i * 5 + Math.floor(ms / 200)) % 14);
+    R(x, y, 1, 1, i % 3 ? PAL.amber : PAL.yellow);
   }
-  // прожектор и пол
-  g.fillStyle = 'rgba(254,231,97,0.10)';
+  // прожектор: ступеньками по строкам
+  b.fillStyle = 'rgba(254,231,97,0.10)';
+  for (let y = 0; y <= fl; y++) {
+    const hw = 4 + Math.floor((y * 9) / fl);
+    b.fillRect(Math.round(W / 2) - hw, y, hw * 2, 1);
+  }
+  // пол и лужа пены у ног
+  R(0, fl, W, H - fl, PAL.dusk);
+  R(13, fl, 20, 1, PAL.steel);
+  for (let x = 15; x < 31; x++) if (x % 3) R(x, fl - 1 + ((x + (k >> 2)) % 2), 1, 1, x % 4 ? PAL.white : PAL.mist);
+  g.save();
   g.beginPath();
-  g.moveTo(74, SY);
-  g.lineTo(106, SY);
-  g.lineTo(140, FLOOR + 4);
-  g.lineTo(40, FLOOR + 4);
-  g.fill();
-  R(0, FLOOR, CARD_W, SY + SH - FLOOR, PAL.dusk);
-  R(52, FLOOR, 76, 2, PAL.steel);
-  // лужа пены у ног
-  for (let x = 60; x < 120; x += 3) R(x, FLOOR - 1 + ((x / 3) % 2), 2, 1, (x / 3) % 4 ? PAL.white : PAL.mist);
+  g.rect(0, SY, CARD_W, SH);
+  g.clip();
+  g.drawImage(c, OX, SY, W * P, H * P);
+  g.restore();
   // сама Огнетушка ×4
   let t = ms % EX_MS;
-  let f: number = F.D;
+  let pose = EX_SEQ[0];
   for (const p of EX_SEQ) {
     if (t < p.ms) {
-      f = p.f;
+      pose = p;
       break;
     }
     t -= p.ms;
   }
-  const h = extinguisherFrame(f);
+  const h = extinguisherFrame(pose.f, pose.o);
   const hs = 4;
   const x0 = Math.round(CARD_W / 2 - (h.width * hs) / 2);
   const y0 = FLOOR + 2 - h.height * hs;

@@ -30,7 +30,7 @@ export interface ShopItem {
 export const SHOP_ITEMS: ShopItem[] = [
   { id: 'kotBanan', stars: 79, was: 129, isNew: true },
   // «Огнетушка»: всё горит, а он по сценарию (идея владельца 28.11.2026 по мему про спокойствие среди пожара)
-  { id: 'extinguisher', stars: 79, was: 129, isNew: true },
+  { id: 'extinguisher', stars: 49, was: 79, isNew: true },
   // эффекты — от самых эффектных к простым (сетка владельца 28.11.2026 под пополнение 100⭐: на сотню —
   // одна вещь из лучших и одна попроще, VHS самый дорогой — он на приманке «Собери свой пак!»)
   { id: 'vhs', stars: 69, isNew: true, effect: true },
