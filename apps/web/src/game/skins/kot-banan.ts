@@ -43,18 +43,19 @@ const CAT: CharStyle = {
  * прорези в кожуре под мордочкой. Шаблон — левая (для смотрящего) лапка спереди или спиной: столбцы
  * «край банана − 2», «− 1» и сам край (крайний пиксель кожуры: прорезь, остальное остаётся жёлтым между
  * лапкой и мордочкой), строки от `y`; правая — зеркально.
- * a — шёрстка, d — полоска, p — лапа, c — подушечка, h — прорезь в кожуре.
+ * a — шёрстка, d — полоска, p — лапа, c — подушечка, h — прорезь в кожуре, o — контур поднятой лапки
+ * со стороны мордочки (иначе серая лапка сливается с серой головой).
  */
 const PAW: Record<string, { y: number; rows: string[] }> = {
   down: { y: 19, rows: ['.ah', 'aah', 'dd.', 'aa.', 'pp.'] },
   // при шаге лапка уходит вперёд — видна короче
   fwd: { y: 19, rows: ['.ah', 'aah', 'dd.', 'pp.'] },
   // поднятая лапка — ладошкой к нам
-  up: { y: 12, rows: ['pp.', 'cp.', 'aa.', 'dd.', 'aa.', 'dd.', 'aa.', '.ah', '.ah'] },
+  up: { y: 12, rows: ['ppo', 'cpo', 'aao', 'ddo', 'aao', 'ddo', 'aao', '.ah', '.ah'] },
   // машет: лапка вбок, пониже, чем «вверх»
-  out: { y: 15, rows: ['pp.', 'cp.', 'aa.', 'dd.', '.ah', '.ah'] },
+  out: { y: 15, rows: ['ppo', 'cpo', 'aao', 'ddo', '.ah', '.ah'] },
   // испуг: лапки врозь
-  spread: { y: 17, rows: ['p..', 'cp.', '.ah', '.ah'] },
+  spread: { y: 17, rows: ['po.', 'cpo', '.ah', '.ah'] },
 };
 
 /** Лапка сбоку (вид S, нос в +x): точки [dx от середины банана, y, цвет]. */
@@ -66,7 +67,7 @@ const SIDE_PAW: Record<'down' | 'guard' | 'jab', [number, number, string][]> = {
   // удар: лапка вперёд до упора
   jab: [[-4, 19, 'h'], [-3, 19, 'a'], [-3, 20, 'a'], [-2, 21, 'a'], [-1, 21, 'a'], [0, 21, 'd'], [1, 21, 'a'], [2, 21, 'a'], [3, 21, 'd'], [4, 21, 'a'], [5, 21, 'a'], [6, 20, 'p'], [7, 20, 'p'], [6, 21, 'p'], [7, 21, 'p']],
 };
-const PAW_COL: Record<string, string> = { a: PAL.slate, d: PAL.steel, p: PAL.mist, c: PAL.coral, h: PAL.umber };
+const PAW_COL: Record<string, string> = { a: PAL.slate, d: PAL.steel, p: PAL.mist, c: PAL.coral, h: PAL.umber, o: PAL.ink };
 
 /** Какие лапки у кадра: [левая, правая] спереди или спиной; у вида сбоку — одна ближняя. */
 function pawsOf(view: View, arms: Arms, legs: Legs, face: Face): [string, string] | { side: keyof typeof SIDE_PAW; dx: number } {
