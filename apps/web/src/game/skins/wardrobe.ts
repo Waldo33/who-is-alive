@@ -1,5 +1,5 @@
 import { PAL } from '@kto/assets';
-import { DICTS, EFFECTS, STICKER_LIST, fmt, isEffect, shopItem } from '@kto/game-core';
+import { DICTS, EFFECTS, STICKER_LIST, earnOnly, fmt, isEffect, shopItem } from '@kto/game-core';
 import type { EffectId } from '@kto/game-core';
 import type { Lang, ShopItemId, SkinId, StickerId } from '@kto/game-core';
 import { text } from '../art';
@@ -13,6 +13,7 @@ import type { ExOpts, Hose } from './extinguisher';
 import { skinFigure } from './figures';
 import { critterFrame, isCritter } from './critters';
 import { critterScene } from './critters-card';
+import { snowmanFrame } from './snowman';
 import { fxOver, holoOver, holoSparks } from './shine';
 import { actorFrame } from './stickers';
 
@@ -142,7 +143,7 @@ export function drawCard(g: Ctx, ms: number, st: CardState): void {
   const k = Math.floor(ms / 100);
   if (st.item === 'extinguisher') exScene(g, ms, SY, SH, FLOOR);
   else if (isCritter(st.item)) critterScene(g, st.item, ms, SY, SH, FLOOR);
-  else rainScene(g, k, R, SY, SH, FLOOR);
+  else rainScene(g, k, R, SY, SH, FLOOR, st.item === 'snowman');
   // ярлык «НОВОЕ» — у новых наборов (каталог: isNew)
   if (shopItem(st.item)?.isNew) {
     const tw = text(g, t.isNew, 0, -100, PAL.white, FONT, { outline: null });
@@ -150,22 +151,24 @@ export function drawCard(g: Ctx, ms: number, st: CardState): void {
     text(g, t.isNew, CARD_W - 9 - tw / 2, SY + 8, PAL.white, FONT, { outline: null });
   }
   if (isEffect(st.item)) return fxCard(g, k, st.item, t, R, SY + SH, st.skin ?? null);
-  if (st.item === 'kotBanan') catScene(g, ms, k, FLOOR);
+  if (st.item === 'snowman') snowmanScene(g, ms, FLOOR);
+  else if (st.item === 'kotBanan') catScene(g, ms, k, FLOOR);
   R(0, SY + SH, CARD_W, 1, PAL.yellow);
   giftRow(g, st, t, R);
 }
 
 type Rect = (x: number, y: number, w: number, h: number, c: string) => void;
 
-/** Сцена Кот-банана и эффектов: дождь, прожектор, лужа. */
-function rainScene(g: Ctx, k: number, R: Rect, SY: number, SH: number, FLOOR: number): void {
+/** Сцена Кот-банана и эффектов: дождь, прожектор, лужа; у Снеговика вместо дождя — медленный снег. */
+function rainScene(g: Ctx, k: number, R: Rect, SY: number, SH: number, FLOOR: number, snowy = false): void {
   R(0, SY, CARD_W, SH, PAL.navy);
   dither(g, 0, SY + 40, CARD_W, 40, PAL.night);
   R(0, SY + 80, CARD_W, SH - 80, PAL.night);
   for (let i = 0; i < 70; i++) {
-    const x = (i * 37) % CARD_W;
-    const y = SY + ((i * 53 + k * 6) % (SH - 20));
-    R(x, y, 1, 3, i % 3 ? PAL.blue : PAL.cyan);
+    const x = (i * 37 + (snowy ? Math.floor((k + i * 5) / 6) % 3 : 0)) % CARD_W;
+    const y = SY + ((i * 53 + k * (snowy ? 1 + (i % 2) : 6)) % (SH - 20));
+    if (snowy) R(x, y, i % 4 ? 1 : 2, i % 4 ? 1 : 2, i % 3 ? PAL.white : PAL.mist);
+    else R(x, y, 1, 3, i % 3 ? PAL.blue : PAL.cyan);
   }
   g.fillStyle = 'rgba(254,231,97,0.10)';
   g.beginPath();
@@ -307,11 +310,27 @@ function catScene(g: Ctx, ms: number, k: number, FLOOR: number): void {
   holoSparks(g, k, { x: x0, y: y0, w: h.width * hs, h: h.height * hs, k: hs }, 2);
 }
 
+/** Снеговик ×4 под снегом: стоит, танцует, машет (не ревёт — на ходу подпрыгивает). */
+function snowmanScene(g: Ctx, ms: number, FLOOR: number): void {
+  const { p } = poseAt(ms);
+  const hs = 4;
+  const h = snowmanFrame(p.f, p.v, p.s ?? 0);
+  const x0 = Math.round(CARD_W / 2 - (h.width * hs) / 2);
+  const y0 = FLOOR + 2 - h.height * hs + (p.hop ?? 0) * hs;
+  g.drawImage(h, x0, y0, h.width * hs, h.height * hs);
+}
+
 /** Имя набора, подпись и ряд из 7 стикеров в подарок. */
 function giftRow(g: Ctx, st: CardState, t: (typeof DICTS)['ru']['shop'], R: Rect): void {
   // имя, подпись, подарок
   text(g, t.items[st.item].name, 90, 152, PAL.yellow, FONT, { size: 2 });
   text(g, t.items[st.item].tagline, 90, 172, PAL.white, FONT);
+  // награда премьеры: стикеров в наборе нет — вместо ряда подарков две строки «за что»
+  if (earnOnly(st.item)) {
+    text(g, t.earnGift, 90, 196, PAL.yellow, FONT);
+    text(g, t.earnHow, 90, 212, PAL.mist, FONT);
+    return;
+  }
   text(g, t.gift, 90, 187, PAL.yellow, FONT);
   const list = STICKER_LIST.filter((s) => s.set === st.item);
   const TW = 20;
@@ -427,6 +446,6 @@ export function starsIcon(): HTMLCanvasElement {
 
 /** Значок набора в списке гардероба: маленький персонаж набора (×1, с контуром). */
 export function itemIcon(item: ShopItemId): HTMLCanvasElement {
-  const ICONS: Record<ShopItemId, () => HTMLCanvasElement> = { kotBanan: () => kotBananFrame(F.D, 'D'), extinguisher: () => extinguisherFrame(F.D), capybara: () => critterFrame('capybara', F.D), goose: () => critterFrame('goose', F.D), beaver: () => critterFrame('beaver', F.D), ...(Object.fromEntries(EFFECTS.map((fx) => [fx, () => fxActor(fx, F.D, 6)])) as Record<EffectId, () => HTMLCanvasElement>) };
+  const ICONS: Record<ShopItemId, () => HTMLCanvasElement> = { kotBanan: () => kotBananFrame(F.D, 'D'), extinguisher: () => extinguisherFrame(F.D), snowman: () => snowmanFrame(F.D, 'D'), capybara: () => critterFrame('capybara', F.D), goose: () => critterFrame('goose', F.D), beaver: () => critterFrame('beaver', F.D), ...(Object.fromEntries(EFFECTS.map((fx) => [fx, () => fxActor(fx, F.D, 6)])) as Record<EffectId, () => HTMLCanvasElement>) };
   return ICONS[item]();
 }

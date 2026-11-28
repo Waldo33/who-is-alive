@@ -8,6 +8,7 @@ import { themeLook } from '../themes';
 import { ST_FRAMES, R, actorFrame, cap, put, say, star } from './stickers';
 import { drawMeme } from './gestures';
 import type { Art } from './stickers';
+import { badgeIcon } from './badges';
 
 /**
  * Стикеры «за игру» (бесплатные, открываются в матчах): узнаваемое с площадки — хлопушка, автомат «Крутки»,
@@ -598,6 +599,23 @@ export const PLAY_ART: Art[] = [
         if (y < 78) coin(g, x, y, t + i);
       }
       cap(g, 'casino', lang, 84, PAL.yellow);
+    },
+  },
+  {
+    // «Новогодняя премьера» (10 контрамарок): актёр машет рядом с контрамаркой, идёт снег, билет блестит
+    id: 'premiere',
+    draw(g, t, lang) {
+      for (let i = 0; i < 12; i++) {
+        const x = (i * 29 + 5) % 92 + 2;
+        const y = ((i * 19 + t * 4) % 84) - 4;
+        R(g, x + (Math.floor((t + i) / 3) % 2), y, 2, 2, i % 3 ? PAL.white : PAL.mist);
+      }
+      const fr = [F.WAVE, F.WAVE + 1, F.WAVE + 2, F.WAVE + 1][Math.floor(t / 2) % 4];
+      put(g, actorFrame(fr), 6, 22, 3);
+      const bob = Math.floor(t / 4) % 2 ? -2 : 0;
+      put(g, badgeIcon('premiere'), 50, 18 + bob, 2);
+      if (t % 10 < 3) for (const [x, y] of [[54, 22], [88, 30], [70, 52]] as const) star(g, x, y + bob, t % 10 === 1 ? PAL.white : PAL.yellow);
+      cap(g, 'premiere', lang, 84, PAL.yellow);
     },
   },
 ];

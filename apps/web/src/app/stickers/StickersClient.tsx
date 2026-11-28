@@ -2,7 +2,7 @@
 
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { DICTS, EFFECTS, LURE_FX, MY_COLORS, MY_FIGS, MY_COMMON_POSES, MY_MAX, MY_SLOT_EVERY, STICKER_LIST, THEME_RULES, canDrop, fmt, isEffect, myCaption, myPosesOf, myTop, rude } from '@kto/game-core';
+import { DICTS, EFFECTS, LURE_FX, MY_COLORS, MY_FIGS, MY_COMMON_POSES, MY_MAX, MY_SLOT_EVERY, STICKER_LIST, THEME_RULES, canDrop, earnOnly, fmt, isEffect, myCaption, myPosesOf, myTop, rude } from '@kto/game-core';
 import type { EffectId, Lang, MyFig, MyPose, MySticker, ShopItemId, StickerId, StickerMeta } from '@kto/game-core';
 import { PAL } from '@kto/assets';
 import { track } from '@/lib/analytics';
@@ -11,6 +11,7 @@ import { bootTelegram, haptic, inTelegram, linkTelegramOnce, openTelegram, shopC
 import type { ShopState } from '@/lib/telegram';
 import { prepareWebLogin, resumeWebLogin, startWebLogin } from '@/lib/tg-login';
 import type { TgLogin } from '@/lib/tg-login';
+import { usePremiereOn } from '@/lib/premiere-on';
 import { TopBar } from '@/ui/TopBarView';
 import { ST_SIZE, STICKERS, stickerFrame, stickerFrames, withCapColor } from '@/game/skins/stickers';
 import type { StickerDef } from '@/game/skins/stickers';
@@ -62,6 +63,7 @@ const CHANNEL = 'https://t.me/benobody_app';
 
 export default function StickersClient() {
   const router = useRouter();
+  const prOn = usePremiereOn();
   const [lang, setLang] = useState<Lang>('ru');
   const t = DICTS[lang].shop;
   const b = t.build;
@@ -112,6 +114,8 @@ export default function StickersClient() {
 
   const s = st ?? PREVIEW;
   const open = useMemo(() => new Set(s.open ?? []), [s.open]);
+  // стикер «Премьера!» (награда «Новогодней премьеры») виден в сезон или когда уже открыт
+  const list = useMemo(() => STICKER_LIST.filter((m) => m.id !== 'premiere' || open.has(m.id) || prOn), [open, prOn]);
   const off = useMemo(() => new Set(s.off ?? []), [s.off]);
   const my = s.my ?? [];
   const figs = new Set(s.figs ?? ['actor']);
@@ -219,7 +223,7 @@ export default function StickersClient() {
   // сетка: размер ячейки — самый крупный, при котором всё влезает без прокрутки
   // места под свои стикеры открываются постепенно: закрытые — замочками в конце сетки
   const slots = Math.max(my.length, Math.min(MY_MAX, st?.slots ?? MY_MAX));
-  const count = STICKER_LIST.length + my.length + (my.length < slots ? 1 : 0) + (MY_MAX - slots);
+  const count = list.length + my.length + (my.length < slots ? 1 : 0) + (MY_MAX - slots);
   useEffect(() => {
     const el = gridRef.current;
     if (!el || tab !== 'pack') return;
@@ -480,6 +484,9 @@ export default function StickersClient() {
 
   // витрина эффекта — на выбранном открытом стикере, иначе на своём, иначе на первом открытом
   const owns = new Set(st?.effects ?? []);
+  // эффекты «Новогодней премьеры» не продаются: на витрине — пока идёт премьера, в строке выбора — только полученные
+  const fxShop = EFFECTS.filter((fx) => !earnOnly(fx) || prOn || owns.has(fx));
+  const fxPickable = EFFECTS.filter((fx) => !earnOnly(fx) || owns.has(fx));
   const fxBase = ((): { def: Pick<StickerDef, 'draw'>; name: string } => {
     if (fxFor?.std) return { def: withCapColor(STICKERS.find((x) => x.id === fxFor.std)!, fxFor.stdColor), name: t.stickers[fxFor.std].join(' ') };
     if (fxFor) {
@@ -518,12 +525,12 @@ export default function StickersClient() {
   };
   // сайт с входом через Telegram: ссылка на счёт эффекта — заранее (оплата откроется сразу из нажатия)
   useEffect(() => {
-    if (!inTg && tgOn && tab === 'fx' && st && !st.effects?.includes(fxSel)) void prefetchInvoice(fxSel);
+    if (!inTg && tgOn && tab === 'fx' && st && !st.effects?.includes(fxSel) && !earnOnly(fxSel)) void prefetchInvoice(fxSel);
   }, [inTg, tgOn, tab, st, fxSel]);
   const buyFx = async () => {
     // сайт: с входом через Telegram — оплата в приложении Telegram, без входа — в бота
     if (!inTg && !tgOn) return toTg('fx');
-    if (busy || owns.has(fxSel)) return;
+    if (busy || owns.has(fxSel) || earnOnly(fxSel)) return;
     const fx = fxSel;
     setBusy(true);
     setFxNote(inTg ? t.paying : t.payInTg);
@@ -568,7 +575,7 @@ export default function StickersClient() {
    */
   const fxRow = (cur: EffectId | null, pick: (fx: EffectId | null) => void, on: boolean, idle = b.fxPick) => (
     <div className={on ? 'stickers-fxpick' : 'stickers-fxpick idle'} role="radiogroup" aria-label={b.fx} aria-disabled={!on}>
-      {[null, ...EFFECTS.filter((fx) => owns.has(fx)), ...EFFECTS.filter((fx) => !owns.has(fx))].map((fx) => {
+      {[null, ...fxPickable.filter((fx) => owns.has(fx)), ...fxPickable.filter((fx) => !owns.has(fx))].map((fx) => {
         const now = cur === fx;
         const mine = !fx || owns.has(fx);
         const name = fx ? t.items[fx].title : b.fxNone;
@@ -657,7 +664,7 @@ export default function StickersClient() {
             )}
             {ready && (
               <div className="stickers-grid" style={{ gridTemplateColumns: `repeat(${cols}, ${tile}px)`, gridAutoRows: `${tile}px` }}>
-                {STICKER_LIST.map((m) => {
+                {list.map((m) => {
                   const isOpen = open.has(m.id);
                   const isOff = off.has(m.id);
                   const look = lookOf(m.id);
@@ -764,7 +771,7 @@ export default function StickersClient() {
         <>
           {/* эффекты лентой: купленные — с галочкой */}
           <div className="wardrobe-sets stickers-fxset" role="tablist">
-            {EFFECTS.map((fx) => (
+            {fxShop.map((fx) => (
               <button key={fx} role="tab" aria-selected={fx === fxSel} className={fx === fxSel ? 'wardrobe-set on' : 'wardrobe-set'} onClick={() => toFx(fx, fxFor)} aria-label={t.items[fx].title}>
                 {fxIcons[fx] && <img src={fxIcons[fx]} alt="" width={18 * 2} height={30 * 2} />}
                 {owns.has(fx) ? <i className="wardrobe-mark mine">✓</i> : null}
@@ -782,10 +789,14 @@ export default function StickersClient() {
             <p className="stickers-fxname">
               <b>{t.items[fxSel].title}</b> · {t.items[fxSel].tagline}
             </p>
-            <p className="stickers-note">{fxNote || (owns.has(fxSel) && !fxFor ? b.fxOwned : `${b.fxHint}: ${fxBase.name}`)}</p>
+            <p className="stickers-note">{fxNote || (earnOnly(fxSel) && !owns.has(fxSel) ? t.earnOnly : owns.has(fxSel) && !fxFor ? b.fxOwned : `${b.fxHint}: ${fxBase.name}`)}</p>
             {owns.has(fxSel) ? (
               <button className="btn small" onClick={() => void fxApply(fxSel)} aria-disabled={busy}>
                 {fxFor ? fmt(b.fxPut, { name: fxBase.name }) : b.back}
+              </button>
+            ) : earnOnly(fxSel) ? (
+              <button className="btn small" onClick={() => router.push('/premiere')}>
+                {t.earnOpen}
               </button>
             ) : inTg || tgOn ? (
               <button className="btn" onClick={() => void buyFx()} aria-disabled={busy}>

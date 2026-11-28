@@ -274,6 +274,65 @@ function iceFx(g: Ctx, t: number, b: Box): void {
   iceFrost(g, t, { x: b.x + pad, y: b.y + pad, w: b.w - 2 * pad, h: b.h - 2 * pad, k: b.k });
 }
 
+/**
+ * «Снегопад» (награда «Новогодней премьеры»): снег идёт за фигуркой и ложится белой шапкой на её верхние края,
+ * силуэт чуть холоднее.
+ */
+function snowOver(g: Ctx, t: number, b: Box): void {
+  const m = maskOf(g, b);
+  const rows = m.length;
+  const cols = m[0]?.length ?? 0;
+  g.save();
+  g.globalCompositeOperation = 'source-atop';
+  g.fillStyle = 'rgba(192,203,220,0.16)';
+  g.fillRect(b.x, b.y, b.w, b.h);
+  g.restore();
+  // шапка: верхняя клетка силуэта в каждом столбце верхней половины (голова, плечи; подпись внизу не трогаем)
+  for (let i = 0; i < cols; i++)
+    for (let j = 0; j < rows / 2; j++) {
+      if (!m[j][i]) continue;
+      px(g, b, i, j, PAL.white);
+      if (m[j + 1]?.[i] && hash(i, j, 7) < 0.5) px(g, b, i, j + 1, PAL.mist);
+      break;
+    }
+  // хлопья вокруг: редкие, серые — на стикере белая обводка делает из каждой снежинку
+  const fl = canvas(b.w, b.h);
+  const n = Math.max(4, Math.round((cols * rows) / 90));
+  for (let s = 0; s < n; s++) {
+    const i = Math.floor(((s + hash(s, 1, 11)) / n) * cols) + (Math.floor((t + s * 3) / 4) % 2);
+    const j = Math.floor((hash(s, 2, 11) * rows + t * (1 + (s % 2))) % rows);
+    fl.g.fillStyle = PAL.mist;
+    fl.g.fillRect(i * b.k, j * b.k, b.k, b.k);
+  }
+  g.save();
+  g.globalCompositeOperation = 'destination-over';
+  g.drawImage(fl.c, b.x, b.y);
+  g.restore();
+}
+
+/** «Гирлянда» (награда «Новогодней премьеры»): огоньки по контуру силуэта, цвета бегут по кругу. */
+function garlandOver(g: Ctx, t: number, b: Box): void {
+  const m = maskOf(g, b);
+  const on = [PAL.red, PAL.yellow, PAL.green, PAL.cyan];
+  const off = [PAL.wine, PAL.umber, PAL.dusk, PAL.navy];
+  let n = 0;
+  for (let j = 0; j < m.length; j++)
+    for (let i = 0; i < m[j].length; i++) {
+      if (m[j][i] || !(m[j - 1]?.[i] || m[j + 1]?.[i] || m[j][i - 1] || m[j][i + 1])) continue;
+      // лампочка — на каждой третьей клетке контура; горит та, чей номер совпал с шагом бегущей волны
+      if ((i + j) % 3) continue;
+      const c = (i + j) / 3 + n++;
+      const lit = (c + Math.floor(t / 2)) % 3 !== 0;
+      px(g, b, i, j, (lit ? on : off)[Math.floor((i + 2 * j) / 3) % 4]);
+    }
+  // тёплый отсвет по силуэту
+  g.save();
+  g.globalCompositeOperation = 'source-atop';
+  g.fillStyle = t % 4 < 2 ? 'rgba(254,231,97,0.10)' : 'rgba(254,174,52,0.06)';
+  g.fillRect(b.x, b.y, b.w, b.h);
+  g.restore();
+}
+
 /** Эффект стикера (товар «Эффекты» в гардеробе) поверх холста, где только стикер. period — кадров в стикере. */
 export function fxOver(g: Ctx, fx: EffectId, t: number, b: Box, period = 20): void {
   if (fx === 'holo') holoOver(g, t, b, 0.3, period);
@@ -282,6 +341,8 @@ export function fxOver(g: Ctx, fx: EffectId, t: number, b: Box, period = 20): vo
   else if (fx === 'gold') goldOver(g, t, b, period);
   else if (fx === 'fire') fireOver(g, t, b);
   else if (fx === 'vhs') vhsOver(g, t, b);
+  else if (fx === 'snow') snowOver(g, t, b);
+  else if (fx === 'garland') garlandOver(g, t, b);
   else iceFx(g, t, b);
 }
 

@@ -7,7 +7,7 @@ import { silentLogger } from '../src/log';
 import { GameServer } from '../src/server';
 import { RemoteLedger, Shop, localLedger, packName, shopLedgerOp, wantedStickers } from '../src/shop';
 import { MemoryStore } from '../src/store';
-import { SHOP_ITEMS, auraOf, skinOf } from '@kto/game-core';
+import { NO_STATS, PREMIERE_BADGE, SHOP_ITEMS, buyItem, auraOf, badgesOf, skinOf } from '@kto/game-core';
 
 /** Гардероб: бесплатный пак, покупка за звёзды, выдача стикеров в личный пак (shop.ts). */
 
@@ -584,6 +584,28 @@ describe('гардероб', () => {
     } finally {
       await srv.close();
     }
+  });
+
+  it('премьера, награды по пути: стикер в пак, значок, свои эффекты подарком — по одному разу; купить их нельзя', async () => {
+    const { bot, calls, store } = makeBot();
+    await bot.shop.premiereReward(77, 'sticker');
+    await bot.shop.premiereReward(77, 'snow');
+    await bot.shop.premiereReward(77, 'badge');
+    await bot.shop.premiereReward(77, 'garland');
+    await bot.shop.premiereReward(77, 'garland');
+    const u = (await store.shopUser(77))!;
+    expect(u.items).toEqual(expect.arrayContaining(['st:premiere', PREMIERE_BADGE, 'snow', 'garland']));
+    expect(u.items.filter((x) => x === 'garland')).toHaveLength(1);
+    expect(buyItem('snow')).toBeUndefined();
+    expect(buyItem('garland')).toBeUndefined();
+    expect(badgesOf(NO_STATS, u.items, 0).find((b) => b.id === 'premiere')?.have).toBe(true);
+    expect(calls.filter((c) => c.method === 'sendMessage').length).toBeGreaterThanOrEqual(3);
+    // 60 — скин «Снеговик»: сразу надет, значок скина открыт, купить нельзя
+    await bot.shop.premiereReward(77, 'skin');
+    const w = (await store.shopUser(77))!;
+    expect(skinOf(w.items)).toBe('snowman');
+    expect(buyItem('snowman')).toBeUndefined();
+    expect(badgesOf(NO_STATS, w.items, 0).find((b) => b.id === 'snowman')?.have).toBe(true);
   });
 
   it('список кнопки shop-gift — весь каталог гардероба', async () => {

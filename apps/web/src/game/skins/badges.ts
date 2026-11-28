@@ -5,6 +5,7 @@ import { F } from '../sprites';
 import { slotBadgeFrame, slotBadgeStill } from './badge-slots';
 import type { SlotBadge } from './badge-slots';
 import { kotBananFrame } from './kot-banan';
+import { snowmanFrame } from './snowman';
 import { extinguisherStand } from './extinguisher';
 import { critterFrame, isCritter } from './critters';
 import type { CritterId } from './critters';
@@ -16,7 +17,28 @@ import type { CritterId } from './critters';
  */
 const K: Record<string, string> = { o: PAL.ink, w: PAL.white, y: PAL.yellow, a: PAL.amber, r: PAL.red, v: PAL.wine, d: PAL.dusk, s: PAL.slate, u: PAL.umber };
 
-const ROWS: Record<'onSet' | 'star' | 'director' | 'oscar', string[]> = {
+const ROWS: Record<'onSet' | 'star' | 'director' | 'oscar' | 'premiere', string[]> = {
+  // контрамарка «Новогодней премьеры»: билет с вырезами по бокам, перфорация, звезда
+  premiere: [
+    '..................',
+    '..................',
+    '..................',
+    'oooooooooooooooooo',
+    'oyyyyyyyyyyyyyyyyo',
+    'oaaaaoaaaaaaaaaaao',
+    'ooaaaaaaaaawaaaaoo',
+    '..oaaoaaaawwwaao..',
+    '..oaaaaaawwwwwao..',
+    '..oaaoaaaawwwaao..',
+    '..oaaaaaaawawaao..',
+    'ooaaaoaaaaaaaaaaoo',
+    'oaaaaaaaaaaaaaaaao',
+    'ouuuuouuuuuuuuuuuo',
+    'oooooooooooooooooo',
+    '..................',
+    '..................',
+    '..................',
+  ],
   // хлопушка
   onSet: [
     '..........ooo.....',
@@ -123,10 +145,10 @@ function reel(): HTMLCanvasElement {
   return c;
 }
 
-/** Голова Кот-банана: верх кадра стоя (банан + морда). */
-function kotBananHead(): HTMLCanvasElement {
-  const f = kotBananFrame(F.D, 'D');
-  const { c, g } = canvas(f.width, 21);
+/** Голова скина: верх кадра стоя (Кот-банан — банан и морда, Снеговик — ведро, голова и шарф). */
+function skinHead(id: 'kotBanan' | 'snowman'): HTMLCanvasElement {
+  const f = (id === 'snowman' ? snowmanFrame : kotBananFrame)(F.D, 'D');
+  const { c, g } = canvas(f.width, id === 'snowman' ? 19 : 21);
   g.drawImage(f, 0, 0);
   return c;
 }
@@ -191,7 +213,7 @@ function starShine(src: HTMLCanvasElement, t: number): HTMLCanvasElement {
 
 function art(id: BadgeId, t?: number): HTMLCanvasElement {
   if (id === 'reel') return reel();
-  if (id === 'kotBanan') return kotBananHead();
+  if (id === 'kotBanan' || id === 'snowman') return skinHead(id);
   if (id === 'extinguisher') return extinguisherBadge();
   if (isCritter(id)) return critterHead(id);
   const rows = ROWS[id as keyof typeof ROWS];

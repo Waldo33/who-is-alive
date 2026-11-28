@@ -2,7 +2,7 @@
 
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
-import { DICTS, SHOP_ITEMS, STICKER_LIST, fmt, isEffect, isSkin, shopItem } from '@kto/game-core';
+import { DICTS, SHOP_ITEMS, STICKER_LIST, earnOnly, fmt, isEffect, isSkin, shopItem } from '@kto/game-core';
 import type { Lang, ShopItemId } from '@kto/game-core';
 import { track } from '@/lib/analytics';
 import { TG_APP } from '@/lib/env';
@@ -11,6 +11,7 @@ import { bootTelegram, haptic, inTelegram, linkTelegramOnce, openTelegram, prefe
 import { currentWebLogin, prepareWebLogin, resumeWebLogin, startWebLogin, webLogout } from '@/lib/tg-login';
 import type { TgLogin } from '@/lib/tg-login';
 import type { ShopState } from '@/lib/telegram';
+import { usePremiereOn } from '@/lib/premiere-on';
 import { TopBar } from '@/ui/TopBarView';
 import { CARD_H, CARD_W, buyLabel, drawCard, itemIcon, starsIcon } from '@/game/skins/wardrobe';
 
@@ -41,6 +42,7 @@ function paidSince(item: string): number {
 /** «Гардероб» (/wardrobe, за флагом shop): витрина Кот-банана, покупка за звёзды, стикеры набора — в личный пак игрока. */
 export default function WardrobeClient() {
   const router = useRouter();
+  const prOn = usePremiereOn();
   const [ITEM, setItem] = useState<ShopItemId>(SKINS[0].id);
   const [icons, setIcons] = useState<Record<string, string>>({});
   const [lang, setLang] = useState<Lang>('ru');
@@ -231,7 +233,7 @@ export default function WardrobeClient() {
 
   // сайт с входом через Telegram: ссылку на счёт берём заранее — «Купить» откроет оплату в Telegram сразу
   useEffect(() => {
-    if (!inTg && login && st && !owned) void prefetchInvoice(ITEM);
+    if (!inTg && login && st && !owned && !earnOnly(ITEM)) void prefetchInvoice(ITEM);
   }, [inTg, login, st, owned, ITEM]);
 
   const buy = async () => {
@@ -292,8 +294,10 @@ export default function WardrobeClient() {
   const bot = TG_APP ? `https://t.me/${TG_APP.split('/')[0]}` : 'https://t.me/be_nobody_bot';
   const was = shopItem(ITEM)?.was;
   const byOwned = (a: (typeof SHOP_ITEMS)[number], b: (typeof SHOP_ITEMS)[number]) => Number(!!st?.items.includes(b.id)) - Number(!!st?.items.includes(a.id));
-  // только скины: купленные первыми, потом новые; за ними — пустые места под будущие
-  const list = [...SKINS].sort((a, b) => byOwned(a, b) || Number(!!b.isNew) - Number(!!a.isNew));
+  // только скины: купленные первыми, потом новые; за ними — пустые места под будущие.
+  // Снеговик («Новогодняя премьера») не продаётся: в ленте — пока идёт премьера или если уже получен
+  const shown = (x: (typeof SHOP_ITEMS)[number]) => !x.earn || prOn || !!st?.items.includes(x.id);
+  const list = [...SKINS].filter(shown).sort((a, b) => byOwned(a, b) || Number(!!b.isNew) - Number(!!a.isNew));
   return (
     <main className="daily wardrobe">
       <TopBar lang={lang} onBack={() => router.push('/')} />
@@ -350,11 +354,16 @@ export default function WardrobeClient() {
               <p className="muted">{t.sending}</p>
             )}
             {/* в браузере место подсказки занимает строка входа (iPhone SE: витрина должна влезть) */}
-            {inTg && !isEffect(ITEM) && <p className="muted">{t.packHint}</p>}
+            {inTg && !isEffect(ITEM) && !earnOnly(ITEM) && <p className="muted">{t.packHint}</p>}
           </>
         ) : (
           <>
-            {inTg || login ? (
+            {/* награда премьеры: «за что» написано на витрине — кнопка того же размера, что «Купить», ведёт в план */}
+            {earnOnly(ITEM) ? (
+              <button className="btn" onClick={() => router.push('/premiere')}>
+                {t.earnOpen}
+              </button>
+            ) : inTg || login ? (
               <button className="btn" onClick={() => void buy()} aria-disabled={!!busy}>
                 {was && <s className="wardrobe-was">{was}</s>}
                 {buyLabel(lang, ITEM)}
