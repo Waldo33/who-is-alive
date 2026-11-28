@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { DICTS, EFFECTS, EMOJI_BASE, NO_STATS, REWARDS, STICKER_LIST, badgesOf, fmt, planShown, planTasks, shopItem, tp } from '@kto/game-core';
+import { DICTS, EFFECTS, EMOJI_BASE, MY_MAX, NO_STATS, REWARDS, STICKER_LIST, badgesOf, fmt, planShown, planTasks, shopItem, tp } from '@kto/game-core';
 import type { EffectId, Lang, PlanReward, PlanTask, PlanTaskId } from '@kto/game-core';
 import { track } from '@/lib/analytics';
 import { detectLang } from '@/lib/lang';
@@ -161,9 +161,12 @@ export default function PlanClient({ initial = 'tasks' }: { initial?: PlanTab })
     setFxPics(Object.fromEntries(EFFECTS.map((fx) => [fx, png(stickerFrame(withFx(hi, fx), 5, lang))])));
   }, [tab, fxPics, lang]);
 
-  const sets = new Set(['starter', 'play', ...(st?.items ?? [])]);
-  const stickerTotal = STICKER_LIST.filter((s) => sets.has(s.set)).length;
-  const stickerHave = new Set([...(st?.open ?? []), ...(st?.earned ?? [])]).size;
+  // счёт — как в сетке стикерпака: все стикеры игры (и наборов, которых ещё нет) плюс места под свои,
+  // открытые — те, что там без замка («Премьера!» — только в сезон или если получен)
+  const openSet = new Set(st?.open ?? []);
+  const stickerList = STICKER_LIST.filter((s) => s.id !== 'premiere' || openSet.has(s.id) || prOn);
+  const stickerTotal = stickerList.length + MY_MAX;
+  const stickerHave = stickerList.filter((s) => openSet.has(s.id)).length + (st?.my?.length ?? 0);
   const emojiHave = st?.emoji?.claimed ? EMOJI_BASE.length + st.emoji.open.length : 0;
   const badges = st?.badges ?? [];
   const tabs = TABS.filter((k) => k !== 'premiere' || prOn);

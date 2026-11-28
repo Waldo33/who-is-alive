@@ -83,8 +83,9 @@ export function planTasks(p: PlanInput): PlanTask[] {
       push(ev, rewards);
       continue;
     }
-    // площадки: сколько из них уже сыграно (открыт стикер или эмодзи площадки)
-    const played = THEME_RULES.filter((th) => st.some((s) => s.theme === th.id && open.has(s.id)) || em.some((r) => r.theme === th.id && emoji.has(r.id))).length;
+    // площадки: сколько из них открыто целиком (все стикеры и эмодзи площадки) — иначе «9 / 9» при закрытых стикерах
+    const all = (th: string) => [...st.filter((s) => s.theme === th).map((s) => open.has(s.id)), ...em.filter((r) => r.theme === th).map((r) => emoji.has(r.id))];
+    const played = THEME_RULES.filter((th) => all(th.id).length > 0 && all(th.id).every(Boolean)).length;
     push('theme', rewards, played, THEME_RULES.length);
   }
   const skulls = badge('skulls');

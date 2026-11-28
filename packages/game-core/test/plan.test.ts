@@ -31,7 +31,10 @@ describe('Съёмочный план', () => {
   });
 
   it('площадки — одно задание с прогрессом; место под свой стикер — со счётом матчей', () => {
-    const t = planTasks(base({ items: ['starter'], open: ['chef'], slotIn: 2 }));
+    // площадка засчитана, только когда открыто всё: и стикер, и эмодзи
+    const half = planTasks(base({ items: ['starter'], open: ['chef'] })).find((x) => x.id === 'theme')!;
+    expect(half.n).toBe(0);
+    const t = planTasks(base({ items: ['starter'], open: ['chef'], emoji: ['th_chefs'], slotIn: 2 }));
     const th = t.find((x) => x.id === 'theme')!;
     expect(th.n).toBe(1);
     expect(th.of).toBeGreaterThan(1);
