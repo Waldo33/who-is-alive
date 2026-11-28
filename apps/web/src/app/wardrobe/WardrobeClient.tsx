@@ -2,12 +2,12 @@
 
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
-import { DICTS, SHOP_ITEMS, STICKER_LIST, fmt, isEffect, shopItem } from '@kto/game-core';
+import { DICTS, SHOP_ITEMS, STICKER_LIST, earnOnly, fmt, isEffect, shopItem } from '@kto/game-core';
 import type { Lang, ShopItemId } from '@kto/game-core';
 import { track } from '@/lib/analytics';
 import { TG_APP } from '@/lib/env';
 import { detectLang } from '@/lib/lang';
-import { bootTelegram, haptic, inTelegram, linkTelegramOnce, openTelegram, prefetchInvoice, shopBuy, shopCached, shopSignedIn, shopState, shopWear, shopAura, tgLink } from '@/lib/telegram';
+import { bootTelegram, haptic, inTelegram, linkTelegramOnce, openTelegram, prefetchInvoice, premiereOn, shopBuy, shopCached, shopSignedIn, shopState, shopWear, shopAura, tgLink } from '@/lib/telegram';
 import { currentWebLogin, prepareWebLogin, resumeWebLogin, startWebLogin, webLogout } from '@/lib/tg-login';
 import type { TgLogin } from '@/lib/tg-login';
 import type { ShopState } from '@/lib/telegram';
@@ -234,7 +234,7 @@ export default function WardrobeClient() {
 
   // сайт с входом через Telegram: ссылку на счёт берём заранее — «Купить» откроет оплату в Telegram сразу
   useEffect(() => {
-    if (!inTg && login && st && !owned) void prefetchInvoice(ITEM);
+    if (!inTg && login && st && !owned && !earnOnly(ITEM)) void prefetchInvoice(ITEM);
   }, [inTg, login, st, owned, ITEM]);
 
   const buy = async () => {
@@ -296,7 +296,9 @@ export default function WardrobeClient() {
   const was = shopItem(ITEM)?.was;
   const byOwned = (a: (typeof SHOP_ITEMS)[number], b: (typeof SHOP_ITEMS)[number]) => Number(!!st?.items.includes(b.id)) - Number(!!st?.items.includes(a.id));
   // скины, потом эффекты; купленные — первыми
-  const list = [...[...SKINS].sort((a, b) => byOwned(a, b) || Number(!!b.isNew) - Number(!!a.isNew)), ...[...FXS].sort(byOwned)];
+  // вещи «Новогодней премьеры» не продаются: в ленте — пока идёт премьера или если уже получены
+  const shown = (x: (typeof SHOP_ITEMS)[number]) => !x.earn || premiereOn() || !!st?.items.includes(x.id);
+  const list = [...[...SKINS].filter(shown).sort((a, b) => byOwned(a, b) || Number(!!b.isNew) - Number(!!a.isNew)), ...[...FXS].filter(shown).sort(byOwned)];
   return (
     <main className="daily wardrobe">
       <TopBar lang={lang} onBack={() => router.push('/')} />
@@ -352,7 +354,14 @@ export default function WardrobeClient() {
           </>
         ) : (
           <>
-            {inTg || login ? (
+            {earnOnly(ITEM) ? (
+              <>
+                <p className="wardrobe-owned">{t.earnOnly}</p>
+                <button className="btn small" onClick={() => router.push('/premiere')}>
+                  {t.earnOpen}
+                </button>
+              </>
+            ) : inTg || login ? (
               <button className="btn" onClick={() => void buy()} aria-disabled={!!busy}>
                 {was && <s className="wardrobe-was">{was}</s>}
                 {buyLabel(lang, ITEM)}

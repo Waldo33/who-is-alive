@@ -14,6 +14,7 @@
  * Вне Telegram всё здесь — пустые вызовы. Скрипт Telegram грузится только внутри Telegram.
  */
 import { premierePhase } from '@kto/game-core';
+import type { MilestoneId } from '@kto/game-core';
 import type { BadgeState, EffectId, MyFig, MySticker, RewardId, StickerId } from '@kto/game-core';
 import { GAME_API, TG_APP } from './env';
 import { ensureGameUser } from './game-server';
@@ -581,7 +582,7 @@ export interface PremiereView {
   friendMatches: number;
   shared: number;
   sharedMax: number;
-  milestones: { at: number; id: 'sticker' | 'badge' | 'effect'; open: boolean }[];
+  milestones: { at: number; id: MilestoneId; open: boolean }[];
   me: number;
   channel: string;
 }

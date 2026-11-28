@@ -21,7 +21,7 @@ import {
   rollPremiere,
   weekTasks,
 } from '@kto/game-core';
-import type { Gain, PremiereFacts, PremiereState } from '@kto/game-core';
+import type { Gain, MilestoneId, PremiereFacts, PremiereState } from '@kto/game-core';
 import type { Store, TgLink } from './store';
 
 /**
@@ -33,7 +33,7 @@ import type { Store, TgLink } from './store';
 export type PremiereStore = Pick<Store, 'premiere' | 'premiereUpdate' | 'tgStats'>;
 
 /** Награда по пути пройдена — выдать (shop.ts › premiereReward). */
-export type OnMilestone = (tgUser: number, id: 'sticker' | 'badge' | 'effect') => void;
+export type OnMilestone = (tgUser: number, id: MilestoneId) => void;
 
 /** Изменить учёт и в той же блокировке отметить пройденные «награды по пути» (выдача — после). */
 async function update(
@@ -42,7 +42,7 @@ async function update(
   fn: (s: PremiereState | null) => { state: PremiereState; log: ReturnType<typeof logOf> } | null,
   on?: OnMilestone,
 ): Promise<PremiereState | null> {
-  let reached: ('sticker' | 'badge' | 'effect')[] = [];
+  let reached: MilestoneId[] = [];
   const after = await store.premiereUpdate(tg, (s) => {
     const r = fn(s);
     if (!r) return null;

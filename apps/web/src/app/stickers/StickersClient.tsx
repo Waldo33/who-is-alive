@@ -2,7 +2,7 @@
 
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { DICTS, EFFECTS, LURE_FX, MY_COLORS, MY_FIGS, MY_MAX, MY_POSES, MY_SLOT_EVERY, STICKER_LIST, THEME_RULES, canDrop, fmt, isEffect, myCaption, myTop, rude } from '@kto/game-core';
+import { DICTS, EFFECTS, LURE_FX, MY_COLORS, MY_FIGS, MY_MAX, MY_POSES, MY_SLOT_EVERY, STICKER_LIST, THEME_RULES, canDrop, earnOnly, fmt, isEffect, myCaption, myTop, rude } from '@kto/game-core';
 import type { EffectId, Lang, MyFig, MyPose, MySticker, ShopItemId, StickerId, StickerMeta } from '@kto/game-core';
 import { PAL } from '@kto/assets';
 import { track } from '@/lib/analytics';
@@ -482,6 +482,9 @@ export default function StickersClient() {
 
   // витрина эффекта — на выбранном открытом стикере, иначе на своём, иначе на первом открытом
   const owns = new Set(st?.effects ?? []);
+  // эффекты «Новогодней премьеры» не продаются: на витрине — пока идёт премьера, в строке выбора — только полученные
+  const fxShop = EFFECTS.filter((fx) => !earnOnly(fx) || premiereOn() || owns.has(fx));
+  const fxPickable = EFFECTS.filter((fx) => !earnOnly(fx) || owns.has(fx));
   const fxBase = ((): { def: Pick<StickerDef, 'draw'>; name: string } => {
     if (fxFor?.std) return { def: withCapColor(STICKERS.find((x) => x.id === fxFor.std)!, fxFor.stdColor), name: t.stickers[fxFor.std].join(' ') };
     if (fxFor) {
@@ -520,12 +523,12 @@ export default function StickersClient() {
   };
   // сайт с входом через Telegram: ссылка на счёт эффекта — заранее (оплата откроется сразу из нажатия)
   useEffect(() => {
-    if (!inTg && tgOn && tab === 'fx' && st && !st.effects?.includes(fxSel)) void prefetchInvoice(fxSel);
+    if (!inTg && tgOn && tab === 'fx' && st && !st.effects?.includes(fxSel) && !earnOnly(fxSel)) void prefetchInvoice(fxSel);
   }, [inTg, tgOn, tab, st, fxSel]);
   const buyFx = async () => {
     // сайт: с входом через Telegram — оплата в приложении Telegram, без входа — в бота
     if (!inTg && !tgOn) return toTg('fx');
-    if (busy || owns.has(fxSel)) return;
+    if (busy || owns.has(fxSel) || earnOnly(fxSel)) return;
     const fx = fxSel;
     setBusy(true);
     setFxNote(inTg ? t.paying : t.payInTg);
@@ -570,7 +573,7 @@ export default function StickersClient() {
    */
   const fxRow = (cur: EffectId | null, pick: (fx: EffectId | null) => void, on: boolean, idle = b.fxPick) => (
     <div className={on ? 'stickers-fxpick' : 'stickers-fxpick idle'} role="radiogroup" aria-label={b.fx} aria-disabled={!on}>
-      {[null, ...EFFECTS.filter((fx) => owns.has(fx)), ...EFFECTS.filter((fx) => !owns.has(fx))].map((fx) => {
+      {[null, ...fxPickable.filter((fx) => owns.has(fx)), ...fxPickable.filter((fx) => !owns.has(fx))].map((fx) => {
         const now = cur === fx;
         const mine = !fx || owns.has(fx);
         const name = fx ? t.items[fx].title : b.fxNone;
@@ -766,7 +769,7 @@ export default function StickersClient() {
         <>
           {/* эффекты лентой: купленные — с галочкой */}
           <div className="wardrobe-sets stickers-fxset" role="tablist">
-            {EFFECTS.map((fx) => (
+            {fxShop.map((fx) => (
               <button key={fx} role="tab" aria-selected={fx === fxSel} className={fx === fxSel ? 'wardrobe-set on' : 'wardrobe-set'} onClick={() => toFx(fx, fxFor)} aria-label={t.items[fx].title}>
                 {fxIcons[fx] && <img src={fxIcons[fx]} alt="" width={18 * 2} height={30 * 2} />}
                 {owns.has(fx) ? <i className="wardrobe-mark mine">✓</i> : null}
@@ -784,10 +787,14 @@ export default function StickersClient() {
             <p className="stickers-fxname">
               <b>{t.items[fxSel].title}</b> · {t.items[fxSel].tagline}
             </p>
-            <p className="stickers-note">{fxNote || (owns.has(fxSel) && !fxFor ? b.fxOwned : `${b.fxHint}: ${fxBase.name}`)}</p>
+            <p className="stickers-note">{fxNote || (earnOnly(fxSel) && !owns.has(fxSel) ? t.earnOnly : owns.has(fxSel) && !fxFor ? b.fxOwned : `${b.fxHint}: ${fxBase.name}`)}</p>
             {owns.has(fxSel) ? (
               <button className="btn small" onClick={() => void fxApply(fxSel)} aria-disabled={busy}>
                 {fxFor ? fmt(b.fxPut, { name: fxBase.name }) : b.back}
+              </button>
+            ) : earnOnly(fxSel) ? (
+              <button className="btn small" onClick={() => router.push('/premiere')}>
+                {t.earnOpen}
               </button>
             ) : inTg || tgOn ? (
               <button className="btn" onClick={() => void buyFx()} aria-disabled={busy}>

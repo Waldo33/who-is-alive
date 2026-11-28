@@ -25,6 +25,8 @@ export interface ShopItem {
   isNew?: boolean;
   /** Эффект стикеров (не набор): накидывается на любой стикер пака (`fx:<стикер>:<эффект>`, у своих — поле `fx`). */
   effect?: boolean;
+  /** Не продаётся — только наградой «Новогодней премьеры» (premiere.ts › MILESTONES); на витрине — в сезон или у владельца. */
+  earn?: boolean;
 }
 
 export const SHOP_ITEMS: ShopItem[] = [
@@ -38,10 +40,15 @@ export const SHOP_ITEMS: ShopItem[] = [
   { id: 'gold', stars: 35, isNew: true, effect: true },
   { id: 'ice', stars: 25, isNew: true, effect: true },
   { id: 'sepia', stars: 19, isNew: true, effect: true },
+  // «Новогодняя премьера» (решение владельца 28.11.2026: награды по пути — только свои, не из магазина)
+  { id: 'snow', stars: 0, effect: true, earn: true },
+  { id: 'garland', stars: 0, effect: true, earn: true },
 ];
 
 /** Эффекты стикеров — товары гардероба категории «Эффекты» (решение владельца 28.11.2026); порядок витрины — от дорогих к простым. */
-export const EFFECTS = ['vhs', 'holo', 'fire', 'noir', 'gold', 'ice', 'sepia'] as const satisfies readonly ShopItemId[];
+export const EFFECTS = ['vhs', 'holo', 'fire', 'noir', 'gold', 'ice', 'sepia', 'snow', 'garland'] as const satisfies readonly ShopItemId[];
+/** Вещь только за награду (не продаётся). */
+export const earnOnly = (id: unknown): boolean => !!SHOP_ITEMS.find((x) => x.id === id)?.earn;
 export type EffectId = (typeof EFFECTS)[number];
 export const isEffect = (x: unknown): x is EffectId => EFFECTS.includes(x as EffectId);
 /** Отметка в учёте: на стандартный стикер `id` накинут эффект `fx`. */
@@ -182,7 +189,7 @@ export const shopItem = (id: unknown): ShopItem | undefined => SHOP_ITEMS.find((
 export const TEST_ITEM = { id: 'test', stars: 1 } as const;
 export type BuyItem = ShopItem | typeof TEST_ITEM;
 /** Что можно купить: набор витрины или проверочная покупка. */
-export const buyItem = (id: unknown): BuyItem | undefined => (id === TEST_ITEM.id ? TEST_ITEM : shopItem(id));
+export const buyItem = (id: unknown): BuyItem | undefined => (id === TEST_ITEM.id ? TEST_ITEM : earnOnly(id) ? undefined : shopItem(id));
 /**
  * Отметка в учёте: бесплатный пак забран после 28.11.2026 — стартовые стикеры, кроме «Привет!», открываются по одному
  * за матч (`st:<id>`). У забравших раньше её нет — у них все стартовые открыты сразу.

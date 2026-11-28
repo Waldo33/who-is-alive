@@ -62,11 +62,14 @@ export const STREAK_REWARDS: readonly { days: number; n: number }[] = [
   { days: 7, n: 7 },
 ];
 /** «Награды по пути» (рисует код, выдаёт бот): на скольких контрамарках что открывается. */
-export const MILESTONES: readonly { at: number; id: 'sticker' | 'badge' | 'effect' }[] = [
+export type MilestoneId = 'sticker' | 'snow' | 'badge' | 'garland' | 'skin';
+export const MILESTONES: readonly { at: number; id: MilestoneId }[] = [
   { at: 10, id: 'sticker' },
+  { at: 20, id: 'snow' },
   { at: 30, id: 'badge' },
-  { at: 60, id: 'effect' },
-];
+  { at: 45, id: 'garland' },
+  { at: 60, id: 'skin' },
+]
 
 /** Что сделал игрок в одном матче — из итогов дублей (их же видит фильм матча, после матча это не секрет). */
 export interface PremiereFacts {
@@ -340,7 +343,7 @@ export function premiereShare(s: PremiereState, friendGains: readonly Gain[]): {
 
 /** Друг засчитывается пригласившему, когда сыграл нужное число матчей (и ещё не засчитан). */
 /** «Награды по пути»: какие пороги контрамарок пройдены впервые — отметить в состоянии и выдать. */
-export function premiereMilestones(s: PremiereState): { state: PremiereState; reached: (typeof MILESTONES)[number]['id'][] } {
+export function premiereMilestones(s: PremiereState): { state: PremiereState; reached: MilestoneId[] } {
   const got = s.ms ?? [];
   const reached = MILESTONES.filter((m) => s.tickets >= m.at && !got.includes(m.id)).map((m) => m.id);
   return reached.length ? { state: { ...s, ms: [...got, ...reached] }, reached } : { state: s, reached };

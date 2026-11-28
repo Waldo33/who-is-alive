@@ -13,6 +13,7 @@ import {
   SHARE_MAX,
   STREAK_REWARDS,
   dayTasks,
+  fmt,
   premiereDay,
   premierePhase,
   premiereWeek,
@@ -130,6 +131,7 @@ export default function PremiereClient() {
   const ready = !!v;
   const need = Math.max(0, view.entry - view.tickets);
   const top = MILESTONES[MILESTONES.length - 1].at;
+  const nextMs = view.milestones.find((m) => !m.open);
 
   const row = (x: PremiereTaskView, text?: string) => (
     <li key={x.id} className={x.done ? 'done' : ''}>
@@ -181,12 +183,13 @@ export default function PremiereClient() {
           <ol>
             {view.milestones.map((m) => (
               <li key={m.at} className={m.open ? 'open' : ''} style={{ left: `${(m.at / top) * 100}%` }}>
-                <b>{m.at}</b>
-                <span>{t.milestones[m.id]}</span>
+                <span>{m.at}</span>
               </li>
             ))}
           </ol>
         </div>
+        {/* что откроется дальше — словами: на полосе только пороги (подписи наезжали бы друг на друга) */}
+        <p className="pr-next">{nextMs ? fmt(t.next, { what: t.milestones[nextMs.id], at: nextMs.at }) : t.allOpen}</p>
       </section>
       <div className="pr-tabs" role="tablist">
         {(['day', 'week', 'friends'] as const).map((k) => (

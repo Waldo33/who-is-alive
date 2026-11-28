@@ -437,7 +437,7 @@ button.summary { color: var(--sand); cursor: pointer; }
 .stickers-fx::-webkit-scrollbar { display: none; }
 .stickers-fx button { flex: 0 0 auto; }
 /* строка эффектов: всегда на месте (экран не прыгает), 8 квадратиков — этот же стикер в каждом эффекте */
-.stickers-fxpick { display: grid; grid-template-columns: repeat(8, minmax(0, 44px)); gap: 5px; justify-content: center; width: 100%; max-width: 420px; flex-shrink: 0; padding: 2px; }
+.stickers-fxpick { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 44px); gap: 5px; justify-content: center; width: 100%; max-width: 420px; flex-shrink: 0; padding: 2px; }
 .stickers-fxpick button { position: relative; aspect-ratio: 1; padding: 0; border: 0; background: var(--night); box-shadow: 0 0 0 2px var(--ink); overflow: hidden; }
 .stickers-fxpick button img { width: 100%; height: 100%; image-rendering: pixelated; display: block; }
 .stickers-fxpick button.on { box-shadow: 0 0 0 2px var(--ink), 0 0 0 4px var(--amber); }
@@ -517,7 +517,8 @@ button.summary { color: var(--sand); cursor: pointer; }
 /* статус — плашкой: «Ещё 3 до розыгрыша» / «Ты в розыгрыше» */
 .pr-pill { padding: 6px 12px; background: var(--night); box-shadow: 0 0 0 2px var(--ink); color: var(--sand); }
 .pr-pill.in { background: var(--green); color: var(--ink); }
-.pr-road { width: calc(100% - 40px); position: relative; height: 40px; }
+.pr-road { width: calc(100% - 40px); position: relative; height: 30px; }
+.pr-next { margin: 0; font-size: 10px; line-height: 1.6; color: var(--mist); }
 .pr-bar { position: absolute; left: 0; right: 0; top: 4px; height: 8px; background: var(--dusk); box-shadow: 0 0 0 2px var(--ink); }
 .pr-bar i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--yellow); }
 .pr-road ol { list-style: none; margin: 0; padding: 0; }
@@ -572,8 +573,8 @@ button.summary { color: var(--sand); cursor: pointer; }
   .premiere .daily-title { display: none; }
   .pr-prize { padding: 12px 8px 6px; gap: 4px; }
   .pr-prize b { font-size: 11px; }
-  .pr-road { height: 32px; }
-  .pr-road li span { font-size: 8px; }
+  .pr-road { height: 28px; }
+  .pr-next { font-size: 9px; }
   .pr-list { gap: 6px; }
   .pr-list li { min-height: 40px; padding: 6px 8px; }
   .pr-count b { font-size: 26px; }
