@@ -11,7 +11,7 @@ import { usePremiereOn } from '@/lib/premiere-on';
 import { bootTelegram, linkTelegramOnce, premiereOn, shopCached, shopSignedIn, shopState, tgLink } from '@/lib/telegram';
 import type { ShopState } from '@/lib/telegram';
 import { TopBar } from '@/ui/TopBarView';
-import { STICKERS, stickerFrame } from '@/game/skins/stickers';
+import { ST_FRAMES, ST_FRAME_MS, STICKERS, stickerFrame } from '@/game/skins/stickers';
 import { withFx } from '@/game/skins/shine';
 import { badgeIcon } from '@/game/skins/badges';
 import { postEmojiIcon } from '@/game/skins/post-emoji';
@@ -58,7 +58,9 @@ export default function PlanClient({ initial = 'tasks' }: { initial?: PlanTab })
   const [signed, setSigned] = useState(true);
   const [known, setKnown] = useState(false);
   const [icons, setIcons] = useState<Record<string, string>>({});
-  const [fxPics, setFxPics] = useState<Record<string, string>>({});
+  const [fxPics, setFxPics] = useState<Record<string, string[]>>({});
+  // кадр анимации эффектов (по 100 мс, как в паке Telegram)
+  const [fxT, setFxT] = useState(0);
   const [star, setStar] = useState('');
   const [page, setPage] = useState(0);
   const [perPage, setPerPage] = useState(5);
@@ -154,12 +156,28 @@ export default function PlanClient({ initial = 'tasks' }: { initial?: PlanTab })
     setIcons((m) => ({ ...m, ...add }));
   }, [known, tab, cur, perPage, tasks, lang]);
 
-  // витрина эффектов: «Привет!» с эффектом
+  // витрина эффектов: «Привет!» с эффектом, в движении — как стикер в Telegram. Сначала по кадру на каждый
+  // (экран сразу полный), остальные кадры дорисовываются по эффекту за раз, не подвешивая телефон
+  const fxDrawn = useRef(false);
   useEffect(() => {
-    if (tab !== 'fx' || Object.keys(fxPics).length) return;
+    if (tab !== 'fx' || fxDrawn.current) return;
+    fxDrawn.current = true;
     const hi = STICKERS.find((x) => x.id === 'hi')!;
-    setFxPics(Object.fromEntries(EFFECTS.map((fx) => [fx, png(stickerFrame(withFx(hi, fx), 5, lang))])));
-  }, [tab, fxPics, lang]);
+    setFxPics(Object.fromEntries(EFFECTS.map((fx) => [fx, [png(stickerFrame(withFx(hi, fx), 0, lang))]])));
+    let i = 0;
+    const id = window.setInterval(() => {
+      const fx = EFFECTS[i++];
+      if (!fx) return clearInterval(id);
+      const def = withFx(hi, fx);
+      const frames = Array.from({ length: ST_FRAMES }, (_, f) => png(stickerFrame(def, f, lang)));
+      setFxPics((m) => ({ ...m, [fx]: frames }));
+    }, 60);
+  }, [tab, lang]);
+  useEffect(() => {
+    if (tab !== 'fx') return;
+    const id = window.setInterval(() => setFxT((n) => n + 1), ST_FRAME_MS);
+    return () => clearInterval(id);
+  }, [tab]);
 
   // счёт — как в сетке стикерпака: все стикеры игры (и наборов, которых ещё нет) плюс места под свои,
   // открытые — те, что там без замка («Премьера!» — только в сезон или если получен)
@@ -264,7 +282,7 @@ export default function PlanClient({ initial = 'tasks' }: { initial?: PlanTab })
               const mine = !!st?.effects?.includes(fx);
               return (
                 <button key={fx} className={mine ? 'mine' : ''} onClick={() => (track('plan_fx', { fx }), router.push(`/stickers?fx=${fx}`))}>
-                  {fxPics[fx] && <img src={fxPics[fx]} alt="" />}
+                  {fxPics[fx]?.length ? <img src={fxPics[fx][fxT % fxPics[fx].length]} alt="" /> : null}
                   <span>{DICTS[lang].shop.items[fx].title}</span>
                   <em>
                     {mine ? (

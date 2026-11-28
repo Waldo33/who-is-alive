@@ -919,7 +919,7 @@ export const en: Dict = {
       accuse: 'Place a «?» marker off-screen',
       survive: 'Make it to the end of a take',
       cut: 'Get hit in a take',
-      lose: 'Finish a match, not first',
+      lose: 'Play a match without winning',
       unsuspected: 'Finish a take with no suspicion',
       stars: 'Collect three stars',
       clairvoyant: 'Spot an actor with a «?»',
