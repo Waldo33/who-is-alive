@@ -159,15 +159,17 @@ const coin = (g: Ctx, x: number, y: number, f: number) => {
   if (w > 1) P(g, x + (3 - w) / 2, y, PAL.yellow, w - 1, 2);
 };
 
-/** Большая кружка 5×5 с ручкой справа; (x, y) — левый верхний угол. */
-const mug = (g: Ctx, x: number, y: number) => {
+/** Большая кружка 4×5 с ручкой справа (left — слева); (x, y) — левый верхний угол тела кружки. */
+const mug = (g: Ctx, x: number, y: number, left = false) => {
   P(g, x, y, PAL.umber, 4, 1);
   P(g, x, y + 1, PAL.white, 4, 4);
   P(g, x + 3, y + 1, PAL.mist, 1, 4);
   P(g, x + 1, y + 2, PAL.coral, 2, 2);
-  P(g, x + 4, y + 2, PAL.white, 1, 1);
-  P(g, x + 5, y + 2, PAL.white, 1, 2);
-  P(g, x + 4, y + 4, PAL.white, 1, 1);
+  const h = left ? -1 : 4;
+  const o = left ? -2 : 5;
+  P(g, x + h, y + 2, PAL.white, 1, 1);
+  P(g, x + o, y + 2, PAL.white, 1, 2);
+  P(g, x + h, y + 4, PAL.white, 1, 1);
 };
 
 /** Пустая банановая кожура, раскрытая на полу: центр низа (cx, y). `bounce` — подскок на пиксель. */
@@ -421,6 +423,8 @@ function build(): void {
   // ═══ Платные скины: Огнетушка, Капибара, Гусь, Бобр (сетка ×2, фигурка 18×30 в (FX, FY)) ═══
   const FX = 15;
   const FY = 4;
+  const MUG_X = 18;
+  const MUG_Y = 10;
   const exo = (fr: number, o: ExOpts = {}) => extinguisherFrame(fr, o);
   const cr = (id: CritterId, fr: number) => critterFrame(id, fr, NONE);
 
@@ -431,11 +435,14 @@ function build(): void {
     fire(bg, 38, 36, 'tall', t + 1);
     fire(bg, 9, 36, 'big', t + 1);
     fire(bg, 31, 36, 'big', t);
-    ink.drawImage(exo(F.D, { face: t % 10 < 8 ? 'happy' : 'blink', soot: true }), FX, FY);
-    mug(ink, FX + 13, FY + 15);
+    // кружку держит шлангом: шланг-хобот выгнут наружу, ручка кружки — на наконечнике
+    ink.drawImage(exo(F.D, { hose: 'out', face: t % 10 < 8 ? 'happy' : 'blink', soot: true }), FX - 3, FY);
+    const mx = FX - 3 + MUG_X;
+    const my = FY + MUG_Y;
+    mug(ink, mx, my, true);
     for (let i = 0; i < 2; i++) {
       const k = (t + i * 4) % 8;
-      P(fx, FX + 14 + i * 2 + (Math.floor(k / 2) % 2), FY + 12 - k, PAL.white, 1, 2);
+      P(fx, mx + 1 + i * 2 + (Math.floor(k / 2) % 2), my - 2 - k, PAL.white, 1, 2);
     }
   }, 2);
 
