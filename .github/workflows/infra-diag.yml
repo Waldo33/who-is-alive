@@ -41,14 +41,6 @@ jobs:
                    (select count(*) filter (where matches > 0 and updated_at > now() - interval '7 days') from tg_stats) as played_7d,
                    (select count(distinct tg_user) from tg_links where updated_at > now() - interval '7 days') as linked_7d,
                    (select count(*) from shop_users) as shop_users\"" || true
-          # кто они: имя из Telegram (без id), язык, матчи, победы, последний матч — по последнему матчу
-          ssh $SSH_OPTS root@$GAME "sudo -u postgres psql massovka -P pager=off -c \"
-            with l as (select distinct on (tg_user) tg_user, name, lang, updated_at from tg_links order by tg_user, updated_at desc)
-            select row_number() over (order by coalesce(s.updated_at, l.updated_at) desc) as n, l.name, l.lang,
-                   coalesce(s.matches, 0) as matches, coalesce(s.wins, 0) as wins,
-                   to_char(s.updated_at, 'DD.MM HH24:MI') as last_match, to_char(l.updated_at, 'DD.MM') as linked
-            from l left join tg_stats s on s.tg_user = l.tg_user
-            order by coalesce(s.updated_at, l.updated_at) desc limit 300\"" || true
       - name: Нидерланды
         env:
           IP: ${{ steps.infra.outputs.ip }}
