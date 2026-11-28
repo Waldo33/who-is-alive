@@ -39,31 +39,35 @@ const CAT: CharStyle = {
 };
 
 /**
- * Лапки: серые, со светлыми подушечками, растут из кожуры под мордочкой. Шаблон — левая (для смотрящего)
- * лапка спереди или спиной: столбцы от «край банана − 2» (край — крайний пиксель кожуры, он остаётся жёлтым
- * между лапкой и мордочкой), строки от `y`; правая — зеркально. a — шёрстка, d — тень у кожуры, p — подушечки.
+ * Лапки: серые в полоску (кот — полосатый, как «М» на лбу), со светлой лапой и розовой подушечкой, растут из
+ * прорези в кожуре под мордочкой. Шаблон — левая (для смотрящего) лапка спереди или спиной: столбцы
+ * «край банана − 2», «− 1» и сам край (крайний пиксель кожуры: прорезь, остальное остаётся жёлтым между
+ * лапкой и мордочкой), строки от `y`; правая — зеркально.
+ * a — шёрстка, d — полоска, p — лапа, c — подушечка, h — прорезь в кожуре, o — контур поднятой лапки
+ * со стороны мордочки (иначе серая лапка сливается с серой головой).
  */
 const PAW: Record<string, { y: number; rows: string[] }> = {
-  down: { y: 19, rows: ['.a', 'aa', 'ad', 'pp'] },
+  down: { y: 19, rows: ['.ah', 'aah', 'dd.', 'aa.', 'pp.'] },
   // при шаге лапка уходит вперёд — видна короче
-  fwd: { y: 19, rows: ['.a', 'aa', 'pp'] },
-  up: { y: 11, rows: ['pp', 'aa', 'ad', 'ad', 'ad', 'ad', 'ad', 'ad', '.d'] },
+  fwd: { y: 19, rows: ['.ah', 'aah', 'dd.', 'pp.'] },
+  // поднятая лапка — ладошкой к нам
+  up: { y: 12, rows: ['ppo', 'cpo', 'aao', 'ddo', 'aao', 'ddo', 'aao', '.ah', '.ah'] },
   // машет: лапка вбок, пониже, чем «вверх»
-  out: { y: 15, rows: ['pp', 'aa', 'ad', '.a', '.d'] },
+  out: { y: 15, rows: ['ppo', 'cpo', 'aao', 'ddo', '.ah', '.ah'] },
   // испуг: лапки врозь
-  spread: { y: 17, rows: ['p.', 'pa', '.a', '.d'] },
+  spread: { y: 17, rows: ['po.', 'cpo', '.ah', '.ah'] },
 };
 
 /** Лапка сбоку (вид S, нос в +x): точки [dx от середины банана, y, цвет]. */
 const SIDE_PAW: Record<'down' | 'guard' | 'jab', [number, number, string][]> = {
-  // висит под мордочкой, на кожуре
-  down: [[0, 21, 'a'], [1, 21, 'a'], [0, 22, 'a'], [1, 22, 'd'], [0, 23, 'a'], [1, 23, 'd'], [0, 24, 'p'], [1, 24, 'p']],
+  // висит под мордочкой, из прорези в кожуре
+  down: [[-1, 21, 'h'], [0, 21, 'a'], [1, 21, 'a'], [0, 22, 'd'], [1, 22, 'd'], [0, 23, 'a'], [1, 23, 'a'], [0, 24, 'p'], [1, 24, 'p']],
   // кулак у подбородка
-  guard: [[-3, 19, 'a'], [-3, 20, 'a'], [-2, 21, 'a'], [-1, 22, 'a'], [0, 22, 'a'], [1, 22, 'a'], [2, 21, 'a'], [3, 21, 'a'], [4, 19, 'p'], [5, 19, 'p'], [4, 20, 'p'], [5, 20, 'p']],
+  guard: [[-4, 19, 'h'], [-3, 19, 'a'], [-3, 20, 'a'], [-2, 21, 'd'], [-1, 22, 'a'], [0, 22, 'a'], [1, 22, 'd'], [2, 21, 'a'], [3, 21, 'a'], [4, 19, 'p'], [5, 19, 'p'], [4, 20, 'p'], [5, 20, 'c']],
   // удар: лапка вперёд до упора
-  jab: [[-3, 19, 'a'], [-3, 20, 'a'], [-2, 21, 'a'], [-1, 21, 'a'], [0, 21, 'a'], [1, 21, 'a'], [2, 21, 'a'], [3, 21, 'a'], [4, 21, 'a'], [5, 21, 'a'], [6, 20, 'p'], [7, 20, 'p'], [6, 21, 'p'], [7, 21, 'p']],
+  jab: [[-4, 19, 'h'], [-3, 19, 'a'], [-3, 20, 'a'], [-2, 21, 'a'], [-1, 21, 'a'], [0, 21, 'd'], [1, 21, 'a'], [2, 21, 'a'], [3, 21, 'd'], [4, 21, 'a'], [5, 21, 'a'], [6, 20, 'p'], [7, 20, 'p'], [6, 21, 'p'], [7, 21, 'p']],
 };
-const PAW_COL: Record<string, string> = { a: PAL.slate, d: PAL.steel, p: PAL.mist };
+const PAW_COL: Record<string, string> = { a: PAL.slate, d: PAL.steel, p: PAL.mist, c: PAL.coral, h: PAL.umber, o: PAL.ink };
 
 /** Какие лапки у кадра: [левая, правая] спереди или спиной; у вида сбоку — одна ближняя. */
 function pawsOf(view: View, arms: Arms, legs: Legs, face: Face): [string, string] | { side: keyof typeof SIDE_PAW; dx: number } {
@@ -83,10 +87,45 @@ function pawsOf(view: View, arms: Arms, legs: Legs, face: Face): [string, string
   return ['down', 'down'];
 }
 
+/**
+ * Ноги — кошачьи лапы под бананом (строки 26–27): серая лапа и белый «носочек» шире её, наружу.
+ * Спереди и спиной — две рядом; сбоку — дальняя (темнее) и ближняя. На шаге поднятая лапа поджата
+ * под банан: виден только носочек, строкой выше.
+ */
+function drawLegs(P: (x: number, y: number, c: string) => void, cx: number, view: View, legs: Legs): void {
+  const Y = 26;
+  if (view === 'S') {
+    // дальняя лапа (назад, −x) и ближняя (вперёд); шаг — лапа вперёд и поджата
+    const back = legs === 'liftR';
+    const front = legs === 'liftL';
+    const leg = (x0: number, lifted: boolean, far: boolean) => {
+      const fur = far ? PAL.steel : PAL.slate;
+      if (lifted) {
+        P(x0 + 1, Y, PAL.mist); P(x0 + 2, Y, PAL.mist);
+      } else {
+        P(x0, Y, fur); P(x0 + 1, Y, fur);
+        P(x0, Y + 1, PAL.mist); P(x0 + 1, Y + 1, PAL.mist); P(x0 + 2, Y + 1, far ? PAL.slate : PAL.mist);
+      }
+    };
+    leg(cx - 3, back, true);
+    leg(cx, front, false);
+    return;
+  }
+  for (const side of [0, 1]) {
+    const lifted = side === 0 ? legs === 'liftL' : legs === 'liftR';
+    // для смотрящего левая лапа — столбцы cx−3…cx−2, носочек ещё на шаг наружу; правая — зеркально
+    const X = (dx: number) => (side ? 2 * cx - 1 - (cx + dx) : cx + dx);
+    if (lifted) {
+      P(X(-3), Y, PAL.mist); P(X(-2), Y, PAL.mist);
+    } else {
+      P(X(-3), Y, PAL.slate); P(X(-2), Y, PAL.steel);
+      P(X(-4), Y + 1, PAL.mist); P(X(-3), Y + 1, PAL.mist); P(X(-2), Y + 1, PAL.mist);
+    }
+  }
+}
+
 let sheets: CharSheets | null = null;
 const cat = () => (sheets ??= makeCharacterSheets(CAT));
-
-const hex = (d: Uint8ClampedArray, i: number) => '#' + [d[i], d[i + 1], d[i + 2]].map((v) => v.toString(16).padStart(2, '0')).join('');
 
 /**
  * Кадр Кот-банана: кадр человечка `frame` (F.*), вид `view`; `shift` — сдвиг по x (танец), `outline` —
@@ -213,14 +252,9 @@ export function kotBananFrame(frame: number, view: View, shift = 0, headDy = 0, 
   } else {
     for (const [dx, y, k] of SIDE_PAW[paws.side]) P(cx + dx + paws.dx, y, PAW_COL[k]);
   }
-  // ступни под бананом — от человечка
-  for (let y = BOT + 1; y < H; y++) {
-    for (let x = 0; x < W; x++) {
-      if (!alpha(x, y)) continue;
-      const k = hex(src, (y * W + x) * 4);
-      if (k === PAL.slate.toLowerCase() || k === PAL.steel.toLowerCase() || k === PAL.ink.toLowerCase()) P(x, y, k);
-    }
-  }
+  // кошачьи лапы под бананом: серые, с белыми «носочками»; на шаге одна поджата
+  g.clearRect(0, BOT + 1, W, H - BOT - 1);
+  drawLegs(P, cx, view, spec.legs);
   const o = canvas(KB_W, KB_H);
   outlineOf(g, W, H, o.g, 0, 0, outline);
   o.g.drawImage(c, 1, 1);
