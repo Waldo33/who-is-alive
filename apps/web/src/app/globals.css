@@ -352,6 +352,7 @@ button.summary { color: var(--sand); cursor: pointer; }
 .wardrobe-set { position: relative; flex: 0 0 auto; scroll-snap-align: start; width: 52px; height: 52px; display: flex; align-items: center; justify-content: center; overflow: hidden; padding: 0; font: inherit; font-size: 16px;
   color: var(--steel); background: var(--night); border: 0; box-shadow: 0 0 0 2px var(--ink), 0 0 0 4px var(--dusk); }
 .wardrobe-set img { image-rendering: pixelated; margin-top: 18px; }
+.wardrobe-set.soon { color: var(--dusk); box-shadow: 0 0 0 2px var(--ink), 0 0 0 4px var(--night); }
 .wardrobe-set.on { box-shadow: 0 0 0 2px var(--ink), 0 0 0 4px var(--yellow); }
 .wardrobe-set:focus-visible { outline: 2px solid var(--yellow); outline-offset: 4px; }
 .wardrobe-mark { position: absolute; top: 2px; right: 2px; font-style: normal; font-size: 8px; line-height: 1; }
