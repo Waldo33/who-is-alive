@@ -1,5 +1,5 @@
 import { PAL } from '@kto/assets';
-import { DICTS, EFFECTS, STICKER_LIST, earnOnly, fmt, isEffect, shopItem } from '@kto/game-core';
+import { DICTS, EFFECTS, STICKER_LIST, earnOnly, fmt, isEffect, priceOf, shopItem, wasOf } from '@kto/game-core';
 import type { EffectId } from '@kto/game-core';
 import type { Lang, ShopItemId, SkinId, StickerId } from '@kto/game-core';
 import { text } from '../art';
@@ -394,13 +394,14 @@ function fxCard(g: Ctx, k: number, fx: EffectId, t: (typeof DICTS)['ru']['shop']
 
 /** Старая цена зачёркнутой строкой для кнопки: «275». */
 export function oldPrice(item: ShopItemId): string {
-  const w = shopItem(item)?.was;
+  const w = wasOf(shopItem(item), Date.now());
   return w ? String(w) : '';
 }
 
 /** Подпись кнопки покупки: «Купить 199». */
 export function buyLabel(lang: Lang, item: ShopItemId): string {
-  return fmt(DICTS[lang].shop.buy, { n: shopItem(item)?.stars ?? 0 });
+  const it = shopItem(item);
+  return fmt(DICTS[lang].shop.buy, { n: it ? priceOf(it, Date.now()) : 0 });
 }
 
 /**

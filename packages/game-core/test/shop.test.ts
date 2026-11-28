@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MY_MAX, STICKER_LIST, THEME_RULES, earnedEvents, earnedStickers, mySlotIn, mySlots } from '../src';
+import { MY_MAX, SALE_GRACE_MS, STICKER_LIST, THEME_RULES, earnedEvents, earnedStickers, mySlotIn, mySlots, priceOf, priceOk, saleLeft, wasOf } from '../src';
 import type { EarnRound } from '../src';
 
 /** Стикеры за события матча (shop.ts › earn): считаются по итогам дублей, одинаково на любом сервере. */
@@ -58,5 +58,27 @@ describe('места под свои стикеры', () => {
     const at = (n: number) => ['starter', 'pack', 'drip', `games:${n}`];
     expect([0, 2, 3, 6, 11, 12, 40].map((n) => mySlots(at(n)))).toEqual([1, 1, 2, 3, 4, 5, 5]);
     expect([0, 2, 3, 12].map((n) => mySlotIn(at(n)))).toEqual([3, 1, 3, null]);
+  });
+});
+
+describe('скидка до срока', () => {
+  const item = { stars: 49, sale: { stars: 39, until: '2026-11-29T21:00:00Z' } };
+  const end = Date.parse(item.sale.until);
+  it('цена и зачёркнутая — со скидкой до срока, потом обычные', () => {
+    expect(priceOf(item, end - 1)).toBe(39);
+    expect(priceOf(item, end)).toBe(49);
+    expect(saleLeft(item, end - 5000)).toBe(5000);
+    expect(saleLeft(item, end + 1)).toBe(0);
+    expect(wasOf({ id: 'extinguisher', ...item, was: 79 }, end - 1)).toBe(49);
+    expect(wasOf({ id: 'extinguisher', ...item, was: 79 }, end)).toBe(79);
+  });
+  it('оплата: цена скидки проходит ещё час после конца (счёт выставлен раньше), потом — нет', () => {
+    expect(priceOk(item, 39, end - 1)).toBe(true);
+    expect(priceOk(item, 39, end + SALE_GRACE_MS - 1)).toBe(true);
+    expect(priceOk(item, 39, end + SALE_GRACE_MS + 1)).toBe(false);
+    expect(priceOk(item, 49, end - 1)).toBe(true);
+    expect(priceOk(item, 29, end - 1)).toBe(false);
+    expect(priceOk(item, 49, end + 1)).toBe(true);
+    expect(priceOk({ stars: 79 }, 39, end)).toBe(false);
   });
 });

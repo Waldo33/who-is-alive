@@ -7,7 +7,7 @@ import { silentLogger } from '../src/log';
 import { GameServer } from '../src/server';
 import { RemoteLedger, Shop, localLedger, packName, shopLedgerOp, wantedStickers } from '../src/shop';
 import { MemoryStore } from '../src/store';
-import { NO_STATS, PREMIERE_BADGE, SHOP_ITEMS, buyItem, auraOf, badgesOf, skinOf } from '@kto/game-core';
+import { NO_STATS, PREMIERE_BADGE, SHOP_ITEMS, buyItem, shopItem, auraOf, badgesOf, skinOf } from '@kto/game-core';
 
 /** Гардероб: бесплатный пак, покупка за звёзды, выдача стикеров в личный пак (shop.ts). */
 
@@ -97,6 +97,36 @@ describe('гардероб', () => {
     calls.length = 0;
     await bot.handle('POST', '/shop/claim', {}, { initData: initData(ANYA) });
     expect(calls.filter((c) => /StickerSet|StickerToSet/.test(c.method))).toHaveLength(0);
+  });
+
+  it('скидка до срока: счёт по цене скидки, оплата по ней проходит ещё час после конца', async () => {
+    const end = Date.parse(shopItem('extinguisher')!.sale!.until);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const { bot, calls } = makeBot();
+      const invoice = async () => {
+        calls.length = 0;
+        await bot.handle('POST', '/shop/buy', {}, { initData: initData(ANYA), item: 'extinguisher' });
+        return calls.find((c) => c.method === 'createInvoiceLink')!.body.prices;
+      };
+      const pre = async (amount: number) => {
+        calls.length = 0;
+        await hook(bot, { pre_checkout_query: { id: 'q', from: { id: 77 }, currency: 'XTR', total_amount: amount, invoice_payload: 'extinguisher:77' } });
+        return calls.find((c) => c.method === 'answerPreCheckoutQuery')!.body.ok;
+      };
+      vi.setSystemTime(end - 60_000);
+      expect(await invoice()).toEqual([expect.objectContaining({ amount: 39 })]);
+      expect(await pre(39)).toBe(true);
+      expect(await pre(1)).toBe(false);
+      vi.setSystemTime(end + 30 * 60_000);
+      expect(await invoice()).toEqual([expect.objectContaining({ amount: 49 })]);
+      expect(await pre(39)).toBe(true);
+      vi.setSystemTime(end + 2 * 3600_000);
+      expect(await pre(39)).toBe(false);
+      expect(await pre(49)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('покупка: счёт в звёздах; проверка перед оплатой — тот ли игрок и цена; стикеры — сразу в пак игрока', async () => {

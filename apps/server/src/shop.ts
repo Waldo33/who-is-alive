@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { DICTS, EMOJI_PACK, emojiIssued, emojiWanted, isRewardId, openRewards, rewardMark, STARTER_DRIP, mySlots, mySlotIn, packGames, starterOpen, EFFECTS, EARN_PER_DAY, NO_STATS, badgesOf, EARN_PER_MATCH, MY_FIGS, MY_ISSUED, MY_MARKS, MY_MAX, MY_POSE_EMOJI, RETIRED_STICKERS, SHOP_ITEMS, STICKER_LIST, TEST_ITEM, buyItem, shopItem, canDrop, colMark, fmt, fxMark, isEffect, isLookIssued, lookIssued, stdLook, MY_COLORS, isMySticker, issuedBase, stickerFx, isSkin, isStickerId, myFigOpen, myIssued, offSticker, parseMySticker, pickEarned, skinOf, wearItems, auraOf, auraItems } from '@kto/game-core';
+import { DICTS, EMOJI_PACK, emojiIssued, emojiWanted, isRewardId, openRewards, rewardMark, STARTER_DRIP, mySlots, mySlotIn, packGames, starterOpen, EFFECTS, EARN_PER_DAY, NO_STATS, badgesOf, EARN_PER_MATCH, MY_FIGS, MY_ISSUED, MY_MARKS, MY_MAX, MY_POSE_EMOJI, RETIRED_STICKERS, SHOP_ITEMS, STICKER_LIST, TEST_ITEM, buyItem, shopItem, priceOf, priceOk, canDrop, colMark, fmt, fxMark, isEffect, isLookIssued, lookIssued, stdLook, MY_COLORS, isMySticker, issuedBase, stickerFx, isSkin, isStickerId, myFigOpen, myIssued, offSticker, parseMySticker, pickEarned, skinOf, wearItems, auraOf, auraItems } from '@kto/game-core';
 import { PREMIERE, PREMIERE_BADGE, PREMIERE_ENTRY, premierePhase } from '@kto/game-core';
 import type { MilestoneId, ShopItemId } from '@kto/game-core';
 import { DRAND, PRIZES, drandRound, drandTime, drawWinners, entrantsText, sha256 } from './premiere-draw';
@@ -1043,7 +1043,7 @@ export class Shop {
       description: test ? t.test.invoiceText : t.items[item.id as keyof typeof t.items].invoice,
       payload: `${item.id}:${u.userId}`,
       currency: 'XTR',
-      prices: [{ label: test ? t.test.invoiceTitle : t.items[item.id as keyof typeof t.items].title, amount: item.stars }],
+      prices: [{ label: test ? t.test.invoiceTitle : t.items[item.id as keyof typeof t.items].title, amount: priceOf(item, (this.d.now ?? Date.now)()) }],
     });
     return { status: 200, body: { link } };
   }
@@ -1181,7 +1181,7 @@ export class Shop {
   /** Перед оплатой: тот ли игрок, та ли цена, нет ли уже набора. Ответить надо за 10 с. */
   async preCheckout(q: { id: string; from: { id: number }; currency: string; total_amount: number; invoice_payload: string }): Promise<void> {
     const p = this.payload(q.invoice_payload);
-    let ok = !!p && p.userId === q.from.id && q.currency === 'XTR' && q.total_amount === p.item.stars;
+    let ok = !!p && p.userId === q.from.id && q.currency === 'XTR' && priceOk(p.item, q.total_amount, (this.d.now ?? Date.now)());
     if (ok) {
       const u = await this.d.ledger.shopUser(q.from.id);
       ok = !u?.items.includes(p!.item.id);

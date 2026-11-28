@@ -569,6 +569,7 @@ export const en: Dict = {
     title: 'Wardrobe',
     soon: 'New sets coming soon',
     isNew: 'NEW',
+    sale: 'Sale {t}',
     buy: 'Buy {n}',
     buyTg: 'Buy in Telegram',
     earnOnly: 'New Year Premiere only',
