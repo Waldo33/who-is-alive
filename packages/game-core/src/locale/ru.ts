@@ -868,7 +868,7 @@ export const ru = {
         lever: 'Ну давай!', allIn: 'Ва-банк!', payday: 'Джекпот',
         thisFine: 'Всё норм', coolIt: 'Остынь', deadline: 'Дедлайн',
         zen: 'Дзен', birds: 'Мне норм', pullUp: 'Подъехала',
-        knife: 'Угроза', honk: 'Га!', steal: 'Стащил',
+        charge: 'В атаку!', honk: 'Га!', steal: 'Стащил',
         scream: 'Ааа!', gnaw: 'Грызу', build: 'Stonks',
       },
       figs: { actor: 'Актёр', kotBanan: 'Кот-банан', extinguisher: 'Огнетушка', capybara: 'Капибара', goose: 'Гусь', beaver: 'Бобр' },

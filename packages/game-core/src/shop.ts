@@ -394,7 +394,7 @@ export const MY_FIG_POSES: Record<MyFig, readonly MyPose[]> = {
   // платные скины: три своих мемных жеста (решение владельца 29.11.2026) и «Прыжок» самой фигурки
   extinguisher: ['thisFine', 'coolIt', 'deadline', 'jump'],
   capybara: ['zen', 'birds', 'pullUp', 'jump'],
-  goose: ['knife', 'honk', 'steal', 'jump'],
+  goose: ['charge', 'honk', 'steal', 'jump'],
   beaver: ['scream', 'gnaw', 'build', 'jump'],
   chef: ['chefKiss', 'onFire', 'orderUp'],
   penguin: ['shiver', 'leave', 'flop'],
@@ -430,7 +430,7 @@ export const MY_POSES = [
   'lever', 'allIn', 'payday',
   'thisFine', 'coolIt', 'deadline',
   'zen', 'birds', 'pullUp',
-  'knife', 'honk', 'steal',
+  'charge', 'honk', 'steal',
   'scream', 'gnaw', 'build',
 ] as const;
 export type MyPose = (typeof MY_POSES)[number];
@@ -448,7 +448,7 @@ export const MY_POSE_EMOJI: Record<MyPose, string> = {
   lever: '🎰', allIn: '💸', payday: '🤑',
   thisFine: '☕', coolIt: '🧯', deadline: '⏰',
   zen: '🧘', birds: '🐦', pullUp: '😎',
-  knife: '🔪', honk: '📢', steal: '🏃',
+  charge: '💢', honk: '📢', steal: '🏃',
   scream: '😱', gnaw: '🪵', build: '🏗️',
 };
 /** Общие позы — у любой фигурки (в редакторе — после её своих жестов). */

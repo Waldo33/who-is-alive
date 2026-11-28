@@ -555,65 +555,147 @@ function build(): void {
     note(fx, 40, 16 - ((t + 4) % 8), PAL.yellow);
   }, 2);
 
-  // «Угроза»: как в меме — крупный план гуся в профиль, кухонный нож поперёк клюва
-  // (лезвие торчит вперёд, рукоять лежит на щеке, клюв зажимает середину)
-  const GOOSE = [
-    '................................................',
-    '...........................wwmm.................',
-    '.........................wwwwwwmm...............',
-    '.......................wwwwwwwwwwmm.............',
-    '......................wwwwwwwwwwwwmm............',
-    '.....................wwwwwwkkwwwwwwmm...........',
-    '.....................wwwwwwkkwwwwwwmm...........',
-    '.....................wwoowwwwwwwwwwmm...........',
-    '.................aaaaaaoowwwwwwwwwwwmm..........',
-    '...............aaoooooooowwwwwwwwwwwmm..........',
-    '..............ooooorooooowwwwwwwwwwwmm..........',
-    '..TTTTTTTTTTToooooooooooonnnnnnnnnnum...........',
-    '..WWmmmmmmmmmorrrrrrrrrrtnnfnnfnnfnum...........',
-    '....WWbbbbbbbccccccccccctuuuuuuuuuumm...........',
-    '......WWWWWWWWcccccccccctwwwwwwwwwmm............',
-    '................cccccccwtwwwwwwwwmm.............',
-    '.......................mmmwwwwwmm...............',
-    '......................wwmmwwwwmm................',
-    '......................wwwwwwwmmm................',
-    '......................wwwwwwwmmm................',
-    '......................wwwwwwwmmm................',
-    '.....................wwwwwwwwmmm................',
-    '.....................wwwwwwwwmmm................',
-    '.....................wwwwwwwwmmm................',
-    '....................wwwwwwwwwwmmm...............',
-    '....................wwwwwwwwwwmmm...............',
-    '....................wwwwwwwwwwwmmm..............',
-    '...................wwwwwwwwwwwwwmmm.............',
-    '...................wwwwwwwwwwwwwwmmm............',
-    '..................wwwwwwwwwwwwwwwwmmm...........',
-    '..................wwwwwwwwwwwwwwwwwmmm..........',
-    '.................wwwmwwwmwwwmwwwmwwwmmmm........',
-    '.................mwwwmwwwmwwwmwwwmwwwmmmm.......',
-    '................wwwwwwwwwwwwwwwwwwwwwwwwmmm.....',
+  // «В атаку!»: как в меме — сначала гусь крупно, с недоумением («?»), потом срывается
+  // и бежит: шея вытянута низко, клюв раскрыт с шипением, лапы мелькают
+  const GOOSE_Q = [
+      '................................................',
+      '...........................wwmm.................',
+      '.........................wwwwwwmm...............',
+      '.......................wwwwwwwwwwmm.............',
+      '......................wwwwwwwwwwwwmm............',
+      '.....................wwwwwwkkwwwwwwmm...........',
+      '.....................wwwwwwkkwwwwwwmm...........',
+      '.....................wwoowwwwwwwwwwmm...........',
+      '.................aaaaaaoowwwwwwwwwwwmm..........',
+      '...............aaoooooooowwwwwwwwwwwmm..........',
+      '..............ooooorooooowwwwwwwwwwwmm..........',
+      '.............oooooooooooowwwwwwwwwwmm...........',
+      '.............orrrrrrrrrrwwwwwwwwwwwmm...........',
+      '.............cccccccccccwwwwwwwwwwwmm...........',
+      '..............ccccccccccwwwwwwwwwwmm............',
+      '................cccccccwwwwwwwwwwmm.............',
+      '.......................mmmwwwwwmm...............',
+      '......................wwmmwwwwmm................',
+      '......................wwwwwwwmmm................',
+      '......................wwwwwwwmmm................',
+      '......................wwwwwwwmmm................',
+      '.....................wwwwwwwwmmm................',
+      '.....................wwwwwwwwmmm................',
+      '.....................wwwwwwwwmmm................',
+      '....................wwwwwwwwwwmmm...............',
+      '....................wwwwwwwwwwmmm...............',
+      '....................wwwwwwwwwwwmmm..............',
+      '...................wwwwwwwwwwwwwmmm.............',
+      '...................wwwwwwwwwwwwwwmmm............',
+      '..................wwwwwwwwwwwwwwwwmmm...........',
+      '..................wwwwwwwwwwwwwwwwwmmm..........',
+      '.................wwwmwwwmwwwmwwwmwwwmmmm........',
+      '.................mwwwmwwwmwwwmwwwmwwwmmmm.......',
+      '................wwwwwwwwwwwwwwwwwwwwwwwwmmm.....',
+  ];
+  const GOOSE_RUN = [
+    [
+      '................................................',
+      '................................................',
+      '................................................',
+      '................................................',
+      '................................................',
+      '................................................',
+      '................................................',
+      '................................................',
+      '................................................',
+      '...........................wwwwwwww.............',
+      '........................wwwwwwwwwwwwww.....wm...',
+      '.......................wwwwwwwmmmmwwwww.wwwwm...',
+      '.....................wwwwwwwmmwwwwmmwwwwwwww....',
+      '....................wwwwwwwmwwwwwwwwmmwwwwww....',
+      '...................wwwwwwwwwwwwwwmmwwwmwwwmm....',
+      '..................wwwwwwwwwwwwwwwwwmmwmwwwmm....',
+      '.................wwwwwwwwwwwwwwwwwwwwmwwwm......',
+      '................wwwwwwwwwwwwwwwwmmmmmwwwwm......',
+      '.........ww...wwwwwwwwmwwwwwwwwwwwwwwwwmm.......',
+      '.......wwwkwwwwwwwwwmmmmwwwwwwwwwwwwwwmmm.......',
+      '.oooooowwwkkkwwwwwwmmm.mmmmwwwwwwwwmmmm.........',
+      'ooooooowwwwkkwwwwwmm....mmmmmmmmmmmmmm..........',
+      '.rrrrrrwwwwkkwwwwmm........mmmmmmmm.............',
+      '...RRRRwwwwwwwmmm........cc....oo...............',
+      'cccccccmmwwmmm..........cc......oo..............',
+      '...cccc..mm............cc.......oo..............',
+      '.......................cc........oo.............',
+      '......................cc..........oo............',
+      '.....................cc...........oo............',
+      '....................cc.............oo...........',
+      '.................cccccc.........oooooo..........',
+      '................................................',
+      '................................................',
+      '................................................',
+    ],
+    [
+      '................................................',
+      '................................................',
+      '................................................',
+      '................................................',
+      '................................................',
+      '................................................',
+      '................................................',
+      '................................................',
+      '................................................',
+      '................................................',
+      '...........................wwwwwwww.............',
+      '........................wwwwwwwwwwwwww.....wm...',
+      '.......................wwwwwwwmmmmwwwww.wwwwm...',
+      '.....................wwwwwwwmmwwwwmmwwwwwwww....',
+      '....................wwwwwwwmwwwwwwwwmmwwwwww....',
+      '...................wwwwwwwwwwwwwwmmwwwmwwwmm....',
+      '..................wwwwwwwwwwwwwwwwwmmwmwwwmm....',
+      '.................wwwwwwwwwwwwwwwwwwwwmwwwm......',
+      '................wwwwwwwwwwwwwwwwmmmmmwwwwm......',
+      '.........ww...wwwwwwwwmwwwwwwwwwwwwwwwwmm.......',
+      '.......wwwkwwwwwwwwwmmmmwwwwwwwwwwwwwwmmm.......',
+      '.oooooowwwkkkwwwwwwmmm.mmmmwwwwwwwwmmmm.........',
+      'ooooooowwwwkkwwwwwmm....mmmmmmmmmmmmmm..........',
+      '.rrrrrrwwwwkkwwwwmm........mmmmmmmm.............',
+      '...RRRRwwwwwwwmmm........cc....oo...............',
+      'cccccccmmwwmmm...........cc....oo...............',
+      '...cccc..mm...............cc...oo...............',
+      '..........................cc...oo...............',
+      '..........................cc..oo................',
+      '...........................cc.oo................',
+      '...........................cc.oo................',
+      '........................cccoooooo...............',
+      '................................................',
+      '................................................',
+    ],
   ];
   const GOOSE_COL: Record<string, string> = {
-    w: PAL.white, m: PAL.mist, k: PAL.ink, o: PAL.orange, a: PAL.amber, c: PAL.clay, r: PAL.rust,
-    W: PAL.white, b: PAL.cyan, t: PAL.steel, T: PAL.slate, u: PAL.umber, n: PAL.brick, f: PAL.fawn,
+    w: PAL.white, m: PAL.mist, k: PAL.ink, o: PAL.orange, a: PAL.amber, c: PAL.clay, r: PAL.rust, R: PAL.red,
   };
-  add('knife', (l) => {
-    const { t, ink, fx } = l;
-    // голова чуть кивает, гусь моргает — невозмутимо
-    const dy = t % 8 < 4 ? 0 : 1;
-    for (let y = 0; y < GOOSE.length; y++)
-      for (let x = 0; x < GOOSE[y].length; x++) {
-        const c = GOOSE_COL[GOOSE[y][x]];
-        if (c) P(ink, x, y + dy, c, 1, 1);
+  const goose = (g: Ctx, map: string[], dx: number, dy: number) => {
+    for (let y = 0; y < map.length; y++)
+      for (let x = 0; x < map[y].length; x++) {
+        const c = GOOSE_COL[map[y][x]];
+        if (c) P(g, x + dx, y + dy, c, 1, 1);
       }
-    if (t % 12 === 11) {
-      P(ink, 27, 5 + dy, PAL.white, 2, 2);
-      P(ink, 27, 6 + dy, PAL.ink, 2, 1);
+  };
+  add('charge', (l) => {
+    const { t, ink, fx } = l;
+    if (t < 9) {
+      // недоумение: смотрит, на 6-м кадре склоняет голову, моргает
+      goose(ink, GOOSE_Q, 0, t >= 6 ? 1 : 0);
+      if (t === 4) {
+        P(ink, 27, 5, PAL.white, 2, 2);
+        P(ink, 27, 6, PAL.ink, 2, 1);
+      }
+      if (t >= 2) l.text.push({ s: '?', x: 82, y: t >= 6 ? 2 : 4, col: PAL.white, size: 2 });
+      return;
     }
-    // блик бежит по лезвию к острию
-    const gl = 11 - ((t * 2) % 18);
-    if (gl >= 3) P(fx, gl, 12 + dy, PAL.white, 2, 1);
-    if (gl === 1 || gl === -1) spark(fx, 1, 10 + dy, PAL.white);
+    // бег: два кадра лап, полосы скорости и пыль позади
+    const ph = t % 2;
+    goose(ink, GOOSE_RUN[ph], 1, 0);
+    for (const [x, y, w] of [[42, 20, 5], [44, 24, 4], [40, 28, 6]]) P(fx, x + ph * 2, y, PAL.white, w - ph, 1);
+    const puff = ph ? 28 : 33;
+    P(fx, puff, 31, PAL.mist, 3, 2);
+    P(fx, puff + 3, 30, PAL.mist, 2, 1);
   }, 2);
 
   // «Га!»: крылья в стороны, клюв раскрыт, волны крика

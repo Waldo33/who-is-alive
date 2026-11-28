@@ -774,7 +774,7 @@ export const en: Dict = {
         lever: 'Come on!', allIn: 'All in!', payday: 'Jackpot',
         thisFine: 'This is fine', coolIt: 'Chill', deadline: 'Deadline',
         zen: 'Zen', birds: "I'm good", pullUp: 'Pulling up',
-        knife: 'Threat', honk: 'Honk!', steal: 'Yoink',
+        charge: 'Charge!', honk: 'Honk!', steal: 'Yoink',
         scream: 'Aaa!', gnaw: 'Gnawing', build: 'Stonks',
       },
       figs: { actor: 'Actor', kotBanan: 'Catnana', extinguisher: 'Foamy', capybara: 'Capybara', goose: 'Goose', beaver: 'Beaver' },
