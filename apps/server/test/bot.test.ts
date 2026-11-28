@@ -152,6 +152,20 @@ describe('Telegram-бот', () => {
     expect(JSON.stringify(prep.body)).toContain('https://t.me/be_nobody_bot/play?startapp=r_WXYZ');
   });
 
+  it('«поделиться» от игрока, не запускавшего бота (USER_ID_INVALID): 409 need_bot, не ошибка сервера', async () => {
+    const logs: string[] = [];
+    const fetchImpl = (async (url: string) => {
+      const method = url.split('/').pop()!;
+      if (method === 'savePreparedInlineMessage') return new Response(JSON.stringify({ ok: false, description: 'Bad Request: USER_ID_INVALID' }));
+      return new Response(JSON.stringify({ ok: true, result: { username: 'be_nobody_bot' } }));
+    }) as unknown as typeof fetch;
+    const log = (level: string, msg: string) => void logs.push(`${level}:${msg}`);
+    const bot = new Bot({ token: TOKEN, apiBase: 'https://api.example', site: 'https://site.example', store: new MemoryStore(), log, fetchImpl });
+    const r = await bot.handle('POST', '/prepare', {}, { initData: initData({ id: 5 }), kind: 'room', code: 'WXYZ' });
+    expect(r).toEqual({ status: 409, body: { error: 'need_bot' } });
+    expect(logs).not.toContain('error:tg_error');
+  });
+
   it('видео-карточка клипа: ссылка на игровой сервер (Москва), подпись, обложка', async () => {
     const { bot, calls } = makeBot();
     const init = initData({ id: 9, language_code: 'ru' });
