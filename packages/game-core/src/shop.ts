@@ -34,9 +34,9 @@ export const SHOP_ITEMS: ShopItem[] = [
   // «Огнетушка»: всё горит, а он по сценарию (идея владельца 28.11.2026 по мему про спокойствие среди пожара)
   { id: 'extinguisher', stars: 49, was: 79, isNew: true },
   // «темпераменты» к Кот-банану (меланхолику): флегматик, холерик, сангвиник
-  { id: 'capybara', stars: 49, was: 79, isNew: true },
-  { id: 'goose', stars: 49, was: 79, isNew: true },
-  { id: 'beaver', stars: 49, was: 79, isNew: true },
+  { id: 'capybara', stars: 79, was: 129, isNew: true },
+  { id: 'goose', stars: 79, was: 129, isNew: true },
+  { id: 'beaver', stars: 79, was: 129, isNew: true },
   // эффекты — от самых эффектных к простым (сетка владельца 28.11.2026 под пополнение 100⭐: на сотню —
   // одна вещь из лучших и одна попроще, VHS самый дорогой — он на приманке «Собери свой пак!»)
   { id: 'vhs', stars: 69, isNew: true, effect: true },
