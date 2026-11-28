@@ -19,6 +19,8 @@ export interface ServerLinkOptions {
   seat?: boolean;
   /** Клиент показывает лобби по «Ещё раз» (`to_lobby`): сервер ждёт его «Готов». */
   lobby?: boolean;
+  /** Клиент показывает «Снято за матч» с «Забрать»: награды за матч ждут нажатия. */
+  claim?: boolean;
 }
 
 type Listener<T> = (v: T) => void;
@@ -91,7 +93,7 @@ export class ServerLink implements Transport {
     this.lastMsgAt = Date.now();
     ws.onopen = () => {
       this.lastMsgAt = Date.now();
-      this.raw({ t: 'hello', v: WIRE_VERSION, token: this.o.token, code: this.o.code, name: this.name, ...(this.o.clipPrefs ? { clip: this.o.clipPrefs() } : {}), ...(this.o.seat ? { seat: true } : {}), ...(this.o.lobby ? { lobby: true } : {}) });
+      this.raw({ t: 'hello', v: WIRE_VERSION, token: this.o.token, code: this.o.code, name: this.name, ...(this.o.clipPrefs ? { clip: this.o.clipPrefs() } : {}), ...(this.o.seat ? { seat: true } : {}), ...(this.o.lobby ? { lobby: true } : {}), ...(this.o.claim ? { claim: true } : {}) });
     };
     ws.onmessage = (e: MessageEvent) => {
       this.lastMsgAt = Date.now();

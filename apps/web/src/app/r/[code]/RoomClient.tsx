@@ -28,6 +28,7 @@ import { GAME_API } from '@/lib/env';
 import { serverClipFile } from '@/lib/clips';
 import type { RemoteSession } from '@kto/net';
 import { LOBBY_WAIT_MS } from '@kto/net';
+import { MatchHaul } from '@/ui/MatchHaul';
 import type { Audio as GameAudio, RoundMusic } from '@/game/audio';
 import type { RunningGame } from '@/game/boot';
 import type { RoomSettings, RoomState } from '@/net/room';
@@ -215,7 +216,14 @@ export default function RoomClient({ code, bot = false }: { code: string; bot?: 
     screen = (
       <GameView key={state.gameId} room={roomRef.current!} lang={lang} audio={audioRef} t={t} spectator={watching} onSettings={() => bar.current?.openSettings()} onExit={goHome} />
     );
-  } else screen = <Lobby t={t} lang={lang} state={state} room={roomRef.current!} onGesture={unlockAudio} sfxOff={sfxOff} />;
+  } else
+    screen = (
+      <>
+        <Lobby t={t} lang={lang} state={state} room={roomRef.current!} onGesture={unlockAudio} sfxOff={sfxOff} />
+        {/* «Ещё раз»: сначала «Снято за матч» — прогресс заданий и «Забрать»; забрал — «Готов» сам */}
+        {state.haul && <MatchHaul t={t} lang={lang} before={roomRef.current!.planBefore} onDone={(took) => roomRef.current?.haulDone(took)} />}
+      </>
+    );
   return (
     <>
       {topBar}

@@ -97,9 +97,30 @@ const dayKey = (ms: number): string => new Date(ms + MSK).toISOString().slice(0,
 const nextDay = (ms: number): number => (Math.floor((ms + MSK) / DAY) + 1) * DAY - MSK;
 /** Сколько стикеров за матчи игрок уже получил сегодня (отметка `day:<сутки>:<n>`). */
 const earnedToday = (items: readonly string[], now: number): number => Number(items.find((i) => i.startsWith(`day:${dayKey(now)}:`))?.split(':')[2]) || 0;
-/** Стикеры, которые игрок ещё может открыть за матчи (набор есть, стикера нет). */
+/**
+ * Награды за матч ждут «Забрать» (отметка `wt:<мс>:st:<id>` или `wt:<мс>:em:<id>`): телефон показал «Снято за матч»
+ * и игрок забирает сам. Не забрал — через WAIT_MS выдаются сами (старая вкладка, закрыл игру).
+ */
+export const WAIT_MS = DAY;
+const waitMark = (at: number, mark: string) => `wt:${at}:${mark}`;
+/** У игрока есть ждущие награды — по этой отметке их находит обход (напоминание, выдача через сутки). */
+const WAIT_FLAG = 'wtq';
+/** Напоминание о ждущих — не раньше, чем через час, и раз в сутки (`wtn:<сутки>`). */
+const WAIT_NUDGE_MS = 3600_000;
+/** Ждущие награды: когда открылись, настоящая отметка (`st:…`/`em:…`) и сама запись. */
+export const waitingOf = (items: readonly string[]): { at: number; mark: string; raw: string }[] =>
+  items.flatMap((raw) => {
+    if (!raw.startsWith('wt:')) return [];
+    const j = raw.indexOf(':', 3);
+    const at = Number(raw.slice(3, j));
+    const mark = raw.slice(j + 1);
+    return j > 3 && Number.isFinite(at) && (mark.startsWith('st:') || mark.startsWith('em:')) ? [{ at, mark, raw }] : [];
+  });
+/** Отметка есть — выдана или ждёт «Забрать». */
+const hasMark = (items: readonly string[], mark: string) => items.includes(mark) || items.some((i) => i.startsWith('wt:') && i.endsWith(`:${mark}`));
+/** Стикеры, которые игрок ещё может открыть за матчи (набор есть, стикера нет и он не ждёт «Забрать»). */
 const earnable = (items: readonly string[]) =>
-  STICKER_LIST.filter((s) => !s.now && !!s.earn && (s.set === 'starter' ? items.includes('starter') && items.includes(STARTER_DRIP) : s.set === 'play' || items.includes(s.set)) && !items.includes(`st:${s.id}`));
+  STICKER_LIST.filter((s) => !s.now && !!s.earn && (s.set === 'starter' ? items.includes('starter') && items.includes(STARTER_DRIP) : s.set === 'play' || items.includes(s.set)) && !hasMark(items, `st:${s.id}`));
 /** Напоминание о стикерах — с 10 до 22 по Москве (не ночью). */
 const REMIND_FROM = 10;
 const REMIND_TO = 22;
@@ -428,12 +449,18 @@ export class Shop {
     if (path === '/shop/remind') return this.remindMe(id, now);
     if (path === '/shop/fx') return this.setFx(id, body.id, body.fx, body.color, now);
     if (path === '/shop/emoji') return this.claimEmoji(init.user);
+    if (path === '/shop/take') return this.takeRoute(id);
     if (path === '/shop/premiere') return this.premiere(id, body.ref, now);
     return { status: 404, body: { error: 'not_found' } };
   }
 
   private async state(id: number, kick: boolean) {
     let u = await this.d.ledger.shopUser(id);
+    // не забранное за сутки — выдать само (игрок закрыл игру, старая вкладка)
+    if (kick && u && waitingOf(u.items).some((w) => (this.d.now ?? Date.now)() - w.at >= WAIT_MS)) {
+      await this.take(id, (this.d.now ?? Date.now)() - WAIT_MS);
+      u = await this.d.ledger.shopUser(id);
+    }
     // игрок удалил пак в Telegram (@Stickers) — ссылка ведёт в «набора не существует»: забыть пак и собрать заново
     if (kick && u?.pack && !this.queue.has(id) && this.due(`s${id}`) && (await this.setGone(u.pack))) u = await this.packGone(u);
     const plan = u ? syncPlan(u) : null;
@@ -466,6 +493,11 @@ export class Shop {
       slotIn: mySlotIn(u?.items ?? []),
       figs: MY_FIGS.filter((f) => myFigOpen(f.id, u?.items ?? [])).map((f) => f.id),
       earned: (u?.items ?? []).filter((i) => i.startsWith('st:')).map((i) => i.slice(3)),
+      /** Награды за матчи ждут «Забрать»: стикеры и эмодзи (выдаются сами через сутки). */
+      waiting: {
+        stickers: waitingOf(u?.items ?? []).filter((w) => w.mark.startsWith('st:')).map((w) => w.mark.slice(3)),
+        rewards: waitingOf(u?.items ?? []).filter((w) => w.mark.startsWith('em:')).map((w) => w.mark.slice(3)),
+      },
       /** Дневной лимит стикеров за матчи исчерпан — когда снова (мс); null — можно открывать. */
       earnNext: u && earnedToday(u.items, now) >= EARN_PER_DAY && earnable(u.items).length ? nextDay(now) : null,
       /** Эффекты на стандартных стикерах пака: id → эффект (только купленные). */
@@ -867,14 +899,14 @@ export class Shop {
     const list = (raw as { users?: unknown } | null)?.users;
     if (!Array.isArray(list)) return Promise.resolve({ users: 0 });
     const ok = list.slice(0, 8).filter(
-      (x): x is { tgUser: number; name: string; lang: Lang; stickers: string[]; rewards?: string[] } =>
+      (x): x is { tgUser: number; name: string; lang: Lang; stickers: string[]; rewards?: string[]; hold?: boolean } =>
         !!x && userId(x.tgUser) && typeof x.name === 'string' && x.name.length <= 32 && (x.lang === 'ru' || x.lang === 'en') && Array.isArray(x.stickers) && x.stickers.length <= 32 && x.stickers.every(isStickerId) &&
         (x.rewards === undefined || (Array.isArray(x.rewards) && x.rewards.length <= 32 && x.rewards.every(isRewardId))),
     );
     return Promise.all(ok.map((x) => this.earnOne(x))).then(() => ({ users: ok.length }));
   }
 
-  private earnOne(x: { tgUser: number; name: string; lang: Lang; stickers: string[]; rewards?: string[] }): Promise<void> {
+  private earnOne(x: { tgUser: number; name: string; lang: Lang; stickers: string[]; rewards?: string[]; hold?: boolean }): Promise<void> {
     const id = x.tgUser;
     // в очередь игрока: запись предметов не перетрётся выдачей, которая идёт прямо сейчас
     const prev = this.queue.get(id) ?? Promise.resolve();
@@ -899,16 +931,20 @@ export class Shop {
         if (counted) u.items = [...u.items.filter((i) => !i.startsWith('games:')), `games:${packGames(u.items) + 1}`];
         const slotUp = mySlots(u.items) > slotsBefore;
         // награды личного эмодзи-пака: без лимитов, каждая — один раз (отметка em:<id>)
-        const rewards = (x.rewards ?? []).filter((r) => isRewardId(r) && !u.items.includes(rewardMark(r)));
-        u.items.push(...rewards.filter(isRewardId).map(rewardMark));
+        const rewards = (x.rewards ?? []).filter((r) => isRewardId(r) && !hasMark(u.items, rewardMark(r)));
+        // телефон покажет «Снято за матч»: стикеры и эмодзи ждут «Забрать» (в дневной счёт идут сразу)
+        const hold = x.hold === true;
+        const mark = (m: string) => (hold ? waitMark(now, m) : m);
+        u.items.push(...rewards.filter(isRewardId).map((r) => mark(rewardMark(r))));
         if (!fresh.length && !first && !counted && !rewards.length) return;
-        u.items.push(...fresh.map((s) => `st:${s.id}`));
+        u.items.push(...fresh.map((s) => mark(`st:${s.id}`)));
+        if (hold && (fresh.length || rewards.length) && !u.items.includes(WAIT_FLAG)) u.items.push(WAIT_FLAG);
         if (fresh.length) u.items = [...u.items.filter((i) => !i.startsWith('day:')), `day:${today}:${usedToday + fresh.length}`];
         await this.d.ledger.saveShopUser(u);
         if (first && !u.items.includes('starter')) await this.offerFree(u);
         if (slotUp && u.pack) await this.notify(id, u.lang, fmt(DICTS[u.lang].shop.botSlot, { n: mySlots(u.items), of: MY_MAX }), null, false, true);
-        if (rewards.length && u.items.includes(EMOJI_PACK)) await this.emojiRun(id, true).catch((e: unknown) => this.d.log('warn', 'shop_emoji', errFields(e)));
-        if (!fresh.length) return;
+        if (rewards.length && !hold && u.items.includes(EMOJI_PACK)) await this.emojiRun(id, true).catch((e: unknown) => this.d.log('warn', 'shop_emoji', errFields(e)));
+        if (!fresh.length || hold) return;
         this.d.log('info', 'shop_earned', { n: fresh.length });
         const before = new Set(u.issued);
         await this.issueRun(id);
@@ -929,6 +965,43 @@ export class Shop {
       if (this.queue.get(id) === run) this.queue.delete(id);
     });
     return run;
+  }
+
+  /** «Забрать» после матча или в «Съёмочном плане»: что выдали — для «Снято!» на телефоне, и состояние. */
+  private async takeRoute(id: number): Promise<ShopReply> {
+    const took = await this.take(id, Infinity);
+    return { status: 200, body: { ...(await this.state(id, false)), took } };
+  }
+
+  /**
+   * Выдать ждущие награды, открытые не позже `upTo` (Infinity — все): отметки `wt:` → `st:`/`em:`, в очереди игрока;
+   * стикеры кладёт в пак бот следом (той же очередью), эмодзи — в личный набор.
+   */
+  private async take(id: number, upTo: number): Promise<{ stickers: string[]; rewards: string[] }> {
+    const took = { stickers: [] as string[], rewards: [] as string[] };
+    const prev = this.queue.get(id) ?? Promise.resolve();
+    const run = prev.then(async () => {
+      const u = await this.d.ledger.shopUser(id);
+      if (!u) return;
+      const due = waitingOf(u.items).filter((w) => w.at <= upTo);
+      if (!due.length) return;
+      const raw = new Set(due.map((w) => w.raw));
+      const marks = [...new Set(due.map((w) => w.mark))].filter((m) => !u.items.includes(m));
+      u.items = [...u.items.filter((i) => !raw.has(i)), ...marks];
+      if (!waitingOf(u.items).length) u.items = u.items.filter((i) => i !== WAIT_FLAG);
+      await this.d.ledger.saveShopUser(u);
+      for (const m of marks) (m.startsWith('st:') ? took.stickers : took.rewards).push(m.slice(3));
+      this.d.log('info', 'shop_take', { st: took.stickers.length, em: took.rewards.length });
+    });
+    const tail = run.catch((e: unknown) => this.d.log('warn', 'shop_take', errFields(e)));
+    this.queue.set(id, tail);
+    void tail.finally(() => {
+      if (this.queue.get(id) === tail) this.queue.delete(id);
+    });
+    await tail;
+    if (took.stickers.length) void this.issue(id);
+    if (took.rewards.length) void this.emojiQueued(id);
+    return took;
   }
 
   /**
@@ -1170,6 +1243,51 @@ export class Shop {
     return sent;
   }
 
+  /**
+   * Ждущие «Забрать» (обход по расписанию): дольше часа — бот напоминает раз в сутки (днём), дольше суток —
+   * выдаются сами. Ответ — скольким выдали и скольким напомнили.
+   */
+  async waitingAll(): Promise<{ took: number; nudged: number }> {
+    const now = (this.d.now ?? Date.now)();
+    const hour = new Date(now + MSK).getUTCHours();
+    const day = `wtn:${dayKey(now)}`;
+    let took = 0;
+    let nudged = 0;
+    for (const id of (await this.d.ledger.shopUsersWith?.(WAIT_FLAG)) ?? []) {
+      const u = await this.d.ledger.shopUser(id);
+      if (!u) continue;
+      const w = waitingOf(u.items);
+      if (!w.length) {
+        await this.edit(id, (x) => ((x.items = x.items.filter((i) => i !== WAIT_FLAG)), null)).catch(() => undefined);
+        continue;
+      }
+      if (w.some((x) => now - x.at >= WAIT_MS)) {
+        const r = await this.take(id, now - WAIT_MS);
+        if (r.stickers.length || r.rewards.length) took++;
+        continue;
+      }
+      if (u.items.includes(day) || hour < REMIND_FROM || hour >= REMIND_TO || !w.some((x) => now - x.at >= WAIT_NUDGE_MS)) continue;
+      const err = await this.edit(id, (x) => {
+        if (x.items.includes(day)) return 'sent';
+        x.items = [...x.items.filter((i) => !i.startsWith('wtn:')), day];
+        return null;
+      }).catch(() => 'fail');
+      if (err) continue;
+      const t = DICTS[u.lang].shop;
+      try {
+        await this.d.api('sendMessage', {
+          chat_id: id,
+          text: t.botWaiting,
+          ...(this.d.site ? { reply_markup: { inline_keyboard: [[{ text: t.botWaitingOpen, web_app: { url: `${this.d.site}/plan?src=tg_wait` } }]] } } : {}),
+        });
+        nudged++;
+      } catch (e) {
+        this.d.log('warn', 'shop_notify', { err: String(e).slice(0, 200) });
+      }
+    }
+    return { took, nudged };
+  }
+
   /** Сверять раз в `ms` (первый раз — через минуту после старта). Ответ — остановить. */
   sweepEvery(ms: number): () => void {
     let running = false;
@@ -1188,6 +1306,8 @@ export class Shop {
         this.d.log(n ? 'warn' : 'info', 'shop_sweep', { settled: n });
         const r = await this.remindAll();
         if (r) this.d.log('info', 'shop_remind', { sent: r });
+        const w = await this.waitingAll();
+        if (w.took || w.nudged) this.d.log('info', 'shop_waiting', w);
       } catch (e) {
         this.d.log('warn', 'shop_sweep', errFields(e));
       } finally {

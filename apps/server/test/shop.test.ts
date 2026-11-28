@@ -815,6 +815,64 @@ describe('гардероб', () => {
     expect(st.free).toBeUndefined();
   });
 
+  it('«Забрать»: стикеры за матч ждут нажатия (hold), выдаются по «Забрать» один раз; не забрал — сами через сутки', async () => {
+    const { bot, store, calls } = makeBot();
+    await played(bot);
+    await bot.handle('POST', '/shop/claim', {}, { initData: initData(ANYA) });
+    calls.length = 0;
+    await bot.shop.earn({ users: [{ tgUser: 77, name: 'Аня', lang: 'ru', stickers: ['dance', 'oops', 'who'], hold: true }] });
+    let u = (await store.shopUser(77))!;
+    // ждёт: в пак не положен, бот не писал, в дневной счёт уже вошёл
+    expect(u.items.some((i) => /^wt:\d+:st:dance$/.test(i))).toBe(true);
+    expect(u.items).not.toContain('st:dance');
+    expect(u.issued).not.toContain('dance');
+    expect(calls.filter((c) => c.method === 'addStickerToSet' || c.method === 'sendMessage')).toHaveLength(0);
+    // следующий матч не открывает тот же стикер второй раз
+    await bot.shop.earn({ users: [{ tgUser: 77, name: 'Аня', lang: 'ru', stickers: ['dance'], hold: true }] });
+    u = (await store.shopUser(77))!;
+    expect(u.items.filter((i) => i.endsWith(':st:dance'))).toHaveLength(1);
+    const st = (await bot.handle('POST', '/shop', {}, { initData: initData(ANYA) })).body as { waiting: { stickers: string[] } };
+    expect(st.waiting.stickers).toEqual(['dance']);
+    // «Забрать» — выдано и положено в пак
+    const r = (await bot.handle('POST', '/shop/take', {}, { initData: initData(ANYA) })).body as { took: { stickers: string[] }; waiting: { stickers: string[] } };
+    expect(r.took.stickers).toEqual(['dance']);
+    expect(r.waiting.stickers).toEqual([]);
+    await bot.shop.issue(77);
+    u = (await store.shopUser(77))!;
+    expect(u.items).toContain('st:dance');
+    expect(u.issued).toContain('dance');
+    // повтор ничего не выдаёт
+    const again = (await bot.handle('POST', '/shop/take', {}, { initData: initData(ANYA) })).body as { took: { stickers: string[] } };
+    expect(again.took.stickers).toEqual([]);
+    // чужой initData не забирает чужое: без подписи — 401
+    expect((await bot.handle('POST', '/shop/take', {}, { initData: 'user=%7B%22id%22%3A77%7D' })).status).toBe(401);
+    // не забрал сутки — выдаётся само при заходе
+    u = (await store.shopUser(77))!;
+    u.items = [...u.items.filter((i) => !i.startsWith('day:')), `wt:${Date.now() - 25 * 3600_000}:st:oops`];
+    await store.saveShopUser(u);
+    const late = (await bot.handle('POST', '/shop', {}, { initData: initData(ANYA) })).body as { waiting: { stickers: string[] } };
+    expect(late.waiting.stickers).toEqual([]);
+    expect((await store.shopUser(77))!.items).toContain('st:oops');
+  });
+
+  it('ждущие «Забрать» без захода в игру: обход выдаёт их через сутки и снимает отметку', async () => {
+    const { bot, store } = makeBot();
+    await played(bot);
+    await bot.handle('POST', '/shop/claim', {}, { initData: initData(ANYA) });
+    await bot.shop.earn({ users: [{ tgUser: 77, name: 'Аня', lang: 'ru', stickers: ['dance'], hold: true }] });
+    expect((await store.shopUser(77))!.items).toContain('wtq');
+    // свежие — не трогает
+    expect((await bot.shop.waitingAll()).took).toBe(0);
+    const u = (await store.shopUser(77))!;
+    u.items = u.items.map((i) => (i.startsWith('wt:') ? i.replace(/^wt:\d+:/, `wt:${Date.now() - 25 * 3600_000}:`) : i));
+    await store.saveShopUser(u);
+    expect((await bot.shop.waitingAll()).took).toBe(1);
+    const after = (await store.shopUser(77))!;
+    expect(after.items).toContain('st:dance');
+    expect(after.items).not.toContain('wtq');
+    expect(after.items.some((i) => i.startsWith('wt:'))).toBe(false);
+  });
+
   it('бесплатный пак после нескольких матчей — тоже со стартовыми стикерами за них; покупка потом ничего не дублирует', async () => {
     const { bot, store } = makeBot();
     await played(bot);

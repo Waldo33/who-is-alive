@@ -51,6 +51,8 @@ export const ClientMsg = z.discriminatedUnion('t', [
     seat: z.boolean().optional(),
     /** Клиент умеет уйти в лобби по «Ещё раз» (`to_lobby`). Старые клиенты не шлют — их «Готов» не ждём. */
     lobby: z.boolean().optional(),
+    /** Клиент показывает «Снято за матч» с «Забрать»: стикеры за матч ждут нажатия. Старые клиенты не шлют — им сразу. */
+    claim: z.boolean().optional(),
   }),
   z.object({ t: z.literal('ready'), on: z.boolean() }),
   z.object({ t: z.literal('rename'), name: Name }),

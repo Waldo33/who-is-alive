@@ -3,9 +3,11 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { DICTS, EFFECTS, EMOJI_BASE, MY_MAX, NO_STATS, REWARDS, STICKER_LIST, badgesOf, fmt, planShown, planTasks, shopItem, tp } from '@kto/game-core';
-import type { EffectId, Lang, PlanReward, PlanTask, PlanTaskId } from '@kto/game-core';
+import { DICTS, EFFECTS, EMOJI_BASE, MY_MAX, REWARDS, STICKER_LIST, fmt, planShown, shopItem, tp } from '@kto/game-core';
+import type { EffectId, Lang, PlanTask, PlanTaskId } from '@kto/game-core';
 import { track } from '@/lib/analytics';
+import { planOf, rewardIcon, rewardKey } from '@/lib/plan-view';
+import { MatchHaul } from '@/ui/MatchHaul';
 import { detectLang } from '@/lib/lang';
 import { usePremiereOn } from '@/lib/premiere-on';
 import { bootTelegram, linkTelegramOnce, premiereOn, shopCached, shopSignedIn, shopState, tgLink } from '@/lib/telegram';
@@ -13,9 +15,6 @@ import type { ShopState } from '@/lib/telegram';
 import { TopBar } from '@/ui/TopBarView';
 import { ST_FRAMES, ST_FRAME_MS, STICKERS, stickerFrame } from '@/game/skins/stickers';
 import { withFx } from '@/game/skins/shine';
-import { badgeIcon } from '@/game/skins/badges';
-import { postEmojiIcon } from '@/game/skins/post-emoji';
-import { REWARD_EMOJI } from '@/game/skins/reward-emoji';
 import { starsIcon } from '@/game/skins/wardrobe';
 import WardrobeClient from '../wardrobe/WardrobeClient';
 import PremiereClient from '../premiere/PremiereClient';
@@ -27,21 +26,7 @@ const ROW_H = 64;
 const ROW_GAP = 8;
 
 const png = (c: HTMLCanvasElement) => c.toDataURL();
-const key = (r: PlanReward) => (r.kind === 'slot' ? 'slot' : `${r.kind}:${r.id}`);
-
-/** Картинка награды: стикер, эмодзи пака или значок (рисует код, как в паке Telegram). */
-function rewardIcon(r: PlanReward, lang: Lang): string | null {
-  if (r.kind === 'sticker') {
-    const def = STICKERS.find((x) => x.id === r.id);
-    return def ? png(stickerFrame(def, 5, lang)) : null;
-  }
-  if (r.kind === 'emoji') {
-    const e = REWARD_EMOJI.find((x) => x.id === r.id);
-    return e ? png(postEmojiIcon(e)) : null;
-  }
-  if (r.kind === 'badge') return png(badgeIcon(r.id));
-  return null;
-}
+const key = rewardKey;
 
 /**
  * «Съёмочный план» (/plan): одно место для всех наград (решение владельца 28.11.2026). Вкладки: «Задания» —
@@ -111,16 +96,10 @@ export default function PlanClient({ initial = 'tasks' }: { initial?: PlanTab })
     history.replaceState(history.state, '', u.pathname + u.search + u.hash);
   };
 
-  const tasks = useMemo(() => {
-    const items = st?.items ?? [];
-    return planTasks({
-      items,
-      open: [...(st?.open ?? []), ...(st?.earned ?? [])],
-      emoji: st?.emoji?.open ?? [],
-      badges: st?.badges ?? badgesOf(NO_STATS, items, Date.now()),
-      slotIn: st?.slotIn ?? null,
-    });
-  }, [st]);
+  const tasks = useMemo(() => planOf(st), [st]);
+  // награды за матчи ждут «Забрать» (не забрал после матча): кнопка над списком открывает «Снято за матч»
+  const waitN = (st?.waiting?.stickers.length ?? 0) + (st?.waiting?.rewards.length ?? 0);
+  const [haul, setHaul] = useState(false);
 
   // сколько строк влезает: поле списка берёт всё место между вкладками и листалкой
   useLayoutEffect(() => {
@@ -232,7 +211,15 @@ export default function PlanClient({ initial = 'tasks' }: { initial?: PlanTab })
               <span>{t.counters.badges}</span>
             </Link>
           </div>
-          {st?.earnNext ? <p className="plan-note hot">{t.limit}</p> : !signed ? <p className="plan-note">{t.noTg}</p> : null}
+          {waitN > 0 ? (
+            <button className="btn plan-take pulse" onClick={() => (track('plan_take_open', { n: waitN }), setHaul(true))}>
+              {fmt(t.haul.take, { n: waitN })}
+            </button>
+          ) : st?.earnNext ? (
+            <p className="plan-note hot">{t.limit}</p>
+          ) : !signed ? (
+            <p className="plan-note">{t.noTg}</p>
+          ) : null}
           <div className="plan-list" ref={listRef} style={{ visibility: known ? 'visible' : 'hidden' }}>
             {shown.map((x) => (
               <button key={x.id} className={['plan-row', x.done ? 'done' : '', x.id === focus ? 'hot' : ''].join(' ').trim()} onClick={() => open(x)}>
@@ -302,6 +289,17 @@ export default function PlanClient({ initial = 'tasks' }: { initial?: PlanTab })
         </>
       )}
       {tab === 'premiere' && prOn && <PremiereClient embedded />}
+      {haul && (
+        <MatchHaul
+          t={DICTS[lang]}
+          lang={lang}
+          before={null}
+          onDone={() => {
+            setHaul(false);
+            void shopState().then((x) => x && setSt(x));
+          }}
+        />
+      )}
     </main>
   );
 }

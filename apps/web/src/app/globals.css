@@ -641,3 +641,51 @@ button.summary { color: var(--sand); cursor: pointer; }
   .plan-counters a { padding: 4px; }
   .plan-fx img { width: 56px; height: 56px; }
 }
+
+/* «Снято за матч» (ui/MatchHaul.tsx): после «Ещё раз» — что сдвинулось в плане, «Забрать», «Снято!» */
+.haul { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center;
+  padding: calc(var(--sat) + 24px) 12px calc(var(--sab) + 14px);
+  background: repeating-linear-gradient(0deg, var(--ink) 0 6px, var(--plum) 6px 7px); }
+.haul-title { margin: 0; font-size: 14px; line-height: 1.6; font-weight: normal; color: var(--yellow); }
+.haul-list { width: 100%; max-width: 420px; display: flex; flex-direction: column; gap: 8px; flex-shrink: 1; min-height: 0; overflow: hidden; }
+.haul-row { cursor: default; transition: box-shadow 0.2s, background 0.2s; }
+.haul-row.lit { box-shadow: 0 0 0 2px var(--ink), inset 0 0 0 2px var(--amber); background: #3a3320; animation: haul-flash 0.5s steps(4); }
+.haul-row.lit .plan-text { color: var(--yellow); }
+@keyframes haul-flash { 0%, 50% { background: #6b5a20; } 100% { background: #3a3320; } }
+.haul-bar { display: block; height: 6px; margin-top: 6px; position: relative; background: var(--dusk); box-shadow: 0 0 0 2px var(--ink); }
+.haul-bar i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--yellow); transition: width 0.14s steps(3); }
+.haul-row .plan-rew img { transition: transform 0.25s cubic-bezier(0.3, 1.8, 0.5, 1), filter 0.2s; }
+.haul-row .plan-rew img.pop { animation: haul-pop 0.4s cubic-bezier(0.3, 1.8, 0.5, 1); }
+@keyframes haul-pop { 0% { transform: scale(1); } 50% { transform: scale(1.35); } 100% { transform: scale(1); } }
+.haul-fill { flex: 1 1 0; min-height: 0; }
+.haul-dock { width: 100%; max-width: 420px; display: flex; flex-direction: column; gap: 14px; flex-shrink: 0; }
+.haul-dock .btn { width: 100%; }
+.btn.pulse { animation: haul-pulse 1.2s steps(2) infinite; }
+@keyframes haul-pulse { 50% { box-shadow: 0 4px 0 var(--rust), 0 0 0 2px var(--ink), 0 0 0 6px rgba(254, 231, 97, 0.35); } }
+.haul-shot { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
+  padding: calc(var(--sat) + 20px) 12px calc(var(--sab) + 14px);
+  background: repeating-linear-gradient(0deg, var(--ink) 0 6px, var(--plum) 6px 7px); animation: haul-in 0.2s ease-out; }
+.haul-shot .btn { width: 100%; max-width: 420px; margin-top: 6px; }
+.haul-shot b { font-weight: normal; font-size: 13px; color: var(--sand); }
+.haul-cap { font-size: 11px; color: var(--yellow); }
+@keyframes haul-in { from { opacity: 0; } to { opacity: 1; } }
+.haul-clap { position: relative; font-size: 22px; color: var(--yellow); text-shadow: 3px 3px 0 var(--rust); padding: 18px 20px 12px;
+  background: var(--night); box-shadow: 0 0 0 2px var(--ink), 0 0 0 4px var(--amber); }
+.haul-clap::before { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 6px; background: repeating-linear-gradient(-45deg, var(--sand) 0 6px, var(--ink) 6px 12px); }
+.haul-clap i { position: absolute; left: 0; right: 0; top: -14px; height: 12px; transform-origin: left bottom; background: repeating-linear-gradient(-45deg, var(--sand) 0 6px, var(--ink) 6px 12px);
+  box-shadow: 0 0 0 2px var(--ink); animation: haul-clap 0.3s steps(3); }
+@keyframes haul-clap { 0% { transform: rotate(-25deg); } 100% { transform: none; } }
+.haul-pic { width: 190px; height: 190px; display: grid; place-items: center; background: radial-gradient(circle, rgba(254, 231, 97, 0.35) 0 40%, transparent 70%); }
+.haul-pic img { width: 168px; height: 168px; image-rendering: pixelated; animation: haul-rise 0.45s cubic-bezier(0.3, 1.8, 0.5, 1); }
+@keyframes haul-rise { from { transform: scale(0.2) rotate(-12deg); } to { transform: none; } }
+@media (max-height: 620px) {
+  .haul { gap: 8px; padding-top: calc(var(--sat) + 14px); }
+  .haul .plan-note { display: none; }
+  .haul-pic, .haul-pic img { width: 120px; height: 120px; }
+}
+/* награды ждут «Забрать»: плитка «Съёмочного плана» светится, в углу — число */
+.daily-tile.hot { box-shadow: 0 0 0 2px var(--ink), 0 0 0 4px var(--amber), 0 0 0 9px rgba(254, 174, 52, 0.25); }
+.daily-tile-sub.hot { color: var(--amber); }
+.tile-dot { position: absolute; right: -8px; top: -10px; width: 26px; height: 26px; display: grid; place-items: center; font-style: normal; font-size: 11px;
+  color: #fff; background: var(--magenta); box-shadow: 0 0 0 2px var(--ink); }
+.plan-take { flex-shrink: 0; width: 100%; max-width: 420px; }

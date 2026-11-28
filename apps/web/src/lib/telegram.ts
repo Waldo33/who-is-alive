@@ -553,6 +553,10 @@ export interface ShopState {
   badges?: (BadgeState & { emoji: string | null })[];
   /** Личный эмодзи-пак (game-core/emoji-pack.ts): забран ли, ссылка на набор, открытые награды, сколько ещё положить; старый сервер не шлёт. */
   emoji?: { claimed: boolean; pack: string | null; open: RewardId[]; pending: number };
+  /** Награды за матчи ждут «Забрать» (через сутки выдаются сами); старый сервер не шлёт. */
+  waiting?: { stickers: StickerId[]; rewards: RewardId[] };
+  /** Ответ на «Забрать»: что выдали сейчас. */
+  took?: { stickers: StickerId[]; rewards: RewardId[] };
 }
 
 /** «Съёмочный план» (apps/server/src/premiere.ts › premiereView + me, channel). */
@@ -704,6 +708,11 @@ export function shopCached(): ShopState | null {
 
 export function shopState(): Promise<ShopState | null> {
   return botPost<ShopState>('/shop', {});
+}
+
+/** «Забрать» награды за матчи: стикеры бот кладёт в пак следом, эмодзи — в личный набор. */
+export function shopTake(): Promise<ShopState | null> {
+  return botPost<ShopState>('/shop/take', {});
 }
 
 /** «Надеть» купленный скин или «Снять» (null). В комнате — со следующего входа. */

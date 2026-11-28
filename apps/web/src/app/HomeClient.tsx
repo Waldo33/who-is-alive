@@ -13,7 +13,7 @@ import type { TopBar as Bar } from '@/ui/topbar';
 import { playerName } from '@/lib/name';
 import { track } from '@/lib/analytics';
 import { featureOn } from '@/lib/features';
-import { bootTelegram, inTelegram, openTelegram, premiereCached, premiereOn, premiereRef, premiereState, shopClaim, shopSignedIn, telegramStartTarget, tgLink } from '@/lib/telegram';
+import { bootTelegram, inTelegram, openTelegram, premiereCached, premiereOn, premiereRef, premiereState, shopCached, shopClaim, shopSignedIn, shopState, telegramStartTarget, tgLink } from '@/lib/telegram';
 import { TG_APP } from '@/lib/env';
 import { Garland, Snow, useNewYear } from '@/ui/Festive';
 import { shareContent, withLang } from '@/lib/share';
@@ -40,6 +40,14 @@ export default function HomeClient() {
   const [stickers, setStickers] = useState<'off' | 'offer' | 'busy' | 'sub' | 'match'>('off');
   // «Новогодняя премьера»: счётчик контрамарок в углу (null — не сезон); запрос заодно привязывает друга по ссылке
   const [tickets, setTickets] = useState<number | null>(null);
+  // награды за матч ждут «Забрать»: число на плитке «Съёмочного плана» (из последнего ответа гардероба)
+  const [waitN, setWaitN] = useState(0);
+  useEffect(() => {
+    const count = (w: { stickers: string[]; rewards: string[] } | undefined) => setWaitN((w?.stickers.length ?? 0) + (w?.rewards.length ?? 0));
+    count(shopCached()?.waiting);
+    // после матча (ушёл, не дождавшись «Ещё раз») кэш ещё старый — спросить сервер
+    if (shopSignedIn()) void shopState().then((st) => st && count(st.waiting));
+  }, []);
   useEffect(() => {
     if (!premiereOn()) return;
     setTickets(premiereCached()?.tickets ?? 0);
@@ -202,9 +210,10 @@ export default function HomeClient() {
         {/* одна плитка за раз: пока не забран бесплатный стикерпак — он, потом «Съёмочный план» — задания, награды,
             гардероб и эффекты в одном месте (решение владельца 28.11.2026; иначе не влезает в iPhone SE) */}
         {stickers === 'off' && (
-          <Link className="daily-tile" href="/plan" onClick={() => track('plan_tap', { from: 'home' })}>
+          <Link className={`daily-tile${waitN ? ' hot' : ''}`} href="/plan" onClick={() => track('plan_tap', { from: 'home', waiting: waitN })}>
             <span className="daily-tile-title">{t.plan.title}</span>
-            <span className="daily-tile-sub">{t.plan.tile}</span>
+            <span className={`daily-tile-sub${waitN ? ' hot' : ''}`}>{waitN ? t.plan.haul.waiting : t.plan.tile}</span>
+            {waitN > 0 && <i className="tile-dot">{waitN}</i>}
           </Link>
         )}
         {stickers !== 'off' && (

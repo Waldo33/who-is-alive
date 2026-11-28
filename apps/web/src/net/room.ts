@@ -7,6 +7,8 @@ import { createGameRoom, ensureGameUser, forgetGameUser, gameRoomInfo } from '@/
 import { setVideoOff } from '@/game/video-switch';
 import { detectLang } from '@/lib/lang';
 import { mildOn } from '@/ui/topbar';
+import { shopSignedIn, shopState } from '@/lib/telegram';
+import type { ShopState } from '@/lib/telegram';
 
 /**
  * Комната на своём игровом сервере (docs/server-migration.md): одно WebSocket-соединение на лобби
@@ -57,6 +59,8 @@ export interface RoomState {
    * Нет — обычное лобби.
    */
   waitUntil?: number;
+  /** Вернулись в лобби по «Ещё раз»: показать «Снято за матч» (только с входом в Telegram). */
+  haul?: boolean;
 }
 
 export class Room {
@@ -134,7 +138,7 @@ export class Room {
     this.set({ selfId: user.userId });
     // язык и «без крови» — серверу для клипа выбывшего: он смонтирует его сразу после удара, до нажатия
     const clipPrefs = () => ({ lang: detectLang(), mild: mildOn() });
-    const link = new ServerLink({ url: info.wsUrl, token: user.token, selfId: user.userId, code: this.state.code, name, clipPrefs, seat: true, lobby: true });
+    const link = new ServerLink({ url: info.wsUrl, token: user.token, selfId: user.userId, code: this.state.code, name, clipPrefs, seat: true, lobby: true, claim: this.claim });
     this.link = link;
     // режиссёр нажал «Ещё раз»: экран конца матча — в лобби (досмотреть клип или фильм — сначала их)
     link.onToLobby(() => this.backToLobby());
@@ -223,8 +227,20 @@ export class Room {
     this.beginRemote(m.players, m.hostId, false, m.cfg);
   }
 
+  /** Игрок вошёл через Telegram: награды за матч ждут «Забрать» на экране «Снято за матч». */
+  private readonly claim = typeof window !== 'undefined' && shopSignedIn();
+  /** Съёмочный план до матча — сравнить после (что сдвинулось); null — не загрузился. */
+  planBefore: ShopState | null = null;
+
   private beginRemote(players: PlayerInfo[], hostId: string, resync: boolean, cfg?: Extract<RoomMsg, { t: 'match_start' }>['cfg']): void {
     if (!this.link) return;
+    // снимок плана до матча (новый матч, не возврат по снимку): после — «Снято за матч»
+    if (this.claim && !resync) {
+      this.planBefore = null;
+      void shopState().then((s) => {
+        if (s) this.planBefore = s;
+      });
+    }
     this.session?.dispose();
     this.session = new RemoteSession({
       transport: this.link,
@@ -309,11 +325,17 @@ export class Room {
       if (this.state.status !== 'game' || this.session?.phase !== 'match_end') return;
       this.myReady = false;
       this.dropSession();
-      this.set({ status: 'lobby' });
+      this.set({ status: 'lobby', haul: this.claim });
     };
     const busy = () => typeof document !== 'undefined' && !!document.querySelector('.clip-overlay');
     if (!busy()) return go();
     this.lobbyTimer = setInterval(() => !busy() && go(), 500);
+  }
+
+  /** «Снято за матч» закрыт: забрал награды — «Готов» сам (режиссёру «Готов» не нужен). */
+  haulDone(took: boolean): void {
+    this.set({ haul: false });
+    if (took && !this.isHost && this.state.status === 'lobby') void this.setReady(true);
   }
 
   /** Режиссёр: начать матч с теми, кто сейчас в комнате. */

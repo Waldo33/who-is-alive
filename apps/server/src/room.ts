@@ -74,7 +74,7 @@ export interface RoomOptions {
   /** Комната по приглашению из Telegram: что показать на карточке в чате (сбор, съёмка) — server.ts › cardToChat. */
   onCard?: (room: Room, card: RoomCard) => void;
   /** Матч сыгран: всем людям — что им открылось (game-core › earnedStickers, может быть пусто) — server.ts отдаст боту. */
-  onStickers?: (room: Room, earned: { pid: string; stickers: string[]; rewards?: string[] }[]) => void;
+  onStickers?: (room: Room, earned: { pid: string; stickers: string[]; rewards?: string[]; hold?: boolean }[]) => void;
   /**
    * Матч сыгран: счётчики значков для статуса (game-core/badges.ts) — люди, победители и режиссёр, если комната
    * впервые сыграла матч с `DIRECTOR_HUMANS` живыми (одна комната — одна засчитанная); server.ts запишет по связке с Telegram.
@@ -370,10 +370,19 @@ export class Room {
    */
   private waitFrom = 0;
 
+  /** Игроки, чей клиент показывает «Снято за матч» с «Забрать» (hello.claim): их награды ждут нажатия. */
+  private claimUi = new Set<string>();
+
   /** Клиент сказал в hello, умеет ли он лобби по «Ещё раз» (до join: зритель займёт место позже). */
   setLobbyUi(userId: string, on: boolean): void {
     if (on) this.lobbyUi.add(userId);
     else this.lobbyUi.delete(userId);
+  }
+
+  /** Клиент сказал в hello, покажет ли он «Забрать» после матча. */
+  setClaimUi(userId: string, on: boolean): void {
+    if (on) this.claimUi.add(userId);
+    else this.claimUi.delete(userId);
   }
 
   /** Что умеет этот сервер сверх базового протокола — в welcome. */
@@ -857,7 +866,8 @@ export class Room {
     const match = r.host.sim.outcome();
     const rounds = takes.map((t) => ({ ...t.summary, theme: t.rec.theme }));
     // и награды личного эмодзи-пака (game-core/emoji-pack.ts) — за те же события и площадки
-    const earned = r.players.filter((p) => !p.ai).map((p) => ({ pid: p.pid, stickers: earnedStickers(p.pid, rounds, match) as string[], rewards: earnedRewards(p.pid, rounds, match) as string[] }));
+    // hold — телефон покажет «Снято за матч» с «Забрать»: награды ждут нажатия (старым — сразу, как раньше)
+    const earned = r.players.filter((p) => !p.ai).map((p) => ({ pid: p.pid, stickers: earnedStickers(p.pid, rounds, match) as string[], rewards: earnedRewards(p.pid, rounds, match) as string[], ...(this.claimUi.has(p.pid) ? { hold: true } : {}) }));
     // всех людей: сыгранный матч сам по себе открывает бесплатный пак (shop.ts › earn)
     if (earned.length) this.o.onStickers(this, earned);
   }
