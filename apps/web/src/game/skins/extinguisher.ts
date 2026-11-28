@@ -138,6 +138,43 @@ const HOSE: Record<Exclude<Hose, 'none'>, { core: [number, number][]; tip: [numb
   front: { core: [[9, 1], [10, 2], [11, 3], [12, 4], [12, 5], [12, 6], [12, 7], [12, 8]], tip: [] },
 };
 
+/** Клетки отрезка (Брезенхэм), без первой точки. */
+function line(x0: number, y0: number, x1: number, y1: number): [number, number][] {
+  const out: [number, number][] = [];
+  const dx = Math.abs(x1 - x0);
+  const dy = -Math.abs(y1 - y0);
+  const sx = x0 < x1 ? 1 : -1;
+  const sy = y0 < y1 ? 1 : -1;
+  let err = dx + dy;
+  let x = x0;
+  let y = y0;
+  while (x !== x1 || y !== y1) {
+    const e2 = 2 * err;
+    if (e2 >= dy) {
+      err += dy;
+      x += sx;
+    }
+    if (e2 <= dx) {
+      err += dx;
+      y += sy;
+    }
+    out.push([x, y]);
+  }
+  return out;
+}
+
+// «Слонёнок крутит хоботом»: шланг поднят над головой и описывает круг по часовой вокруг точки SPIN
+const SPIN = { x: 11, y: -5, r: 3 };
+const spinTip = (ph: number): [number, number] => {
+  const a = -Math.PI / 2 + ((ph % 8) * Math.PI) / 4;
+  return [Math.round(SPIN.x + SPIN.r * Math.cos(a)), Math.round(SPIN.y + SPIN.r * Math.sin(a))];
+};
+function spinPath(ph: number): { core: [number, number][]; tip: [number, number][] } {
+  const [tx, ty] = spinTip(ph);
+  const path: [number, number][] = [[9, 1], ...line(9, 1, SPIN.x, SPIN.y), ...line(SPIN.x, SPIN.y, tx, ty)];
+  return { core: path.slice(0, -1), tip: path.slice(-1) };
+}
+
 const hoseOf = (arms: Arms, view: View): Hose => {
   if (view === 'S') return arms === 'guard' || arms === 'jab' ? 'aim' : 'none';
   if (view === 'U') return 'back';
@@ -156,6 +193,8 @@ export interface ExOpts {
   foam?: number | null;
   /** Копоть на корпусе (стикер «Норм»). */
   soot?: boolean;
+  /** Крутит шлангом по часовой, как хоботом: фаза 0…7 (0 — наконечник вверх, шаг — 45°). */
+  spin?: number;
   /** Пшик из наконечника (удар в бое с тенью): 1 — есть, 0 — нет. */
   jet?: number;
 }
@@ -165,7 +204,7 @@ export function extinguisherFrame(frame: number, o: ExOpts = {}): HTMLCanvasElem
   const spec = frameSpec(frame);
   const view = spec.view;
   const face = o.face ?? spec.face;
-  const hose = o.hose ?? hoseOf(spec.arms, view);
+  const hose = o.spin !== undefined ? 'up' : (o.hose ?? hoseOf(spec.arms, view));
   // в игре: танцует и прыгает — фонтанчик пены, бьёт с тенью — струя
   const foamPh = o.foam !== undefined ? o.foam : face === 'happy' && hose !== 'hang' ? frame : null;
   const jet = o.jet ?? (spec.arms === 'jab' ? 1 : 0);
@@ -213,7 +252,7 @@ export function extinguisherFrame(frame: number, o: ExOpts = {}): HTMLCanvasElem
   // шланг: тело — сталь, наконечник — светлее, контур вокруг — сам
   const core: [number, number, string][] = [];
   if (hose !== 'none') {
-    const h = HOSE[hose];
+    const h = o.spin !== undefined ? spinPath(o.spin) : HOSE[hose];
     for (const [x, y] of h.core) core.push([x, y, 't']);
     for (const [x, y] of h.tip) core.push([x, y, 's']);
     if (hose === 'front') {
@@ -259,6 +298,12 @@ export function extinguisherFrame(frame: number, o: ExOpts = {}): HTMLCanvasElem
   }
   if (jet && hose === 'aim') for (const [x, y, ch] of [[14, 10, 'w'], [14, 9, 'm'], [14, 11, 'm']] as const) foam.push([x, y, ch]);
   if (face === 'dizzy' && view === 'D') for (const [x, y, ch] of [[6, -1, 'm'], [7, -2, 'w'], [8, -1, 'm'], [5, -2, 'm'], [9, -3, 'm'], [7, -3, 'm']] as const) foam.push([x + shift, y, ch]);
+  // след от вращения: дуга позади наконечника на чуть большем круге — ближе светлее, дальше тусклее
+  if (o.spin !== undefined)
+    for (let back = 0.35; back <= 1.7; back += 0.15) {
+      const a = -Math.PI / 2 + ((o.spin - back) * Math.PI) / 4;
+      foam.push([Math.round(SPIN.x + (SPIN.r + 1) * Math.cos(a)), Math.round(SPIN.y + (SPIN.r + 1) * Math.sin(a)), back < 1 ? 'w' : 'm']);
+    }
   for (const [x, y, ch] of foam) if (get(x, y) === '.') set(x, y, ch);
   const { c, g } = canvas(EX_W, EX_H);
   grid(
