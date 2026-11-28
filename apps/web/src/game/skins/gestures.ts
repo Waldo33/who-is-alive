@@ -648,21 +648,38 @@ function build(): void {
 
   // «Грызу»: грызёт карандаш, тот укорачивается, летят щепки
   add('gnaw', (l) => {
+    // берёзовую ветку обгрызает, как кукурузу: ветка едет влево, за зубами остаётся светлая обглоданная палочка
     const { t, ink, fx } = l;
     const sh = t % 2;
     ink.drawImage(cr('beaver', F.D), FX, FY + sh);
-    const len = Math.max(3, 16 - Math.floor(t * 0.7));
-    const px = FX + 9 - Math.floor(len / 2);
-    const py = FY + 15 + sh;
-    P(ink, px, py, PAL.coral, 2, 2);
-    P(ink, px + 2, py, PAL.mist, 1, 2);
-    P(ink, px + 3, py, PAL.yellow, len, 2);
-    P(ink, px + 3, py + 1, PAL.amber, len, 1);
-    P(ink, px + 3 + len, py, PAL.fawn, 2, 2);
-    P(ink, px + 5 + len, py, PAL.ink, 1, 1);
+    const mouth = FX + 9;
+    const off = Math.min(9, Math.floor(t * 0.6));
+    const x0 = FX - 5 - off;
+    const y0 = FY + 18 + sh;
+    for (let x = x0; x < x0 + 26; x++) {
+      if (x >= mouth + 1) {
+        // обглодано: тонкая светлая сердцевина с зазубринами
+        P(ink, x, y0 + 1, PAL.sand, 1, 1);
+        if ((x - x0) % 3 === 0) P(ink, x, y0, PAL.sand, 1, 1);
+        else if ((x - x0) % 3 === 1) P(ink, x, y0 + 2, PAL.sand, 1, 1);
+      } else {
+        // берёзовая кора: белая, с тёмными чёрточками, серый низ — видна на буром бобре
+        P(ink, x, y0, PAL.white, 1, 1);
+        P(ink, x, y0 + 1, (x - x0) % 5 === 2 || (x - x0) % 7 === 5 ? PAL.ink : PAL.white, 1, 1);
+        P(ink, x, y0 + 2, PAL.mist, 1, 1);
+      }
+    }
+    // резцы поверх ветки — вгрызся
+    P(ink, mouth - 1, y0 - 1, PAL.white, 2, 3);
+    P(ink, mouth - 1, y0 + 2, PAL.mist, 2, 1);
+    // листик на конце ветки
+    P(ink, x0 - 1, y0 - 2, PAL.green, 2, 2);
+    P(ink, x0, y0 - 1, PAL.forest, 1, 1);
+    // щепки летят из-под зубов
     for (let i = 0; i < 4; i++) {
       const k = (t + i * 3) % 6;
-      P(fx, FX + 9 + (i % 2 ? k * 2 : -k * 2), FY + 14 - k + (k * k) / 4, i % 2 ? PAL.fawn : PAL.yellow, 1, 1);
+      const side = i % 2 ? 1 : -1;
+      P(fx, mouth + side * (2 + k * 2), y0 - 2 - k + Math.floor((k * k) / 4), i < 2 ? PAL.tan : PAL.fawn, 2, 1);
     }
   }, 2);
 

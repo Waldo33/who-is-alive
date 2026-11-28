@@ -449,7 +449,7 @@ export const MY_POSE_EMOJI: Record<MyPose, string> = {
   thisFine: '☕', coolIt: '🧯', deadline: '⏰',
   zen: '🧘', birds: '🐦', pullUp: '😎',
   knife: '🔪', honk: '📢', steal: '🏃',
-  scream: '😱', gnaw: '✏️', build: '🏗️',
+  scream: '😱', gnaw: '🪵', build: '🏗️',
 };
 /** Общие позы — у любой фигурки (в редакторе — после её своих жестов). */
 export const MY_COMMON_POSES = ['stun', 'startle', 'ask'] as const satisfies readonly MyPose[];
