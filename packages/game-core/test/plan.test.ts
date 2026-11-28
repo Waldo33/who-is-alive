@@ -1,0 +1,45 @@
+import { describe, expect, it } from 'vitest';
+import { NO_STATS, badgesOf, planShown, planTasks } from '../src';
+import type { PlanInput } from '../src';
+
+const base = (over: Partial<PlanInput> = {}): PlanInput => ({ items: [], open: [], emoji: [], badges: badgesOf(NO_STATS, [], 0), slotIn: null, ...over });
+
+describe('Съёмочный план', () => {
+  it('новичок: сначала бесплатный пак, потом матч — и ни одного задания без наград', () => {
+    const t = planTasks(base());
+    expect(t[0].id).toBe('free');
+    expect(t[1].id).toBe('played');
+    expect(t.every((x) => x.rewards.length > 0)).toBe(true);
+  });
+
+  it('стикеры набора — в задании только у купивших', () => {
+    const meow = (items: string[]) => planTasks(base({ items })).find((x) => x.id === 'clairvoyant')!.rewards.some((r) => r.kind === 'sticker' && r.id === 'meow');
+    expect(meow(['starter'])).toBe(false);
+    expect(meow(['starter', 'kotBanan'])).toBe(true);
+  });
+
+  it('одно действие — все награды разом: стикер и эмодзи «за метку»', () => {
+    const t = planTasks(base({ items: ['starter'] })).find((x) => x.id === 'clairvoyant')!;
+    expect(t.rewards.map((r) => `${r.kind}:${'id' in r ? r.id : ''}`)).toEqual(expect.arrayContaining(['sticker:busted', 'emoji:ev_clairvoyant']));
+  });
+
+  it('всё открыто — задание выполнено и уходит в конец', () => {
+    const t = planTasks(base({ items: ['starter'], open: ['offscreen'], emoji: ['ev_accuse'] }));
+    const accuse = t.find((x) => x.id === 'accuse')!;
+    expect(accuse.done).toBe(true);
+    expect(t.indexOf(accuse)).toBeGreaterThan(t.findIndex((x) => !x.done));
+  });
+
+  it('площадки — одно задание с прогрессом; место под свой стикер — со счётом матчей', () => {
+    const t = planTasks(base({ items: ['starter'], open: ['chef'], slotIn: 2 }));
+    const th = t.find((x) => x.id === 'theme')!;
+    expect(th.n).toBe(1);
+    expect(th.of).toBeGreaterThan(1);
+    expect(t.find((x) => x.id === 'slot')!.of).toBe(2);
+  });
+
+  it('на показ — сначала закрытые награды', () => {
+    const t = planTasks(base({ items: ['starter'], emoji: ['ev_clairvoyant'] })).find((x) => x.id === 'clairvoyant')!;
+    expect(planShown(t)[0].have).toBe(false);
+  });
+});

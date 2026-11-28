@@ -580,3 +580,60 @@ button.summary { color: var(--sand); cursor: pointer; }
   .pr-list li { min-height: 40px; padding: 6px 8px; }
   .pr-count b { font-size: 26px; }
 }
+
+/* ───────────── «Съёмочный план» (/plan): задания, гардероб, эффекты, премьера ───────────── */
+.plan { gap: 10px; }
+.plan .btn.tg { background: #0099db; color: #fff; box-shadow: 0 4px 0 var(--ink); }
+.plan-tabs { display: flex; gap: 6px; width: 100%; max-width: 420px; flex-shrink: 0; }
+.plan-tabs button { flex: 1; appearance: none; border: 0; font: inherit; font-size: 12px; padding: 10px 2px; min-height: 44px; cursor: pointer; min-width: 0;
+  background: var(--night); color: var(--mist); box-shadow: 0 0 0 2px var(--ink); }
+.plan-tabs button.on { background: var(--dusk); color: var(--yellow); box-shadow: 0 0 0 2px var(--ink), inset 0 -3px 0 var(--amber); }
+/* сезонная вкладка — зимняя */
+.plan-tabs button.season { background: #1d3b5a; color: var(--sand); box-shadow: 0 0 0 2px var(--ink), inset 0 0 0 2px var(--mist); }
+.plan-tabs button.season.on { color: #fff; box-shadow: 0 0 0 2px var(--ink), inset 0 0 0 2px var(--mist), inset 0 -5px 0 var(--mist); }
+.plan-tabs.four { gap: 4px; }
+.plan-tabs.four button { font-size: 10px; }
+.plan-tabs.four button.season { flex: 1.25; }
+.plan-counters { display: flex; gap: 6px; width: 100%; max-width: 420px; flex-shrink: 0; }
+.plan-counters a { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 7px 4px; text-decoration: none;
+  background: var(--night); box-shadow: 0 0 0 2px var(--ink), inset 0 0 0 2px var(--dusk); }
+.plan-counters b { font-size: 12px; font-weight: normal; color: var(--sand); }
+.plan-counters span { font-size: 10px; color: var(--slate); }
+.plan-note { margin: 0; font-size: 10px; line-height: 1.7; color: var(--mist); max-width: 40ch; flex-shrink: 0; }
+.plan-note.hot { color: var(--amber); }
+/* список «сделай → получи»: строки одной высоты, их столько, сколько влезает (PlanClient › ROW_H) */
+.plan-list { flex: 1 1 0; min-height: 0; overflow: hidden; width: 100%; max-width: 420px; display: flex; flex-direction: column; gap: 8px; }
+.plan-row { flex: 0 0 64px; display: flex; align-items: center; gap: 10px; padding: 6px 10px; appearance: none; border: 0; font: inherit; text-align: left; cursor: pointer;
+  background: var(--night); box-shadow: 0 0 0 2px var(--ink); color: var(--sand); }
+.plan-row.done { box-shadow: 0 0 0 2px var(--ink), inset 0 0 0 2px var(--green); }
+.plan-row.done .plan-text { color: var(--green); }
+.plan-text { flex: 1; min-width: 0; font-size: 12px; line-height: 1.5; }
+.plan-text small { display: block; margin-top: 3px; font-size: 10px; line-height: 1.4; color: var(--slate); }
+.plan-rew { display: flex; gap: 4px; flex-shrink: 0; align-items: center; }
+.plan-rew img { width: 48px; height: 48px; image-rendering: pixelated; }
+.plan-rew img.badge { width: 44px; height: 44px; padding: 2px; background: #1b1f33; box-shadow: inset 0 0 0 1px var(--amber); }
+.plan-rew img.emoji { width: 40px; height: 40px; }
+/* ещё не открыто — тусклым, но узнаваемым */
+.plan-rew img.locked { filter: grayscale(0.7) brightness(0.75); }
+.plan-slot { width: 44px; height: 44px; display: grid; place-items: center; font-style: normal; font-size: 12px; color: var(--yellow); box-shadow: inset 0 0 0 2px var(--dusk); border: 2px dashed var(--steel); }
+.plan-pager { display: flex; align-items: center; justify-content: center; gap: 18px; flex-shrink: 0; font-size: 12px; color: var(--mist); }
+.plan-pager button { appearance: none; border: 0; font: inherit; font-size: 14px; width: 48px; height: 40px; cursor: pointer; color: var(--amber); background: var(--night); box-shadow: 0 0 0 2px var(--ink); }
+.plan-pager button:disabled { color: var(--steel); cursor: default; }
+/* эффекты: сетка 3×3, цена в звёздах */
+.plan-fx { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; width: 100%; max-width: 420px; flex-shrink: 1; min-height: 0; }
+.plan-fx button { appearance: none; border: 0; font: inherit; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 8px 2px;
+  background: var(--night); box-shadow: 0 0 0 2px var(--ink); color: var(--sand); }
+.plan-fx button.mine { box-shadow: 0 0 0 2px var(--ink), inset 0 0 0 2px var(--green); }
+.plan-fx img { width: 72px; height: 72px; image-rendering: pixelated; }
+.plan-fx span { font-size: 10px; }
+.plan-fx em { font-style: normal; font-size: 12px; color: var(--amber); display: flex; align-items: center; gap: 4px; }
+.plan-fx button.mine em { color: var(--green); }
+.plan-fx em img.plan-star { width: 16px; height: 16px; image-rendering: pixelated; }
+/* вкладки гардероба и премьеры — внутри плана: заголовок свой у плана */
+.plan.premiere .pr-tabs { max-width: 420px; }
+@media (max-height: 620px) {
+  .plan { gap: 6px; }
+  .plan .daily-title { display: none; }
+  .plan-counters a { padding: 4px; }
+  .plan-fx img { width: 56px; height: 56px; }
+}

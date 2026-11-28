@@ -100,6 +100,7 @@ const T = {
     friends: '👥 С друзьями',
     stickers: '🎨 Мой стикерпак',
     wardrobe: '👗 Гардероб',
+    plan: '🎬 Съёмочный план',
     channel: '📣 Канал игры',
     daily: '🎬 Кастинг дня',
     inviteTitle: 'Позвать в «Массовку»',
@@ -151,6 +152,7 @@ const T = {
     friends: '👥 With friends',
     stickers: '🎨 My sticker pack',
     wardrobe: '👗 Wardrobe',
+    plan: '🎬 Shooting plan',
     channel: '📣 Game channel',
     daily: '🎬 Daily casting',
     inviteTitle: 'Invite to Be Nobody',
@@ -690,10 +692,10 @@ export class Bot {
     // канал игры — новости и ролики; кнопка ведёт в канал, игру не загораживает
     const channel = [{ text: t.channel, url: CHANNEL }];
     const rows = priv
-      ? [[web(t.play, path)], ...(room ? [] : [[web(t.stickers, '/stickers'), web(t.wardrobe, '/wardrobe')]]), ...(this.casting ? [[web(t.daily, '/daily')]] : []), channel]
+      ? [[web(t.play, path)], ...(room ? [] : [[web(t.plan, '/plan')]]), ...(this.casting ? [[web(t.daily, '/daily')]] : []), channel]
       : [
           [{ text: t.play, url: await this.link(room ? param : 'home') }],
-          ...(room ? [] : [[{ text: t.stickers, url: await this.link('stickers') }, { text: t.wardrobe, url: await this.link('shop') }]]),
+          ...(room ? [] : [[{ text: t.plan, url: await this.link('plan') }]]),
           ...(this.casting ? [[{ text: t.daily, url: await this.link('daily') }]] : []),
           channel,
         ];

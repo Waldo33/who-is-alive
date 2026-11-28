@@ -70,7 +70,7 @@ function localView(now: number): PremiereView {
  * Считает всё игровой сервер (apps/server/src/premiere.ts); здесь только показ. Без входа в Telegram — тот же план
  * с нулевым счётом и кнопкой «Открыть в Telegram».
  */
-export default function PremiereClient() {
+export default function PremiereClient({ embedded = false }: { embedded?: boolean } = {}) {
   const router = useRouter();
   const [lang, setLang] = useState<Lang>('ru');
   const t = DICTS[lang].premiere;
@@ -91,7 +91,7 @@ export default function PremiereClient() {
     const l = detectLang();
     setLang(l);
     document.documentElement.lang = l;
-    document.title = `${DICTS[l].premiere.title} · ${DICTS[l].meta.title}`;
+    if (!embedded) document.title = `${DICTS[l].premiere.title} · ${DICTS[l].meta.title}`;
     featureOn('premiere'); // ?ff=premiere из ссылки startapp=premiere — запомнить
     const on = shopSignedIn();
     setSigned(on);
@@ -147,10 +147,8 @@ export default function PremiereClient() {
   const played = Math.min(view.matchesToday ?? 0, base);
   const nextStreak = view.streakRewards.find((r) => r.days > view.streak) ?? view.streakRewards[view.streakRewards.length - 1];
 
-  return (
-    <main className="daily premiere">
-      <TopBar lang={lang} onBack={() => router.push('/')} />
-      <h1 className="daily-title">{t.title}</h1>
+  const body = (
+    <>
       <p className="pr-prize">
         <b>{t.prize}</b>
         <span>{view.phase === 'before' ? t.before : t.prizeSub}</span>
@@ -258,6 +256,15 @@ export default function PremiereClient() {
           </div>
         </div>
       )}
+    </>
+  );
+  // в «Съёмочном плане» премьера — вкладка: шапка и заголовок — у плана
+  if (embedded) return body;
+  return (
+    <main className="daily premiere">
+      <TopBar lang={lang} onBack={() => router.push('/')} />
+      <h1 className="daily-title">{t.title}</h1>
+      {body}
     </main>
   );
 }

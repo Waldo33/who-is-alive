@@ -134,7 +134,7 @@ export default function BadgesClient() {
 
   return (
     <main className="daily badges">
-      <TopBar lang={lang} onBack={() => router.push('/wardrobe')} />
+      <TopBar lang={lang} onBack={() => router.push('/plan')} />
       <h1 className="daily-title">{t.title}</h1>
       {noPremium && !note ? (
         // строка-ссылка вместо кнопки внизу: на iPhone SE список значков занимает весь экран

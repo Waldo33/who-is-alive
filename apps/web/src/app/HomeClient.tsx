@@ -38,8 +38,6 @@ export default function HomeClient() {
   const [daily, setDaily] = useState({ on: false, n: 0, done: false });
   // бесплатный стикерпак с актёром — плашкой после первого матча, пока не забран (за тем же флагом)
   const [stickers, setStickers] = useState<'off' | 'offer' | 'busy' | 'sub' | 'match'>('off');
-  // «Мой стикерпак» — только после первой игры (решение владельца 28.11.2026): до неё на главной его нет
-  const [played, setPlayed] = useState(false);
   // «Новогодняя премьера»: счётчик контрамарок в углу (null — не сезон); запрос заодно привязывает друга по ссылке
   const [tickets, setTickets] = useState<number | null>(null);
   useEffect(() => {
@@ -58,7 +56,6 @@ export default function HomeClient() {
     setDaily({ on: featureOn('casting'), n, done });
     try {
       const p = localStorage.getItem('kto:played') === '1';
-      setPlayed(p || !!localStorage.getItem('kto:stickers'));
       if (p && !localStorage.getItem('kto:stickers')) setStickers('offer');
     } catch {
       /* приватный режим */
@@ -166,7 +163,7 @@ export default function HomeClient() {
       />
       {ny && <Garland />}
       {tickets !== null && (
-        <Link className="pr-chip" href="/premiere" onClick={() => track('premiere_tap', { from: 'home' })} aria-label={t.premiere.title}>
+        <Link className="pr-chip" href="/plan?tab=premiere" onClick={() => track('premiere_tap', { from: 'home' })} aria-label={t.premiere.title}>
           <i className="pr-ticket" aria-hidden />
           <b>{tickets}</b>
           <span>{t.premiere.chip}</span>
@@ -202,20 +199,12 @@ export default function HomeClient() {
             <span className="daily-tile-sub">{daily.done ? t.start.dailyDone : t.daily.task}</span>
           </Link>
         )}
-        {/* одна плитка-предложение за раз: пока не забран бесплатный стикерпак — он, потом «Гардероб» (иначе не влезает в iPhone SE) */}
+        {/* одна плитка за раз: пока не забран бесплатный стикерпак — он, потом «Съёмочный план» — задания, награды,
+            гардероб и эффекты в одном месте (решение владельца 28.11.2026; иначе не влезает в iPhone SE) */}
         {stickers === 'off' && (
-          <Link className="daily-tile" href="/wardrobe?item=extinguisher" onClick={() => track('shop_tap', { from: 'home' })}>
-            <span className="daily-tile-title">{t.shop.title}</span>
-            <span className="daily-tile-sub">
-              {t.shop.isNew}: {t.shop.items.extinguisher.name}
-            </span>
-          </Link>
-        )}
-        {/* свой стикерпак — и в Telegram, и на сайте (там: открыть в Telegram или войти через Telegram) */}
-        {stickers === 'off' && played && (
-          <Link className="daily-tile" href="/stickers" onClick={() => track('stickers_tap', { from: 'home_tile' })}>
-            <span className="daily-tile-title">{t.shop.build.title}</span>
-            <span className="daily-tile-sub">{t.shop.build.homeSub}</span>
+          <Link className="daily-tile" href="/plan" onClick={() => track('plan_tap', { from: 'home' })}>
+            <span className="daily-tile-title">{t.plan.title}</span>
+            <span className="daily-tile-sub">{t.plan.tile}</span>
           </Link>
         )}
         {stickers !== 'off' && (

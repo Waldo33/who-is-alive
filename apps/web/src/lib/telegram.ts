@@ -299,6 +299,7 @@ export function telegramStartTarget(): string | null {
   if (start === 'friends') return '/?create=1&src=tg';
   // «Гардероб» и «Собери свой стикерпак» (ff_* — старые ссылки времён флага shop, ещё живут в чатах)
   if (start === 'shop' || start === 'ff_shop') return '/wardrobe?src=tg';
+  if (start === 'plan') return '/plan?src=tg';
   // проверочная покупка за 1 звезду (владельцу) — в дев-панели песочницы, вне гардероба (старая ссылка тоже ведёт туда)
   if (start === 'shoptest') return '/sandbox?dev&src=tg';
   if (start === 'stickers' || start === 'ff_stickers') return '/stickers?src=tg';

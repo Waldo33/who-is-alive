@@ -122,7 +122,7 @@ export default function EmojiClient() {
 
   return (
     <main className="daily badges emoji-page">
-      <TopBar lang={lang} onBack={() => router.push('/badges')} />
+      <TopBar lang={lang} onBack={() => router.push('/plan')} />
       <h1 className="daily-title">{t.open}</h1>
       <p className="badges-hint">{note || (pack?.claimed ? t.premium : t.hint)}</p>
       <div className="stickers-tabs" role="tablist">

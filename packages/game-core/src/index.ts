@@ -23,3 +23,4 @@ export * from './shop';
 export * from './badges';
 export * from './emoji-pack';
 export * from './premiere';
+export * from './plan';

@@ -40,7 +40,7 @@ function paidSince(item: string): number {
 }
 
 /** «Гардероб» (/wardrobe, за флагом shop): витрина Кот-банана, покупка за звёзды, стикеры набора — в личный пак игрока. */
-export default function WardrobeClient() {
+export default function WardrobeClient({ embedded = false }: { embedded?: boolean } = {}) {
   const router = useRouter();
   const prOn = usePremiereOn();
   const [ITEM, setItem] = useState<ShopItemId>(SKINS[0].id);
@@ -86,7 +86,7 @@ export default function WardrobeClient() {
     const l = detectLang();
     setLang(l);
     document.documentElement.lang = l;
-    document.title = `${DICTS[l].shop.title} · ${DICTS[l].meta.title}`;
+    if (!embedded) document.title = `${DICTS[l].shop.title} · ${DICTS[l].meta.title}`;
     setStar(starsIcon().toDataURL());
     setIcons(Object.fromEntries(SKINS.map((x) => [x.id, itemIcon(x.id).toDataURL()])));
     // со страницы стикерпака: /wardrobe?item=kotBanan — сразу нужный набор
@@ -298,10 +298,8 @@ export default function WardrobeClient() {
   // Снеговик («Новогодняя премьера») не продаётся: в ленте — пока идёт премьера или если уже получен
   const shown = (x: (typeof SHOP_ITEMS)[number]) => !x.earn || prOn || !!st?.items.includes(x.id);
   const list = [...SKINS].filter(shown).sort((a, b) => byOwned(a, b) || Number(!!b.isNew) - Number(!!a.isNew));
-  return (
-    <main className="daily wardrobe">
-      <TopBar lang={lang} onBack={() => router.push('/')} />
-      <h1 className="daily-title">{t.title}</h1>
+  const body = (
+    <>
       {/* наборы лентой (листается вбок): скины, купленные первыми, затем места под будущие */}
       <div className="wardrobe-sets" role="tablist">
         {list.map((x) => {
@@ -378,20 +376,21 @@ export default function WardrobeClient() {
           </>
         )}
         {/* какие стикеры в паке и свои стикеры — отдельная страница; до покупки не отвлекаем от неё */}
-        {owned && (
+        {owned && !embedded && (
           <button className="link" onClick={() => router.push('/stickers')}>
             {t.build.open}
           </button>
         )}
         {/* эффекты для стикеров — во вкладке стикерпака; на сайте после покупки место занимает строка входа
             (iPhone SE: витрина должна влезть), эффекты — там же, за «Собрать свой стикерпак» */}
-        {!(owned && !inTg) && (
+        {/* в плане эффекты, стикерпак и значки — свои вкладки и счётчики: место — витрине */}
+        {!(owned && !inTg) && !embedded && (
           <button className="link" onClick={() => router.push('/stickers?fx=holo')}>
             {t.fxCategory}
           </button>
         )}
         {/* значки для эмодзи-статуса: ставятся только внутри Telegram */}
-        {inTg && known && (
+        {inTg && known && !embedded && (
           <button className="link" onClick={() => router.push('/badges')}>
             {t.badges.open}
           </button>
@@ -421,6 +420,15 @@ export default function WardrobeClient() {
           </button>
         )}
       </div>
+    </>
+  );
+  // в «Съёмочном плане» гардероб — вкладка: шапка и заголовок — у плана
+  if (embedded) return body;
+  return (
+    <main className="daily wardrobe">
+      <TopBar lang={lang} onBack={() => router.push('/plan')} />
+      <h1 className="daily-title">{t.title}</h1>
+      {body}
     </main>
   );
 }

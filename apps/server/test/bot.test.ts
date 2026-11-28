@@ -63,14 +63,14 @@ describe('Telegram-бот', () => {
     expect(JSON.stringify(send.body)).toContain('https://site.example/r/ABCD?src=tg');
   });
 
-  it('/start без параметра: «Играть» — главный экран, «Мой стикерпак» — страница пака', async () => {
+  it('/start без параметра: «Играть» — главный экран, «Съёмочный план» — задания и гардероб', async () => {
     const { bot, calls } = makeBot();
     const upd = { message: { chat: { id: 1, type: 'private' }, text: '/start', from: { language_code: 'ru' } } };
     await bot.handle('POST', '/hook', { 'x-telegram-bot-api-secret-token': bot.hookSecret }, upd);
     const kb = (calls.find((c) => c.method === 'sendMessage')!.body as { reply_markup: { inline_keyboard: { text: string; web_app: { url: string } }[][] } }).reply_markup.inline_keyboard;
     expect(kb[0][0].web_app.url).toBe('https://site.example/?src=tg');
-    expect(kb[1][0].web_app.url).toBe('https://site.example/stickers?src=tg');
-    expect(kb[1][1].web_app.url).toBe('https://site.example/wardrobe?src=tg');
+    expect(kb[1]).toHaveLength(1);
+    expect(kb[1][0].web_app.url).toBe('https://site.example/plan?src=tg');
     expect(JSON.stringify(kb.at(-1))).toContain('https://t.me/benobody_app');
   });
 

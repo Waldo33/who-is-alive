@@ -618,7 +618,7 @@ export default function StickersClient() {
 
   return (
     <main className="daily stickers">
-      <TopBar lang={lang} onBack={() => (tab === 'fx' && fxFor ? setTab('make') : tab !== 'pack' ? setTab('pack') : router.push('/wardrobe'))} />
+      <TopBar lang={lang} onBack={() => (tab === 'fx' && fxFor ? setTab('make') : tab !== 'pack' ? setTab('pack') : router.push('/plan'))} />
       <h1 className="daily-title">{b.title}</h1>
       <div className="stickers-tabs" role="tablist">
         <button role="tab" aria-selected={tab === 'pack' || (tab === 'make' && !!draft.std)} className={tab === 'pack' || (tab === 'make' && draft.std) ? 'on' : ''} onClick={() => setTab('pack')}>
