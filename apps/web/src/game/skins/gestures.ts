@@ -573,18 +573,19 @@ function build(): void {
     P(ink, kx + 1, ky, PAL.mist, 1, 1);
     P(ink, kx + 3, ky, PAL.mist, 1, 1);
     P(ink, kx + 5, ky - 1, PAL.steel, 1, 4);
-    P(ink, kx + 6, ky - 1, PAL.slate, 10, 1);
-    P(ink, kx + 6, ky, PAL.white, 10, 1);
-    P(ink, kx + 6, ky + 1, PAL.mist, 9, 1);
-    P(ink, kx + 16, ky - 1, PAL.slate, 2, 1);
-    P(ink, kx + 16, ky, PAL.white, 1, 1);
-    P(ink, kx + 18, ky - 2, PAL.white, 1, 1);
+    // лезвие сине-стальное, чтобы не сливалось с белым гусем: тёмный обух, голубая середина, стальная кромка
+    P(ink, kx + 6, ky - 1, PAL.navy, 10, 1);
+    P(ink, kx + 6, ky, PAL.cyan, 10, 1);
+    P(ink, kx + 6, ky + 1, PAL.steel, 9, 1);
+    P(ink, kx + 16, ky - 1, PAL.navy, 2, 1);
+    P(ink, kx + 16, ky, PAL.cyan, 1, 1);
+    P(ink, kx + 18, ky - 2, PAL.blue, 1, 1);
     // клюв поверх ножа — зажал
     P(ink, gx + 6, gy + 11, PAL.orange, 7, 1);
     P(ink, gx + 7, gy + 12, PAL.clay, 5, 1);
     // блик бежит по лезвию, на кончике — вспышка
     const gl = (t * 3) % 18;
-    if (gl < 11) P(fx, kx + 6 + gl, ky, PAL.cyan, 2, 1);
+    if (gl < 11) P(fx, kx + 6 + gl, ky, PAL.white, 2, 1);
     if (stop && t % 4 < 2) spark(fx, kx + 18, ky - 3, PAL.white);
     if (stop && t % 6 < 4) l.text.push({ s: '!', x: 20, y: 4, col: PAL.red, size: 2 });
   }, 2);
