@@ -26,8 +26,8 @@ describe('стикеры за матч', () => {
     ];
     expect([...earnedEvents('a', rounds, { winners: ['a'] })].sort()).toEqual(['played', 'survive', 'unsuspected', 'win']);
     expect([...earnedEvents('b', rounds, { winners: ['a'] })].sort()).toEqual(['accuse', 'clairvoyant', 'cut', 'lose', 'paranoid', 'played']);
-    expect(earnedStickers('a', rounds, { winners: ['a'] }).sort()).toEqual(['action', 'dance', 'extra', 'freeze', 'happyTears', 'oops', 'sfx', 'sleep', 'still', 'takeOn', 'who']);
-    expect(earnedStickers('b', rounds, { winners: ['a'] }).sort()).toEqual(['action', 'allGood', 'busted', 'cut', 'dance', 'fine', 'intended', 'meow', 'noDisturb', 'offscreen', 'oops', 'retake', 'sleep', 'splat', 'who']);
+    expect(earnedStickers('a', rounds, { winners: ['a'] }).sort()).toEqual(['action', 'dance', 'extra', 'freeze', 'happyTears', 'oops', 'sfx', 'sleep', 'still', 'takeOn', 'who', 'capyWin', 'capyZen', 'gooseMine', 'gooseCalm', 'beaverDance', 'beaverPlan'].sort());
+    expect(earnedStickers('b', rounds, { winners: ['a'] }).sort()).toEqual(['action', 'allGood', 'busted', 'cut', 'dance', 'fine', 'intended', 'meow', 'noDisturb', 'offscreen', 'oops', 'retake', 'sleep', 'splat', 'who', 'capyCut', 'capyFine', 'capySee', 'gooseCut', 'gooseRematch', 'gooseGotcha', 'beaverOops', 'beaverRetake', 'beaverFound'].sort());
   });
 
   it('«за игру»: три звезды, «777» в казино, герой площадки за сыгранный на ней дубль', () => {

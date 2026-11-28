@@ -31,6 +31,10 @@ export const SHOP_ITEMS: ShopItem[] = [
   { id: 'kotBanan', stars: 79, was: 129, isNew: true },
   // «Огнетушка»: всё горит, а он по сценарию (идея владельца 28.11.2026 по мему про спокойствие среди пожара)
   { id: 'extinguisher', stars: 49, was: 79, isNew: true },
+  // «темпераменты» к Кот-банану (меланхолику): флегматик, холерик, сангвиник
+  { id: 'capybara', stars: 49, was: 79, isNew: true },
+  { id: 'goose', stars: 49, was: 79, isNew: true },
+  { id: 'beaver', stars: 49, was: 79, isNew: true },
   // эффекты — от самых эффектных к простым (сетка владельца 28.11.2026 под пополнение 100⭐: на сотню —
   // одна вещь из лучших и одна попроще, VHS самый дорогой — он на приманке «Собери свой пак!»)
   { id: 'vhs', stars: 69, isNew: true, effect: true },
@@ -154,6 +158,27 @@ export const STICKER_LIST: StickerMeta[] = [
   { id: 'sfx', set: 'extinguisher', emoji: ['🎆', '😎'], now: false, earn: 'win' },
   { id: 'takeOn', set: 'extinguisher', emoji: ['📽', '🎬'], now: false, earn: 'unsuspected' },
   { id: 'intended', set: 'extinguisher', emoji: ['😉', '👍'], now: false, earn: 'clairvoyant' },
+  { id: 'capyCalm', set: 'capybara', emoji: ['🧘', '♨️'], now: true },
+  { id: 'capySit', set: 'capybara', emoji: ['🪑', '🐦'], now: true },
+  { id: 'capyCut', set: 'capybara', emoji: ['🥱', '💤'], now: false, earn: 'cut' },
+  { id: 'capyFine', set: 'capybara', emoji: ['😌', '🌾'], now: false, earn: 'lose' },
+  { id: 'capyWin', set: 'capybara', emoji: ['🍊', '👑'], now: false, earn: 'win' },
+  { id: 'capyZen', set: 'capybara', emoji: ['🦋', '🧘'], now: false, earn: 'unsuspected' },
+  { id: 'capySee', set: 'capybara', emoji: ['👁', '❗'], now: false, earn: 'clairvoyant' },
+  { id: 'gooseAaa', set: 'goose', emoji: ['😤', '🪿'], now: true },
+  { id: 'gooseWho', set: 'goose', emoji: ['😠', '❗'], now: true },
+  { id: 'gooseCut', set: 'goose', emoji: ['🤬', '💫'], now: false, earn: 'cut' },
+  { id: 'gooseRematch', set: 'goose', emoji: ['😡', '🔁'], now: false, earn: 'lose' },
+  { id: 'gooseMine', set: 'goose', emoji: ['🏃', '🍌'], now: false, earn: 'win' },
+  { id: 'gooseCalm', set: 'goose', emoji: ['🙃', '😬'], now: false, earn: 'unsuspected' },
+  { id: 'gooseGotcha', set: 'goose', emoji: ['🎯', '👉'], now: false, earn: 'clairvoyant' },
+  { id: 'beaverSit', set: 'beaver', emoji: ['🦫', '🍵'], now: true },
+  { id: 'beaverFive', set: 'beaver', emoji: ['🙌', '✋'], now: true },
+  { id: 'beaverOops', set: 'beaver', emoji: ['🙈', '💫'], now: false, earn: 'cut' },
+  { id: 'beaverRetake', set: 'beaver', emoji: ['🎞', '🔁'], now: false, earn: 'lose' },
+  { id: 'beaverDance', set: 'beaver', emoji: ['🪩', '🕺'], now: false, earn: 'win' },
+  { id: 'beaverPlan', set: 'beaver', emoji: ['🪵', '🧠'], now: false, earn: 'unsuspected' },
+  { id: 'beaverFound', set: 'beaver', emoji: ['🧐', '🔍'], now: false, earn: 'clairvoyant' },
   // «за игру»: атрибуты площадки, потом костюмы тем
   { id: 'cut', set: 'play', emoji: ['✂️', '😵'], now: false, earn: 'cut' },
   { id: 'star', set: 'play', emoji: ['⭐', '🤩'], now: false, earn: 'stars' },
@@ -252,9 +277,9 @@ export function earnedStickers(pid: string, rounds: EarnRound[], match: Pick<Mat
   return STICKER_LIST.filter((s) => (s.earn === 'theme' ? !!s.theme && themes.has(s.theme) : s.earn && ev.has(s.earn))).map((s) => s.id);
 }
 
-/** Скины гардероба — наборы, которые меняют самого актёра: Кот-банан и Огнетушка. */
-export type SkinId = 'kotBanan' | 'extinguisher';
-export const SKINS: readonly SkinId[] = ['kotBanan', 'extinguisher'];
+/** Скины гардероба — наборы, которые меняют самого актёра: Кот-банан, Огнетушка, Капибара, Гусь, Бобр. */
+export type SkinId = 'kotBanan' | 'extinguisher' | 'capybara' | 'goose' | 'beaver';
+export const SKINS: readonly SkinId[] = ['kotBanan', 'extinguisher', 'capybara', 'goose', 'beaver'];
 export const isSkin = (x: unknown): x is SkinId => SKINS.includes(x as SkinId);
 /**
  * Какой скин надет у игрока с этими покупками (`ShopUser.items`). Выбор в гардеробе — отметка `wear:<скин>`
@@ -310,13 +335,16 @@ export const MY_LINES = 2;
 export const MY_LINE = 10;
 
 /**
- * Фигурки конструктора: обычный актёр — у всех; Кот-банан и Огнетушка — за покупку набора; герои площадок — когда
+ * Фигурки конструктора: обычный актёр — у всех; скины гардероба — за покупку набора; герои площадок — когда
  * открыт стикер этой площадки (сыграл на ней дубль). Порядок — порядок на странице.
  */
 export const MY_FIGS = [
   { id: 'actor' },
   { id: 'kotBanan', item: 'kotBanan' },
   { id: 'extinguisher', item: 'extinguisher' },
+  { id: 'capybara', item: 'capybara' },
+  { id: 'goose', item: 'goose' },
+  { id: 'beaver', item: 'beaver' },
   { id: 'chef', sticker: 'chef', theme: 'chefs' },
   { id: 'penguin', sticker: 'penguin', theme: 'penguins' },
   { id: 'cosmo', sticker: 'cosmo', theme: 'cosmonauts' },
@@ -334,6 +362,9 @@ export const MY_FIG_POSES: Record<MyFig, readonly MyPose[]> = {
   kotBanan: ['sob', 'hide', 'plead'],
   // своих сцен у Огнетушки пока нет — простые позы самой фигурки (рисует my-sticker.ts › figure)
   extinguisher: ['wave', 'dance', 'jump'],
+  capybara: ['wave', 'dance', 'jump'],
+  goose: ['wave', 'dance', 'jump'],
+  beaver: ['wave', 'dance', 'jump'],
   chef: ['chefKiss', 'onFire', 'orderUp'],
   penguin: ['shiver', 'leave', 'flop'],
   cosmo: ['liftoff', 'float', 'ping'],

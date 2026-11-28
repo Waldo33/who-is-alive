@@ -292,7 +292,7 @@ export default function StickersClient() {
     if ('theme' in d) return fmt(b.earn.theme, { theme: themeName(lang, d.theme) });
     return '';
   };
-  const figName = (f: MyFig): string => (f === 'actor' || f === 'kotBanan' || f === 'extinguisher' ? b.figs[f] : themeName(lang, (MY_FIGS.find((x) => x.id === f) as { theme: string }).theme));
+  const figName = (f: MyFig): string => (f === 'actor' || f === 'kotBanan' || f === 'extinguisher' || f === 'capybara' || f === 'goose' || f === 'beaver' ? b.figs[f] : themeName(lang, (MY_FIGS.find((x) => x.id === f) as { theme: string }).theme));
 
   const apply = (r: Awaited<ReturnType<typeof shopPick>>): boolean => {
     if (!r) {
