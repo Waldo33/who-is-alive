@@ -8,7 +8,7 @@ import type { Ctx } from '../pixels';
 import { F } from '../sprites';
 import type { View } from '../themes/types';
 import { KB_W, kotBananFrame, tearArcs, wailFace } from './kot-banan';
-import { extinguisherFrame } from './extinguisher';
+import { SPIN_N, extinguisherFrame } from './extinguisher';
 import type { ExOpts, Hose } from './extinguisher';
 import { skinFigure } from './figures';
 import { snowmanFrame } from './snowman';
@@ -168,10 +168,10 @@ const EX_SEQ: ExPose[] = [
   { f: F.D, ms: 500 },
   ...[0, 1, 0, 1].map((i) => ({ f: F.WAVE + i, ms: 220 })),
   { f: F.D, ms: 300 },
-  ...[0, 1].flatMap(() => [TRUNK('hang', 160), TRUNK('out', 140), TRUNK('curl', 140), TRUNK('out', 140)]),
-  TRUNK('hang', 160),
-  TRUNK('out', 120),
-  TRUNK('curl', 120),
+  TRUNK('out', 140),
+  TRUNK('curl', 140),
+  // крутит шлангом по часовой, как слонёнок хоботом: два круга, потом трубит пеной
+  ...Array.from({ length: SPIN_N * 2 }, (_, i): ExPose => ({ f: F.D, ms: 70, o: { face: 'happy', foam: null, spin: i % SPIN_N } })),
   ...[0, 1, 2, 3].map((i) => TRUNK('upR', 110, i)),
   TRUNK('curl', 140),
   TRUNK('out', 140),

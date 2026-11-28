@@ -17,11 +17,8 @@ import { CARD_H, CARD_W, buyLabel, drawCard, itemIcon, starsIcon } from '@/game/
 
 /** Скины гардероба. */
 const SKINS = SHOP_ITEMS.filter((x) => !x.effect);
-/**
- * Эффекты: те же, что на стикерах (вкладка «Эффекты» стикерпака), — в гардеробе их надевают на своего персонажа
- * (решение владельца 28.11.2026, активен один). В ленте — после скинов.
- */
-const FXS = SHOP_ITEMS.filter((x) => x.effect);
+/** Пустые места под будущие скины в ленте (эффектов в гардеробе нет — решение владельца 28.11.2026, они в стикерпаке). */
+const SOON_SLOTS = Math.max(3, 6 - SKINS.length);
 // оплата прошла, набор ещё не записан: помним на телефоне, ждём до PAID_KEEP_MS, после PAID_LATE_MS — подсказка про поддержку
 const PAID_KEY = 'kto:paid';
 const PAID_LATE_MS = 5 * 60_000;
@@ -91,7 +88,7 @@ export default function WardrobeClient() {
     document.documentElement.lang = l;
     document.title = `${DICTS[l].shop.title} · ${DICTS[l].meta.title}`;
     setStar(starsIcon().toDataURL());
-    setIcons(Object.fromEntries([...SKINS, ...FXS].map((x) => [x.id, itemIcon(x.id).toDataURL()])));
+    setIcons(Object.fromEntries(SKINS.map((x) => [x.id, itemIcon(x.id).toDataURL()])));
     // со страницы стикерпака: /wardrobe?item=kotBanan — сразу нужный набор
     const want = new URLSearchParams(location.search).get('item');
     // старые ссылки на эффект — во вкладку «Эффекты» стикерпака
@@ -297,15 +294,15 @@ export default function WardrobeClient() {
   const bot = TG_APP ? `https://t.me/${TG_APP.split('/')[0]}` : 'https://t.me/be_nobody_bot';
   const was = shopItem(ITEM)?.was;
   const byOwned = (a: (typeof SHOP_ITEMS)[number], b: (typeof SHOP_ITEMS)[number]) => Number(!!st?.items.includes(b.id)) - Number(!!st?.items.includes(a.id));
-  // скины, потом эффекты; купленные — первыми
-  // вещи «Новогодней премьеры» не продаются: в ленте — пока идёт премьера или если уже получены
+  // только скины: купленные первыми, потом новые; за ними — пустые места под будущие.
+  // Снеговик («Новогодняя премьера») не продаётся: в ленте — пока идёт премьера или если уже получен
   const shown = (x: (typeof SHOP_ITEMS)[number]) => !x.earn || prOn || !!st?.items.includes(x.id);
-  const list = [...[...SKINS].filter(shown).sort((a, b) => byOwned(a, b) || Number(!!b.isNew) - Number(!!a.isNew)), ...[...FXS].filter(shown).sort(byOwned)];
+  const list = [...SKINS].filter(shown).sort((a, b) => byOwned(a, b) || Number(!!b.isNew) - Number(!!a.isNew));
   return (
     <main className="daily wardrobe">
       <TopBar lang={lang} onBack={() => router.push('/')} />
       <h1 className="daily-title">{t.title}</h1>
-      {/* наборы лентой (листается вбок): скины, потом эффекты на персонажа; купленные первыми */}
+      {/* наборы лентой (листается вбок): скины, купленные первыми, затем места под будущие */}
       <div className="wardrobe-sets" role="tablist">
         {list.map((x) => {
           const mine = !!st?.items.includes(x.id);
@@ -316,6 +313,11 @@ export default function WardrobeClient() {
             </button>
           );
         })}
+        {Array.from({ length: SOON_SLOTS }, (_, i) => (
+          <span key={`soon${i}`} className="wardrobe-set soon" title={t.soon} aria-hidden="true">
+            ?
+          </span>
+        ))}
       </div>
       <div className="daily-slot" ref={slotRef}>
         {ready && (
