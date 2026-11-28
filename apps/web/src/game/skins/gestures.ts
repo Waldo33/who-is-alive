@@ -560,16 +560,16 @@ function build(): void {
     '......wwwwww......',
     '....wwwwwwwwww....',
     '...wwwwwwwwwwww...',
-    '..wwwkwwwwwwkwww..',
-    '..wwwwkkwwkkwwww..',
-    '..wwwwkkwwkkwwww..',
-    '..wwwwwwwwwwwwww..',
-    '..gwwwwwwwwwwwwg..',
-    '..gwwwooooooowwg..',
-    '...gwoooooooowg...',
-    '...gwOOOOOOOOwg...',
+    '..wkkwwwwwwwwkkw..',
+    '..wwwkkwwwwkkwww..',
+    '..wwwwwkwwkwwwww..',
+    '..wwwkkkwwkkkwww..',
+    '..gwwkkwwwwkkwwg..',
+    '..gwoooooooooowg..',
+    '..goooooooooooog..',
+    '..gOOOOOOOOOOOOg..',
+    '..gwOOOOOOOOOOwg..',
     '....gwOOOOOOwg....',
-    '.....gwwwwwwg.....',
     '......wwwwww......',
     '......gwwwwg......',
     '.....gwwwwwwg.....',
@@ -601,7 +601,7 @@ function build(): void {
     P(ink, hx - 4, ky, PAL.mist, 1, 1);
     P(ink, hx - 1, ky, PAL.mist, 1, 1);
     // упор между рукоятью и лезвием
-    P(ink, hx + 5, ky - 2, PAL.steel, 1, 5);
+    P(ink, hx + 5, ky - 1, PAL.steel, 1, 3);
     // лезвие: прямой обух сверху (строка выше), голубая сталь, светлая кромка снизу; кромка плавно поднимается к острию
     const x0 = hx + 6;
     const len = 24;
@@ -620,8 +620,7 @@ function build(): void {
         if (ch === 'o' || ch === 'O') P(ink, hx + x, hy + y, GOOSE_COL[ch], 1, 1);
       }
     };
-    beak(9);
-    beak(11);
+    for (const y of [8, 9, 11, 12]) beak(y);
     // блик бежит по лезвию, на острие — вспышка
     const gl = (t * 2) % (len + 6);
     if (gl < len - 2) P(fx, x0 + gl, ky, PAL.white, 2, 1);
