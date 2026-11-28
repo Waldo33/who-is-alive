@@ -4,7 +4,7 @@ import type { ActKind, MyFig, MyPose, MySticker } from '@kto/game-core';
 import { F, PARK_CHARS, makeCharacterSheets } from '../sprites';
 import type { CharSheets } from '../sprites';
 import type { Ctx } from '../pixels';
-import { themeLook } from '../themes';
+import { isThemeLoaded, themeLook } from '../themes';
 import type { Pose } from '../themes/types';
 import { kotBananFrame } from './kot-banan';
 import { extinguisherFrame } from './extinguisher';
@@ -79,7 +79,8 @@ function jumpOf(theme: number): { sheets: CharSheets; at: number } {
     const look = theme < 0 ? null : themeLook(theme, 0);
     const own = look?.poses ?? [];
     j = { sheets: makeCharacterSheets(look?.chars ?? PARK_CHARS, [...own, ...JUMP_POSES]), at: F.COUNT + own.length };
-    jumpSheets.set(theme, j);
+    // тема ещё не загружена — это парк, не запоминаем
+    if (theme < 0 || isThemeLoaded(theme)) jumpSheets.set(theme, j);
   }
   return j;
 }

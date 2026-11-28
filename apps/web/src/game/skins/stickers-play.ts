@@ -4,7 +4,7 @@ import { F, makeCharacterSheets, makeStar } from '../sprites';
 import type { CharSheets } from '../sprites';
 import { canvas, ellipse, grid, px } from '../pixels';
 import type { Ctx } from '../pixels';
-import { themeLook } from '../themes';
+import { isThemeLoaded, themeLook } from '../themes';
 import { ST_FRAMES, R, actorFrame, cap, put, say, star } from './stickers';
 import { drawMeme } from './gestures';
 import type { Art } from './stickers';
@@ -45,7 +45,8 @@ export function sheetsOf(theme: number): CharSheets {
   if (!s) {
     const look = themeLook(theme, 0);
     s = makeCharacterSheets(look.chars, look.poses);
-    themeSheets.set(theme, s);
+    // пока пакет темы не загружен, themeLook отдаёт парк — его не запоминаем, чтобы тема потом переоделась
+    if (isThemeLoaded(theme)) themeSheets.set(theme, s);
   }
   return s;
 }
