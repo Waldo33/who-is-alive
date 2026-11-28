@@ -11,6 +11,8 @@ import { KB_W, kotBananFrame, tearArcs, wailFace } from './kot-banan';
 import { SPIN_N, extinguisherFrame } from './extinguisher';
 import type { ExOpts, Hose } from './extinguisher';
 import { skinFigure } from './figures';
+import { critterFrame, isCritter } from './critters';
+import { critterScene } from './critters-card';
 import { snowmanFrame } from './snowman';
 import { fxOver, holoOver, holoSparks } from './shine';
 import { actorFrame } from './stickers';
@@ -82,6 +84,27 @@ const ICON: Record<string, () => HTMLCanvasElement> = {
   sfx: () => extinguisherFrame(F.DANCE + 3),
   takeOn: () => extinguisherFrame(F.WAVE + 1),
   intended: () => extinguisherFrame(F.WAVE, { face: 'happy', foam: null }),
+  capyCalm: () => critterFrame('capybara', F.D + 1),
+  capySit: () => critterFrame('capybara', F.WAVE),
+  capyCut: () => critterFrame('capybara', F.STUN),
+  capyFine: () => critterFrame('capybara', F.D + 1),
+  capyWin: () => critterFrame('capybara', F.DANCE + 1),
+  capyZen: () => critterFrame('capybara', F.FREEZE),
+  capySee: () => critterFrame('capybara', F.S),
+  gooseAaa: () => critterFrame('goose', F.STARTLE),
+  gooseWho: () => critterFrame('goose', F.FREEZE),
+  gooseCut: () => critterFrame('goose', F.STUN),
+  gooseRematch: () => critterFrame('goose', F.D + 3),
+  gooseMine: () => critterFrame('goose', F.S + 3),
+  gooseCalm: () => critterFrame('goose', F.D),
+  gooseGotcha: () => critterFrame('goose', F.WAVE + 1),
+  beaverSit: () => critterFrame('beaver', F.DANCE + 1),
+  beaverFive: () => critterFrame('beaver', F.WAVE + 1),
+  beaverOops: () => critterFrame('beaver', F.STUN),
+  beaverRetake: () => critterFrame('beaver', F.WAVE),
+  beaverDance: () => critterFrame('beaver', F.DANCE),
+  beaverPlan: () => critterFrame('beaver', F.D),
+  beaverFound: () => critterFrame('beaver', F.S),
 };
 const icons = new Map<string, HTMLCanvasElement>();
 function icon(id: StickerId): HTMLCanvasElement {
@@ -119,6 +142,7 @@ export function drawCard(g: Ctx, ms: number, st: CardState): void {
   const FLOOR = SY + SH - 8;
   const k = Math.floor(ms / 100);
   if (st.item === 'extinguisher') exScene(g, ms, SY, SH, FLOOR);
+  else if (isCritter(st.item)) critterScene(g, st.item, ms, SY, SH, FLOOR);
   else rainScene(g, k, R, SY, SH, FLOOR, st.item === 'snowman');
   // ярлык «НОВОЕ» — у новых наборов (каталог: isNew)
   if (shopItem(st.item)?.isNew) {
@@ -128,7 +152,7 @@ export function drawCard(g: Ctx, ms: number, st: CardState): void {
   }
   if (isEffect(st.item)) return fxCard(g, k, st.item, t, R, SY + SH, st.skin ?? null);
   if (st.item === 'snowman') snowmanScene(g, ms, FLOOR);
-  else if (st.item !== 'extinguisher') catScene(g, ms, k, FLOOR);
+  else if (st.item === 'kotBanan') catScene(g, ms, k, FLOOR);
   R(0, SY + SH, CARD_W, 1, PAL.yellow);
   giftRow(g, st, t, R);
 }
@@ -422,6 +446,6 @@ export function starsIcon(): HTMLCanvasElement {
 
 /** Значок набора в списке гардероба: маленький персонаж набора (×1, с контуром). */
 export function itemIcon(item: ShopItemId): HTMLCanvasElement {
-  const ICONS: Record<ShopItemId, () => HTMLCanvasElement> = { kotBanan: () => kotBananFrame(F.D, 'D'), extinguisher: () => extinguisherFrame(F.D), snowman: () => snowmanFrame(F.D, 'D'), ...(Object.fromEntries(EFFECTS.map((fx) => [fx, () => fxActor(fx, F.D, 6)])) as Record<EffectId, () => HTMLCanvasElement>) };
+  const ICONS: Record<ShopItemId, () => HTMLCanvasElement> = { kotBanan: () => kotBananFrame(F.D, 'D'), extinguisher: () => extinguisherFrame(F.D), snowman: () => snowmanFrame(F.D, 'D'), capybara: () => critterFrame('capybara', F.D), goose: () => critterFrame('goose', F.D), beaver: () => critterFrame('beaver', F.D), ...(Object.fromEntries(EFFECTS.map((fx) => [fx, () => fxActor(fx, F.D, 6)])) as Record<EffectId, () => HTMLCanvasElement>) };
   return ICONS[item]();
 }

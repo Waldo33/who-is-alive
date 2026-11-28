@@ -7,6 +7,8 @@ import type { SlotBadge } from './badge-slots';
 import { kotBananFrame } from './kot-banan';
 import { snowmanFrame } from './snowman';
 import { extinguisherStand } from './extinguisher';
+import { critterFrame, isCritter } from './critters';
+import type { CritterId } from './critters';
 
 /**
  * Значки для эмодзи-статуса Telegram (game-core/badges.ts): пиксельные иконки 18×18 + белый контур = 20×20,
@@ -159,6 +161,14 @@ function extinguisherBadge(): HTMLCanvasElement {
   return c;
 }
 
+/** Зверёк скина: голова и плечи — верх кадра стоя, без пустого верха. */
+function critterHead(id: CritterId): HTMLCanvasElement {
+  const f = critterFrame(id, F.D);
+  const { c, g } = canvas(f.width, 21);
+  g.drawImage(f, 0, id === 'goose' ? -4 : -3);
+  return c;
+}
+
 const SLOT: Partial<Record<BadgeId, SlotBadge>> = { jackpot: 'jackpot', skulls: 'skulls' };
 
 /**
@@ -205,6 +215,7 @@ function art(id: BadgeId, t?: number): HTMLCanvasElement {
   if (id === 'reel') return reel();
   if (id === 'kotBanan' || id === 'snowman') return skinHead(id);
   if (id === 'extinguisher') return extinguisherBadge();
+  if (isCritter(id)) return critterHead(id);
   const rows = ROWS[id as keyof typeof ROWS];
   const { c, g } = canvas(rows[0]!.length, rows.length);
   grid(g, 0, 0, rows, K);
