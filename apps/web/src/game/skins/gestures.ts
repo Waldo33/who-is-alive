@@ -555,41 +555,42 @@ function build(): void {
     note(fx, 40, 16 - ((t + 4) % 8), PAL.yellow);
   }, 2);
 
-  // «Угроза»: крупный план — гусь с большим кухонным ножом поперёк клюва, взгляд исподлобья, по лезвию бежит блик
+  // «Угроза»: крупный план в профиль — гусь держит в клюве кухонный нож лезвием вперёд, бровь насуплена
   add('knife', (l) => {
     const { t, ink, fx } = l;
-    // сетка ×3: голова и грудь гуся (низ уходит за край кадра)
-    const near = t < 6 ? 2 - Math.floor(t / 3) : 0;
-    const h = cr('goose', F.D);
+    // сетка ×3; в профиль клюв длинный — нож видно прямо в нём
+    const step = t < 8 ? Math.floor(t / 2) % 2 : 0;
+    const h = cr('goose', F.S);
     const g = h.getContext('2d') as Ctx;
-    // тяжёлые веки: глаза-щёлки «\ /»
-    P(g, 6, 8, PAL.ink, 2, 1);
-    P(g, 10, 8, PAL.ink, 2, 1);
-    const gx = 7;
-    const gy = -1 + near;
+    // насупленная бровь над глазом
+    P(g, 10, 8, PAL.ink, 3, 1);
+    // клюв приоткрыт: нижняя половина опущена на пиксель, между ними — рукоять
+    g.clearRect(12, 13, 3, 1);
+    const gx = -2 + Math.min(3, Math.floor(t / 2));
+    const gy = -1 + step;
     ink.drawImage(h, gx, gy);
-    const by = gy + 11;
-    // рукоять: чёрная, две заклёпки, торчит слева из клюва
-    P(ink, gx - 4, by, PAL.night, 9, 2);
-    P(ink, gx - 4, by - 1, PAL.night, 1, 1);
-    P(ink, gx - 2, by, PAL.mist, 1, 1);
-    P(ink, gx + 1, by, PAL.mist, 1, 1);
-    // лезвие: широкое у клюва, сужается к острию; тёмный обух сверху, голубая сталь, светлая кромка
-    const x0 = gx + 13;
-    for (let i = 0; i < 11; i++) {
-      const hh = i < 7 ? 3 : i < 10 ? 2 : 1;
-      P(ink, x0 + i, by - 1, PAL.navy, 1, 1);
-      P(ink, x0 + i, by, PAL.cyan, 1, Math.max(1, hh - 1));
-      if (hh === 3) P(ink, x0 + i, by + 1, PAL.white, 1, 1);
+    const hy = gy + 12;
+    // рукоять ножа в клюве: чёрная, с заклёпкой, хвостик торчит назад
+    P(ink, gx + 10, hy, PAL.night, 8, 2);
+    P(ink, gx + 11, hy, PAL.mist, 1, 1);
+    // нижняя половина клюва под рукоятью
+    P(ink, gx + 12, hy + 2, PAL.clay, 3, 1);
+    // верхняя половина клюва поверх рукояти — зажал
+    P(ink, gx + 13, hy - 1, PAL.orange, 4, 1);
+    P(ink, gx + 12, hy, PAL.orange, 5, 1);
+    // гарда и лезвие вперёд: тёмный обух, голубая сталь, светлая кромка, острие
+    const x0 = gx + 18;
+    P(ink, x0, hy - 1, PAL.steel, 1, 4);
+    for (let i = 1; i <= 11; i++) {
+      const tall = i < 7 ? 3 : i < 10 ? 2 : 1;
+      P(ink, x0 + i, hy - 1, PAL.navy, 1, 1);
+      if (tall >= 2) P(ink, x0 + i, hy, PAL.cyan, 1, 1);
+      if (tall === 3) P(ink, x0 + i, hy + 1, PAL.white, 1, 1);
     }
-    P(ink, x0 - 1, by - 1, PAL.steel, 1, 4);
-    // клюв поверх — зажал
-    P(ink, gx + 5, by, PAL.orange, 8, 1);
-    P(ink, gx + 6, by + 1, PAL.clay, 6, 1);
     // блик бежит по лезвию, на острие — вспышка
     const gl = (t * 2) % 16;
-    if (gl < 10) P(fx, x0 + gl, by, PAL.white, 2, 1);
-    if (gl >= 10 && gl < 13) spark(fx, x0 + 11, by - 2, PAL.white);
+    if (gl < 9) P(fx, x0 + 1 + gl, hy, PAL.white, 2, 1);
+    if (gl >= 10 && gl < 13) spark(fx, x0 + 12, hy - 2, PAL.white);
     if (t >= 8 && t % 6 < 4) l.text.push({ s: '!', x: 8, y: 6, col: PAL.red, size: 2 });
   }, 3);
 
