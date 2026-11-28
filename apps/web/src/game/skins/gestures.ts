@@ -555,79 +555,65 @@ function build(): void {
     note(fx, 40, 16 - ((t + 4) % 8), PAL.yellow);
   }, 2);
 
-  // «Угроза»: как в меме — гусь в профиль, кухонный нож поперёк клюва (лезвие вперёд, рукоять у щеки)
+  // «Угроза»: как в меме — крупный план гуся в профиль, кухонный нож поперёк клюва
+  // (лезвие торчит вперёд, рукоять лежит на щеке, клюв зажимает середину)
   const GOOSE = [
-    '........wwwww..................',
-    '......wwwwwwwww................',
-    '.....wwwwwwwwwww...............',
-    '.....wwwwkwwwwwww..............',
-    '..ooooowwwwwwwwww..............',
-    'oooooooowwwwwwwww..............',
-    'ooooooooowwwwwwwg..............',
-    'OOOOOOOOwwwwwwwwg..............',
-    '.OOOOOOwwwwwwwwg...............',
-    '......wwwwwwwwg................',
-    '......wwwwwwwwg................',
-    '......wwwwwwwwg................',
-    '......wwwwwwwwwg...........w...',
-    '......wwwwwwwwwwg.........ww...',
-    '.....wwwwwwwwwwwwwg......www...',
-    '.....wwwwwwwwwwwwwwwwwwwwwww...',
-    '....wwwwwwwwwwwwwwwwwwwwwwww...',
-    '....wwwwwwwwwggggggwwwwwwwg....',
-    '....wwwwwwwwwwwwwwggggwwwwg....',
-    '....wwwwwwwwwwwwwwwwwwwwwg.....',
-    '....gwwwwwwwwwwwwwwwwwwwg......',
-    '.....gwwwwwwwwwwwwwwwwwg.......',
-    '......ggwwwwwwwwwwwwwgg........',
-    '........gggggggggggg...........',
-    '..........ff.....ff............',
-    '..........ff.....ff............',
-    '.........fFf....fFf............',
-    '........ffff...ffff............',
+    '................................................',
+    '...........................wwmm.................',
+    '.........................wwwwwwmm...............',
+    '.......................wwwwwwwwwwmm.............',
+    '......................wwwwwwwwwwwwmm............',
+    '.....................wwwwwwkkwwwwwwmm...........',
+    '.....................wwwwwwkkwwwwwwmm...........',
+    '.....................wwoowwwwwwwwwwmm...........',
+    '.................aaaaaaoowwwwwwwwwwwmm..........',
+    '...............aaoooooooowwwwwwwwwwwmm..........',
+    '..............ooooorooooowwwwwwwwwwwmm..........',
+    '..TTTTTTTTTTToooooooooooonnnnnnnnnnum...........',
+    '..WWmmmmmmmmmorrrrrrrrrrtnnfnnfnnfnum...........',
+    '....WWbbbbbbbccccccccccctuuuuuuuuuumm...........',
+    '......WWWWWWWWcccccccccctwwwwwwwwwmm............',
+    '................cccccccwtwwwwwwwwmm.............',
+    '.......................mmmwwwwwmm...............',
+    '......................wwmmwwwwmm................',
+    '......................wwwwwwwmmm................',
+    '......................wwwwwwwmmm................',
+    '......................wwwwwwwmmm................',
+    '.....................wwwwwwwwmmm................',
+    '.....................wwwwwwwwmmm................',
+    '.....................wwwwwwwwmmm................',
+    '....................wwwwwwwwwwmmm...............',
+    '....................wwwwwwwwwwmmm...............',
+    '....................wwwwwwwwwwwmmm..............',
+    '...................wwwwwwwwwwwwwmmm.............',
+    '...................wwwwwwwwwwwwwwmmm............',
+    '..................wwwwwwwwwwwwwwwwmmm...........',
+    '..................wwwwwwwwwwwwwwwwwmmm..........',
+    '.................wwwmwwwmwwwmwwwmwwwmmmm........',
+    '.................mwwwmwwwmwwwmwwwmwwwmmmm.......',
+    '................wwwwwwwwwwwwwwwwwwwwwwwwmmm.....',
   ];
-  const GOOSE_COL: Record<string, string> = { w: PAL.white, g: PAL.mist, k: PAL.ink, o: PAL.orange, O: PAL.clay, f: PAL.orange, F: PAL.clay };
+  const GOOSE_COL: Record<string, string> = {
+    w: PAL.white, m: PAL.mist, k: PAL.ink, o: PAL.orange, a: PAL.amber, c: PAL.clay, r: PAL.rust,
+    W: PAL.white, b: PAL.cyan, t: PAL.steel, T: PAL.slate, u: PAL.umber, n: PAL.brick, f: PAL.fawn,
+  };
   add('knife', (l) => {
     const { t, ink, fx } = l;
-    // шаг вразвалку: тело качается на пиксель, лапы переступают
-    const bob = t % 4 < 2 ? 0 : 1;
-    const gx = 15;
-    const gy = 3 + bob;
-    const at = (y: number, only?: string) => {
-      const row = GOOSE[y];
-      for (let x = 0; x < row.length; x++) {
-        const ch = row[x];
-        if (ch === '.' || (only && !only.includes(ch))) continue;
-        P(ink, gx + x, gy + y, GOOSE_COL[ch], 1, 1);
+    // голова чуть кивает, гусь моргает — невозмутимо
+    const dy = t % 8 < 4 ? 0 : 1;
+    for (let y = 0; y < GOOSE.length; y++)
+      for (let x = 0; x < GOOSE[y].length; x++) {
+        const c = GOOSE_COL[GOOSE[y][x]];
+        if (c) P(ink, x, y + dy, c, 1, 1);
       }
-    };
-    for (let y = 0; y < GOOSE.length; y++) at(y);
-    // нож поперёк клюва, как в меме: лезвие торчит вперёд, рукоять — на щеке, клюв поверх середины
-    const ky = gy + 5;
-    const len = 13;
-    const bx = gx - len + 2;
-    for (let i = 0; i < len; i++) {
-      const x = bx + i;
-      // обух прямой, кромка у острия загибается вверх
-      P(ink, x, ky, i < 1 ? PAL.cyan : PAL.white, 1, 1);
-      if (i >= 1) P(ink, x, ky + 1, PAL.cyan, 1, 1);
-      if (i >= 3) P(ink, x, ky + 2, PAL.steel, 1, 1);
+    if (t % 12 === 11) {
+      P(ink, 27, 5 + dy, PAL.white, 2, 2);
+      P(ink, 27, 6 + dy, PAL.ink, 2, 1);
     }
-    P(ink, bx - 1, ky, PAL.white, 1, 1);
-    // упор и рукоять за клювом
-    P(ink, gx + 8, ky, PAL.steel, 1, 3);
-    P(ink, gx + 9, ky, PAL.night, 6, 2);
-    P(ink, gx + 10, ky, PAL.mist, 1, 1);
-    P(ink, gx + 13, ky, PAL.mist, 1, 1);
-    // клюв целиком поверх ножа — гусь его зажал
-    for (let y = 4; y <= 8; y++) at(y, 'oO');
-    // ноздря
-    P(ink, gx + 4, gy + 5, PAL.clay, 1, 1);
     // блик бежит по лезвию к острию
-    const gl = len - 2 - ((t * 2) % (len + 6));
-    if (gl >= 1) P(fx, bx + gl, ky, PAL.white, 2, 1);
-    if (gl === -1 || gl === -3) spark(fx, bx - 2, ky - 2, PAL.white);
-    if (t >= 6 && t % 6 < 4) l.text.push({ s: '!', x: 70, y: 4, col: PAL.red, size: 2 });
+    const gl = 11 - ((t * 2) % 18);
+    if (gl >= 3) P(fx, gl, 12 + dy, PAL.white, 2, 1);
+    if (gl === 1 || gl === -1) spark(fx, 1, 10 + dy, PAL.white);
   }, 2);
 
   // «Га!»: крылья в стороны, клюв раскрыт, волны крика
