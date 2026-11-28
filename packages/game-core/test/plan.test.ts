@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { NO_STATS, badgesOf, planShown, planTasks } from '../src';
+import { NO_STATS, STICKER_LIST, badgesOf, planShown, planTaskOf, planTasks } from '../src';
 import type { PlanInput } from '../src';
 
 const base = (over: Partial<PlanInput> = {}): PlanInput => ({ items: [], open: [], emoji: [], badges: badgesOf(NO_STATS, [], 0), slotIn: null, ...over });
@@ -41,5 +41,15 @@ describe('Съёмочный план', () => {
   it('на показ — сначала закрытые награды', () => {
     const t = planTasks(base({ items: ['starter'], emoji: ['ev_clairvoyant'] })).find((x) => x.id === 'clairvoyant')!;
     expect(planShown(t)[0].have).toBe(false);
+  });
+
+  it('закрытый стикер ведёт к своему заданию: стартовый без бесплатного пака — «Забери пак», остальные — событие матча', () => {
+    const m = (id: string) => STICKER_LIST.find((x) => x.id === id)!;
+    expect(planTaskOf(m('dance'), [])).toBe('free');
+    expect(planTaskOf(m('dance'), ['starter', 'pack', 'drip'])).toBe('played');
+    expect(planTaskOf(m('lure'), [])).toBeNull();
+    // набор не куплен — задания нет (кнопка «Купить»), куплен — событие
+    expect(planTaskOf(m('splat'), ['pack'])).toBeNull();
+    expect(planTaskOf(m('splat'), ['pack', 'kotBanan'])).toBe('cut');
   });
 });

@@ -2,8 +2,8 @@
 
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { DICTS, EFFECTS, LURE_FX, MY_COLORS, MY_FIGS, MY_COMMON_POSES, MY_MAX, MY_SLOT_EVERY, STICKER_LIST, THEME_RULES, canDrop, earnOnly, fmt, isEffect, myCaption, myPosesOf, myTop, rude } from '@kto/game-core';
-import type { EffectId, Lang, MyFig, MyPose, MySticker, ShopItemId, StickerId, StickerMeta } from '@kto/game-core';
+import { DICTS, EFFECTS, LURE_FX, MY_COLORS, MY_FIGS, MY_COMMON_POSES, MY_MAX, MY_SLOT_EVERY, STICKER_LIST, THEME_RULES, canDrop, earnOnly, fmt, isEffect, myCaption, myPosesOf, myTop, planTaskOf, rude } from '@kto/game-core';
+import type { EffectId, Lang, MyFig, MyPose, MySticker, PlanTaskId, ShopItemId, StickerId, StickerMeta } from '@kto/game-core';
 import { PAL } from '@kto/assets';
 import { track } from '@/lib/analytics';
 import { detectLang } from '@/lib/lang';
@@ -285,7 +285,8 @@ export default function StickersClient() {
 
   /** За что откроется стикер. */
   const howTo = (m: StickerMeta): string => {
-    if (m.set === 'starter') return m.now || !hasPack ? b.earn.starter : b.earn.next;
+    // стартовые — с бесплатным паком (покупка набора даёт и его), дальше — по одному за матч
+    if (m.set === 'starter') return m.now || !st?.items.includes('starter') ? b.earn.starter : b.earn.next;
     if (m.set !== 'play' && !st?.items.includes(m.set)) return fmt(b.earn.buy, { item: t.items[m.set].name });
     if (m.earn === 'theme' && m.theme) return fmt(b.earn.theme, { theme: themeName(lang, m.theme) });
     return m.earn ? b.earn[m.earn] : b.earn.starter;
@@ -602,6 +603,12 @@ export default function StickersClient() {
   );
   const selMeta = STICKER_LIST.find((x) => x.id === sel);
   const buyItem = selMeta && !open.has(selMeta.id) && selMeta.set !== 'play' && selMeta.set !== 'starter' && !st?.items.includes(selMeta.set) ? (selMeta.set as ShopItemId) : null;
+  // закрытый стикер — ссылка на его задание в «Съёмочном плане»
+  const planTask = selMeta && !open.has(selMeta.id) ? planTaskOf(selMeta, st?.items ?? []) : null;
+  const toPlan = (task: PlanTaskId) => {
+    track('stickers_plan', { task });
+    router.push(`/plan?task=${task}`);
+  };
   const toPlay = () => {
     track('stickers_lock', { step: 'match' });
     router.push('/?create=1');
@@ -746,6 +753,10 @@ export default function StickersClient() {
             ) : tgOn && st && !hasPack ? (
               <button className="btn small" onClick={() => void claim()} aria-disabled={busy || (!!free && !(free.played && free.sub))}>
                 {t.freeClaim}
+              </button>
+            ) : planTask ? (
+              <button className="btn small" onClick={() => toPlan(planTask)}>
+                {b.toPlan}
               </button>
             ) : pack ? (
               <button className="btn small" onClick={() => openTelegram(pack)}>

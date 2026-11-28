@@ -733,7 +733,9 @@ export const en: Dict = {
       add: 'Add to pack',
       save: 'Save',
       del: 'Remove from pack',
-      tapHint: 'Tap a sticker: effect, remove from pack',
+      tapHint: 'Tap a sticker: effect, remove from pack. “?” — how to unlock',
+      /** Button under a locked sticker: its task in the Shooting plan. */
+      toPlan: 'See the task',
       nextIn: 'New stickers for takes in {time}',
       hm: '{h}h {m}m',
       m: '{m}m',
@@ -814,6 +816,8 @@ export const en: Dict = {
     botFxBought: '✨ The {name} effect is yours! Put it on any sticker: My sticker pack → tap a sticker → pick the effect.',
     botBought: '🍌 Catnana is yours! Its stickers are already in your pack: 2 now, 5 more unlock in matches.',
     botFree: '🎬 Your sticker pack is ready: 4 stickers with your actor.',
+    /** Make-good: bought a set before the free pack — the starter stickers never reached the pack (before 28.11.2026). */
+    botFreeBack: '🎬 We added the free stickers with your actor to your pack. New ones unlock in matches — see the tasks in the Shooting plan.',
     botPack: '📦 Open the sticker pack',
     botSlot: '✏️ A new slot for your own sticker is open: {n} of {of}. Draw it in “Build your pack”.',
     botEarned: '🎬 New sticker in your pack: {sticker}. {n} of {of} collected — more unlock in the next takes.',

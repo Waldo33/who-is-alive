@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { DICTS, EFFECTS, EMOJI_BASE, NO_STATS, REWARDS, STICKER_LIST, badgesOf, fmt, planShown, planTasks, shopItem, tp } from '@kto/game-core';
-import type { EffectId, Lang, PlanReward, PlanTask } from '@kto/game-core';
+import type { EffectId, Lang, PlanReward, PlanTask, PlanTaskId } from '@kto/game-core';
 import { track } from '@/lib/analytics';
 import { detectLang } from '@/lib/lang';
 import { usePremiereOn } from '@/lib/premiere-on';
@@ -62,6 +62,8 @@ export default function PlanClient({ initial = 'tasks' }: { initial?: PlanTab })
   const [star, setStar] = useState('');
   const [page, setPage] = useState(0);
   const [perPage, setPerPage] = useState(5);
+  // задание, на которое пришли из стикерпака (?task=): его страница и подсветка
+  const [focus, setFocus] = useState<PlanTaskId | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -70,7 +72,9 @@ export default function PlanClient({ initial = 'tasks' }: { initial?: PlanTab })
     document.documentElement.lang = l;
     document.title = `${DICTS[l].plan.title} · ${DICTS[l].meta.title}`;
     const q = new URLSearchParams(location.search).get('tab');
-    const want = TABS.includes(q as PlanTab) ? (q as PlanTab) : initial;
+    const task = new URLSearchParams(location.search).get('task');
+    if (task && /^[a-zA-Z]{1,16}$/.test(task)) setFocus(task as PlanTaskId);
+    const want = task ? 'tasks' : TABS.includes(q as PlanTab) ? (q as PlanTab) : initial;
     // вне сезона вкладки премьеры нет — старые ссылки /premiere открывают задания
     setTab(want === 'premiere' && !premiereOn() ? 'tasks' : want);
     const on = shopSignedIn();
@@ -126,6 +130,13 @@ export default function PlanClient({ initial = 'tasks' }: { initial?: PlanTab })
     ro.observe(el);
     return () => ro.disconnect();
   }, [tab]);
+  // пришли к заданию — держим его страницу (строк на странице может стать больше после замера), пока игрок не листнёт сам
+  const jumped = useRef(false);
+  useEffect(() => {
+    if (!focus || jumped.current || !known) return;
+    const i = tasks.findIndex((x) => x.id === focus);
+    if (i >= 0) setPage(Math.floor(i / perPage));
+  }, [focus, known, tasks, perPage]);
   const pages = Math.max(1, Math.ceil(tasks.length / perPage));
   const cur = Math.min(page, pages - 1);
   const shown = tasks.slice(cur * perPage, cur * perPage + perPage);
@@ -203,7 +214,7 @@ export default function PlanClient({ initial = 'tasks' }: { initial?: PlanTab })
           {st?.earnNext ? <p className="plan-note hot">{t.limit}</p> : !signed ? <p className="plan-note">{t.noTg}</p> : null}
           <div className="plan-list" ref={listRef} style={{ visibility: known ? 'visible' : 'hidden' }}>
             {shown.map((x) => (
-              <button key={x.id} className={x.done ? 'plan-row done' : 'plan-row'} onClick={() => open(x)}>
+              <button key={x.id} className={['plan-row', x.done ? 'done' : '', x.id === focus ? 'hot' : ''].join(' ').trim()} onClick={() => open(x)}>
                 <span className="plan-text">
                   {taskText(x)}
                   {x.id === 'slot' ? <small>{t.slotSub}</small> : x.done ? <small>✓ {t.have}</small> : x.n !== null && x.of !== null ? <small>{fmt(t.page, { n: x.n, of: x.of })}</small> : null}
@@ -225,11 +236,11 @@ export default function PlanClient({ initial = 'tasks' }: { initial?: PlanTab })
           </div>
           {pages > 1 && (
             <div className="plan-pager">
-              <button aria-label={t.prev} disabled={cur === 0} onClick={() => setPage(cur - 1)}>
+              <button aria-label={t.prev} disabled={cur === 0} onClick={() => ((jumped.current = true), setPage(cur - 1))}>
                 ‹
               </button>
               <span>{fmt(t.page, { n: cur + 1, of: pages })}</span>
-              <button aria-label={t.more} disabled={cur >= pages - 1} onClick={() => setPage(cur + 1)}>
+              <button aria-label={t.more} disabled={cur >= pages - 1} onClick={() => ((jumped.current = true), setPage(cur + 1))}>
                 ›
               </button>
             </div>

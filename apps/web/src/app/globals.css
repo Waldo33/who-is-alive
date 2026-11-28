@@ -609,6 +609,8 @@ button.summary { color: var(--sand); cursor: pointer; }
   background: var(--night); box-shadow: 0 0 0 2px var(--ink); color: var(--sand); }
 .plan-row.done { box-shadow: 0 0 0 2px var(--ink), inset 0 0 0 2px var(--green); }
 .plan-row.done .plan-text { color: var(--green); }
+/* задание, к которому пришли от закрытого стикера (/plan?task=) */
+.plan-row.hot { box-shadow: 0 0 0 2px var(--ink), inset 0 0 0 2px var(--amber); }
 .plan-text { flex: 1; min-width: 0; font-size: 12px; line-height: 1.5; }
 .plan-text small { display: block; margin-top: 3px; font-size: 10px; line-height: 1.4; color: var(--slate); }
 .plan-rew { display: flex; gap: 4px; flex-shrink: 0; align-items: center; }

@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { DICTS, EMOJI_PACK, emojiIssued, emojiWanted, isRewardId, openRewards, rewardMark, STARTER_DRIP, mySlots, mySlotIn, packGames, starterOpen, EFFECTS, EARN_PER_DAY, NO_STATS, badgesOf, EARN_PER_MATCH, MY_FIGS, MY_ISSUED, MY_MARKS, MY_MAX, MY_POSE_EMOJI, RETIRED_STICKERS, SHOP_ITEMS, STICKER_LIST, TEST_ITEM, buyItem, shopItem, priceOf, priceOk, canDrop, colMark, fmt, fxMark, isEffect, isLookIssued, lookIssued, stdLook, MY_COLORS, isMySticker, issuedBase, stickerFx, isSkin, isStickerId, myFigOpen, myIssued, offSticker, parseMySticker, pickEarned, skinOf, wearItems, auraOf, auraItems } from '@kto/game-core';
+import { DICTS, EMOJI_PACK, emojiIssued, emojiWanted, isRewardId, openRewards, rewardMark, STARTER_DRIP, MY_SLOT_EVERY, mySlots, mySlotIn, packGames, starterOpen, EFFECTS, EARN_PER_DAY, NO_STATS, badgesOf, EARN_PER_MATCH, MY_FIGS, MY_ISSUED, MY_MARKS, MY_MAX, MY_POSE_EMOJI, RETIRED_STICKERS, SHOP_ITEMS, STICKER_LIST, TEST_ITEM, buyItem, shopItem, priceOf, priceOk, canDrop, colMark, fmt, fxMark, isEffect, isLookIssued, lookIssued, stdLook, MY_COLORS, isMySticker, issuedBase, stickerFx, isSkin, isStickerId, myFigOpen, myIssued, offSticker, parseMySticker, pickEarned, skinOf, wearItems, auraOf, auraItems } from '@kto/game-core';
 import { PREMIERE, PREMIERE_BADGE, PREMIERE_ENTRY, premierePhase } from '@kto/game-core';
 import type { MilestoneId, ShopItemId } from '@kto/game-core';
 import { DRAND, PRIZES, drandRound, drandTime, drawWinners, entrantsText, sha256 } from './premiere-draw';
@@ -378,6 +378,8 @@ const langOf = (code?: string): Lang => (code && /^(ru|uk|be|kk)/.test(code) ? '
 
 export class Shop {
   private readonly queue = new Map<number, Promise<void>>();
+  /** Досыпка бесплатного пака покупателям (`freeFixAll`) — уже прошла в этом процессе. */
+  private freeFixed = false;
   /** Почему не вышло выдать (покажет гардероб): need_bot — игрок не открыл бота. */
   private readonly failed = new Map<number, string>();
   /** Когда последний раз спрашивали Telegram, жив ли пак игрока (`s<id>` — стикеры, `e<id>` — эмодзи). */
@@ -943,7 +945,46 @@ export class Shop {
       const miss = !u?.items.includes('played') ? 'need_match' : !(await this.subscribed(from.id)) ? 'need_sub' : null;
       if (miss) return { ...(await this.state(from.id, false)), error: miss, channel: this.d.channel };
     }
-    return this.grant(from, ['starter', 'pack', STARTER_DRIP], (l) => DICTS[l].shop.botFree);
+    return this.grant(from, u && !u.items.includes('starter') ? await this.freePack(u) : ['starter', 'pack', STARTER_DRIP], (l) => DICTS[l].shop.botFree);
+  }
+
+  /**
+   * Что даёт бесплатный пак (забрал сам или купил набор раньше — покупка даёт и его): стартовый набор с выдачей
+   * по одному за матч и то, что игрок уже заслужил матчами до пака. Первый матч открыл сам пак, каждый следующий —
+   * стартовый стикер и шаг к месту под свой стикер, как после матча с паком. Порядок не важен (28.11.2026: покупатель
+   * без бесплатного пака получал пак без стартовых стикеров, и матчи их не открывали).
+   */
+  private async freePack(u: ShopUser): Promise<string[]> {
+    if (u.items.includes('starter')) return [];
+    const stats = this.d.ledger.tgStats ? await this.d.ledger.tgStats(u.userId).catch(() => NO_STATS) : NO_STATS;
+    const before = Math.max(0, Math.max(u.items.includes('played') ? 1 : 0, stats.matches) - 1);
+    const back = STICKER_LIST.filter((s) => s.set === 'starter' && !s.now && s.earn === 'played' && !u.items.includes(`st:${s.id}`)).slice(0, before);
+    const games = Math.min(before, (MY_MAX - 1) * MY_SLOT_EVERY);
+    return ['starter', 'pack', STARTER_DRIP, ...back.map((s) => `st:${s.id}`), ...(games > packGames(u.items) ? [`games:${games}`] : [])];
+  }
+
+  /**
+   * Досыпать бесплатный пак тем, кто купил набор раньше него (до 28.11.2026 покупка давала пак без стартовых
+   * стикеров). Им — все стартовые сразу и все места под свои стикеры (без выдачи по одному): у них уже были все
+   * места, отнимать нельзя. Один раз после старта (`sweepEvery`); повтор ничего не меняет. Ответ — скольким досыпали.
+   */
+  async freeFixAll(): Promise<number> {
+    let n = 0;
+    for (const id of (await this.d.ledger.shopUsersWith?.('pack')) ?? []) {
+      let lang: Lang | null = null;
+      const err = await this.edit(id, (u) => {
+        if (u.items.includes('starter')) return 'had';
+        u.items.push('starter');
+        lang = u.lang;
+        return null;
+      });
+      if (err || !lang) continue;
+      await this.issue(id);
+      const st = await this.state(id, false);
+      await this.notify(id, lang, DICTS[lang as Lang].shop.botFreeBack, st.pack);
+      n++;
+    }
+    return n;
   }
 
   /** Бесплатный пак по ссылке /start stickers: нет матча — «Играть», нет подписки — «Подписаться» и «Я подписался». */
@@ -1130,6 +1171,11 @@ export class Shop {
       try {
         // аренда — на два периода: экземпляр, который сверял, сверяет и дальше, пока жив
         if (this.d.lease && !(await this.d.lease('shop_reconcile', ms * 2))) return;
+        if (!this.freeFixed) {
+          this.freeFixed = true;
+          const f = await this.freeFixAll();
+          if (f) this.d.log('info', 'shop_free_fix', { n: f });
+        }
         const n = await this.reconcileAll();
         this.d.log(n ? 'warn' : 'info', 'shop_sweep', { settled: n });
         const r = await this.remindAll();
@@ -1215,9 +1261,10 @@ export class Shop {
 
   /** Записать игроку вещь (и пак: один на игрока, «Массовка · Имя»; нет — создастся) — до выдачи стикеров. */
   private async give(u: ShopUser, item: string, pack: boolean): Promise<void> {
-    const add = (pack ? [item, 'pack'] : [item]).filter((i) => !u.items.includes(i));
+    // с паком — и бесплатный пак со стартовыми стикерами, если его ещё не забрали (покупка важнее подписки)
+    const add = [...new Set(pack ? [item, 'pack', ...(await this.freePack(u))] : [item])].filter((i) => !u.items.includes(i));
     if (!add.length) return;
-    u.items.push(...add);
+    u.items = [...u.items.filter((i) => !(i.startsWith('games:') && add.some((a) => a.startsWith('games:')))), ...add];
     // новый скин сразу надет (даже если раньше был «Снять»): без отметки надет последний полученный
     if (isSkin(item) && add.includes(item)) u.items = u.items.filter((x) => !x.startsWith('wear:'));
     await this.d.ledger.saveShopUser(u);

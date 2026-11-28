@@ -7,7 +7,7 @@ import { silentLogger } from '../src/log';
 import { GameServer } from '../src/server';
 import { RemoteLedger, Shop, localLedger, packName, shopLedgerOp, wantedStickers } from '../src/shop';
 import { MemoryStore } from '../src/store';
-import { NO_STATS, PREMIERE_BADGE, SHOP_ITEMS, buyItem, shopItem, auraOf, badgesOf, skinOf } from '@kto/game-core';
+import { MY_MAX, NO_STATS, PREMIERE_BADGE, mySlots, SHOP_ITEMS, buyItem, shopItem, auraOf, badgesOf, skinOf } from '@kto/game-core';
 
 /** Гардероб: бесплатный пак, покупка за звёзды, выдача стикеров в личный пак (shop.ts). */
 
@@ -150,21 +150,22 @@ describe('гардероб', () => {
 
     calls.length = 0;
     expect((await hook(bot, payment())).status).toBe(200);
-    // набор записан; пака не было — бот создал один пак игрока: 2 стикера набора и приманка последней
+    // набор записан; пака не было — бот создал один пак игрока: с ним и бесплатный пак («Привет!»), 2 стикера набора
+    // и приманка последней (28.11.2026: раньше покупка давала пак без стартовых стикеров, и матчи их не открывали)
     const u = await store.shopUser(77);
-    expect(u?.items).toEqual(['kotBanan', 'pack']);
-    expect(u?.issued).toEqual(['justBanana', 'aaa', 'lure~vhs']);
+    expect(u?.items).toEqual(['kotBanan', 'pack', 'starter', 'drip']);
+    expect(u?.issued).toEqual(['hi', 'justBanana', 'aaa', 'lure~vhs']);
     const made = calls.find((c) => c.method === 'createNewStickerSet')!;
     expect(made.body.name).toBe('m77_by_be_nobody_bot');
     expect(made.body.title).toBe('Массовка · Аня spam · @be_nobody_bot');
-    expect(made.files.map((f) => f.split(':')[1])).toEqual(['justBanana.webm', 'aaa.webm', 'lure~vhs.webm']);
+    expect(made.files.map((f) => f.split(':')[1])).toEqual(['hi.webm', 'justBanana.webm', 'aaa.webm', 'lure~vhs.webm']);
     // сообщение — без вопросов, со ссылкой на пак
     const msg = calls.find((c) => c.method === 'sendMessage')!.body;
     expect(msg.text).toContain('Кот-банан');
     expect(JSON.stringify(msg.reply_markup)).toContain('https://t.me/addstickers/m77_by_be_nobody_bot');
     expect(JSON.stringify(msg.reply_markup)).not.toContain('pk:');
     const st = await bot.handle('POST', '/shop', {}, { initData: initData(ANYA) });
-    expect(st.body).toMatchObject({ pack: 'https://t.me/addstickers/m77_by_be_nobody_bot', issued: 3, wanted: 3 });
+    expect(st.body).toMatchObject({ pack: 'https://t.me/addstickers/m77_by_be_nobody_bot', issued: 4, wanted: 4 });
 
     // Telegram повторил обновление — второй раз не выдаём и не пишем
     calls.length = 0;
@@ -564,9 +565,9 @@ describe('гардероб', () => {
       const r = await fetch(url, { method: 'POST', body: JSON.stringify({ charge: 'ch_1' }) });
       expect(r.status).toBe(200);
       expect(calls.find((c) => c.method === 'refundStarPayment')?.body).toEqual({ user_id: 77, telegram_payment_charge_id: 'ch_1' });
-      // набор забран (скина больше нет), пак остаётся, стикеры набора удалены из него, приманка — на месте
+      // набор забран (скина больше нет), пак (и бесплатный пак с ним) остаётся, стикеры набора удалены, приманка — на месте
       const u = (await store.shopUser(77))!;
-      expect(u.items).toEqual(['pack']);
+      expect(u.items).toEqual(['pack', 'starter', 'drip']);
       expect(skinOf(u.items)).toBeUndefined();
       expect(calls.filter((c) => c.method === 'deleteStickerFromSet').map((c) => c.body.sticker)).toEqual(['F_banana', 'F_aaa']);
       expect(u.issued.some((id) => id === 'aaa' || id === 'justBanana')).toBe(false);
@@ -787,6 +788,66 @@ describe('гардероб', () => {
     expect((await poll({ code: 'bad', secret: st.secret })).state).toBe('gone');
   });
 
+  it('купил набор раньше бесплатного пака: стартовые стикеры за уже сыгранные матчи — сразу, дальше по одному за матч (28.11)', async () => {
+    const { bot, store } = makeBot();
+    // сыграл 3 матча, бесплатный пак не забирал (нет подписки), купил набор
+    await played(bot);
+    await store.bumpTgStats(77, { matches: 3, wins: 0, rooms: 0, winAt: null });
+    await hook(bot, payment());
+    const u = (await store.shopUser(77))!;
+    // первый матч открыл сам пак, два следующих — по стартовому стикеру и шаг к месту под свой
+    expect(u.items).toEqual(expect.arrayContaining(['kotBanan', 'pack', 'starter', 'drip', 'st:dance', 'st:oops', 'games:2']));
+    expect(u.issued).toEqual(['hi', 'dance', 'oops', 'justBanana', 'aaa', 'lure~vhs']);
+    // следующий матч — последний стартовый и третий шаг: открылось второе место под свой стикер
+    await bot.shop.earn({ users: [{ tgUser: 77, name: 'Аня', lang: 'ru', stickers: ['dance', 'oops', 'who'] }] });
+    const after = (await store.shopUser(77))!;
+    expect(after.issued).toContain('who');
+    expect(mySlots(after.items)).toBe(2);
+    // экран: закрытых стартовых нет, бесплатный пак не просит
+    const st = (await bot.handle('POST', '/shop', {}, { initData: initData(ANYA) })).body as { open: string[]; free?: unknown };
+    expect(st.open).toEqual(expect.arrayContaining(['hi', 'dance', 'oops', 'who']));
+    expect(st.free).toBeUndefined();
+  });
+
+  it('бесплатный пак после нескольких матчей — тоже со стартовыми стикерами за них; покупка потом ничего не дублирует', async () => {
+    const { bot, store } = makeBot();
+    await played(bot);
+    await store.bumpTgStats(77, { matches: 2, wins: 0, rooms: 0, winAt: null });
+    const r = await bot.handle('POST', '/shop/claim', {}, { initData: initData(ANYA) });
+    expect(r.status).toBe(200);
+    expect((await store.shopUser(77))!.issued).toEqual(['hi', 'dance', 'lure~vhs']);
+    await hook(bot, payment());
+    const u = (await store.shopUser(77))!;
+    expect(u.items.filter((i) => i === 'starter' || i === 'drip' || i === 'pack' || i.startsWith('games:'))).toEqual(['starter', 'pack', 'drip', 'games:1']);
+    expect([...u.issued].sort()).toEqual(['aaa', 'dance', 'hi', 'justBanana', 'lure~vhs']);
+  });
+
+  it('досыпка: купившим раньше бесплатного пака — все стартовые стикеры сразу и сообщение, один раз; остальных не трогает', async () => {
+    const { bot, calls, store } = makeBot();
+    // как было до 28.11.2026: покупка — пак без бесплатного
+    await store.saveShopUser({ userId: 77, lang: 'ru', name: 'Аня', items: ['played', 'extinguisher', 'pack'], pack: 'm77_by_be_nobody_bot', issued: ['asPlanned', 'spray', 'lure~vhs'] });
+    // забравший бесплатный пак и без пака — не трогаем
+    await store.saveShopUser({ userId: 78, lang: 'ru', name: 'Петя', items: ['played', 'starter', 'pack', 'drip'], pack: 'm78_by_be_nobody_bot', issued: ['hi', 'lure~vhs'] });
+    await store.saveShopUser({ userId: 79, lang: 'en', name: 'Max', items: ['played'], pack: null, issued: [] });
+    calls.length = 0;
+    expect(await bot.shop.freeFixAll()).toBe(1);
+    const u = (await store.shopUser(77))!;
+    // все места под свои стикеры у него уже были (без выдачи по одному) — не отнимаем
+    expect(u.items).toEqual(['played', 'extinguisher', 'pack', 'starter']);
+    expect(mySlots(u.items)).toBe(MY_MAX);
+    expect(u.issued).toEqual(expect.arrayContaining(['hi', 'dance', 'oops', 'who', 'asPlanned', 'spray', 'lure~vhs']));
+    const msg = calls.filter((c) => c.method === 'sendMessage');
+    expect(msg).toHaveLength(1);
+    expect(msg[0].body.chat_id).toBe(77);
+    expect(String(msg[0].body.text)).toContain('бесплатные стикеры');
+    expect((await store.shopUser(78))!.items).toEqual(['played', 'starter', 'pack', 'drip']);
+    expect((await store.shopUser(79))!.items).toEqual(['played']);
+    // повтор — ничего
+    calls.length = 0;
+    expect(await bot.shop.freeFixAll()).toBe(0);
+    expect(calls.filter((c) => c.method !== 'getMe')).toHaveLength(0);
+  });
+
   it('стикеры за матч: только в купленный набор, каждый один раз, сообщение «Новый стикер» с кнопкой «Играть»', async () => {
     const { bot, calls, store } = makeBot();
     await hook(bot, payment());
@@ -796,7 +857,7 @@ describe('гардероб', () => {
     const adds = calls.filter((c) => c.method === 'addStickerToSet');
     expect(adds.map((c) => c.body.name)).toEqual(['m77_by_be_nobody_bot', 'm77_by_be_nobody_bot']);
     expect(adds.flatMap((c) => c.files.map((f) => f.split(':')[1]))).toEqual(['splat.webm', 'happyTears.webm']);
-    expect((await store.shopUser(77))?.issued).toEqual(['justBanana', 'aaa', 'lure~vhs', 'splat', 'happyTears']);
+    expect((await store.shopUser(77))?.issued).toEqual(['hi', 'justBanana', 'aaa', 'lure~vhs', 'splat', 'happyTears']);
     // первый матч — ещё и предложение бесплатного пака; новое в паке — отдельным сообщением
     const msg = calls.find((c) => c.method === 'sendMessage' && String(c.body.text).includes('Новый стикер'))!.body;
     expect(msg.text).toContain('«Шмяк!»');
