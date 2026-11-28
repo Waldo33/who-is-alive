@@ -570,27 +570,29 @@ function build(): void {
     const gy = -1 + step;
     ink.drawImage(h, gx, gy);
     const hy = gy + 12;
-    // рукоять ножа в клюве: чёрная, с заклёпкой, хвостик торчит назад
-    P(ink, gx + 10, hy, PAL.night, 8, 2);
-    P(ink, gx + 11, hy, PAL.mist, 1, 1);
+    // нож наклонён: рукоять в клюве уходит вверх-назад, лезвие — вниз-вперёд (по пикселю вниз на каждые два вперёд)
+    const dy = (i: number) => Math.floor(i / 2);
+    for (let i = -6; i <= 1; i++) P(ink, gx + 17 + i, hy + dy(i), PAL.night, 1, 2);
+    P(ink, gx + 12, hy - 2, PAL.mist, 1, 1);
     // нижняя половина клюва под рукоятью
     P(ink, gx + 12, hy + 2, PAL.clay, 3, 1);
     // верхняя половина клюва поверх рукояти — зажал
     P(ink, gx + 13, hy - 1, PAL.orange, 4, 1);
     P(ink, gx + 12, hy, PAL.orange, 5, 1);
-    // гарда и лезвие вперёд: тёмный обух, голубая сталь, светлая кромка, острие
-    const x0 = gx + 18;
+    // гарда и лезвие: тёмный обух сверху, голубая сталь, светлая кромка снизу, острие
+    const x0 = gx + 19;
     P(ink, x0, hy - 1, PAL.steel, 1, 4);
     for (let i = 1; i <= 11; i++) {
       const tall = i < 7 ? 3 : i < 10 ? 2 : 1;
-      P(ink, x0 + i, hy - 1, PAL.navy, 1, 1);
-      if (tall >= 2) P(ink, x0 + i, hy, PAL.cyan, 1, 1);
-      if (tall === 3) P(ink, x0 + i, hy + 1, PAL.white, 1, 1);
+      const y = hy - 1 + dy(i);
+      P(ink, x0 + i, y, PAL.navy, 1, 1);
+      if (tall >= 2) P(ink, x0 + i, y + 1, PAL.cyan, 1, 1);
+      if (tall === 3) P(ink, x0 + i, y + 2, PAL.white, 1, 1);
     }
     // блик бежит по лезвию, на острие — вспышка
     const gl = (t * 2) % 16;
-    if (gl < 9) P(fx, x0 + 1 + gl, hy, PAL.white, 2, 1);
-    if (gl >= 10 && gl < 13) spark(fx, x0 + 12, hy - 2, PAL.white);
+    if (gl < 9) P(fx, x0 + 1 + gl, hy + dy(1 + gl), PAL.white, 1, 1);
+    if (gl >= 10 && gl < 13) spark(fx, x0 + 12, hy + dy(11) - 2, PAL.white);
     if (t >= 8 && t % 6 < 4) l.text.push({ s: '!', x: 8, y: 6, col: PAL.red, size: 2 });
   }, 3);
 
