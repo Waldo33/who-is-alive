@@ -119,11 +119,11 @@ describe('гардероб', () => {
       expect(await pre(39)).toBe(true);
       expect(await pre(1)).toBe(false);
       vi.setSystemTime(end + 30 * 60_000);
-      expect(await invoice()).toEqual([expect.objectContaining({ amount: 49 })]);
+      expect(await invoice()).toEqual([expect.objectContaining({ amount: 99 })]);
       expect(await pre(39)).toBe(true);
       vi.setSystemTime(end + 2 * 3600_000);
       expect(await pre(39)).toBe(false);
-      expect(await pre(49)).toBe(true);
+      expect(await pre(99)).toBe(true);
     } finally {
       vi.useRealTimers();
     }
