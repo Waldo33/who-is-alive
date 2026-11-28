@@ -676,9 +676,10 @@ function build(): void {
     P(ink, 10, 33, PAL.mist, 4, 1);
     const h = cr('beaver', F.STARTLE);
     const g = h.getContext('2d') as Ctx;
-    // рот раскрыт под зубами
-    P(g, 6, 15, PAL.ink, 6, 3);
-    P(g, 8, 17, PAL.red, 2, 1);
+    // рот раскрыт под носом, резцы свисают с верхней губы, внизу язык
+    P(g, 6, 18, PAL.ink, 6, 3);
+    P(g, 8, 18, PAL.white, 2, 2);
+    P(g, 7, 20, PAL.red, 4, 1);
     ink.drawImage(h, FX + (t % 2), FY - 3);
     // крик: лучи от головы веером, мигают через кадр
     const o = t % 2;
