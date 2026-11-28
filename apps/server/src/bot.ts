@@ -946,13 +946,24 @@ export class Bot {
       if (puzzle) text = text.replace(new RegExp(`https?://\\S*/${puzzle}\\S*`, 'g'), '').replace(/\n+$/, '').trim();
       result = await this.clipCard(t, body.clip!, text, body.thumb === true, again, puzzle);
     } else result = await this.inviteCard(t);
-    const msg = await this.api<{ id: string }>('savePreparedInlineMessage', {
-      user_id: init.user.id,
-      result,
-      allow_user_chats: true,
-      allow_group_chats: true,
-      allow_channel_chats: true,
-    });
+    let msg: { id: string };
+    try {
+      msg = await this.api<{ id: string }>('savePreparedInlineMessage', {
+        user_id: init.user.id,
+        result,
+        allow_user_chats: true,
+        allow_group_chats: true,
+        allow_channel_chats: true,
+      });
+    } catch (e) {
+      // USER_ID_INVALID: игрок открыл Mini App по ссылке и ни разу не запускал бота (нет /start) — Telegram
+      // не даёт готовить для него сообщения. Это не сбой: клиент откроет обычное окно «Поделиться».
+      if (/USER_ID_INVALID|PEER_ID_INVALID/i.test(String(e))) {
+        this.o.log('info', 'tg_prepare_no_bot', { kind: String(body.kind ?? '').slice(0, 10) });
+        return { status: 409, body: { error: 'need_bot' } };
+      }
+      throw e;
+    }
     return { status: 200, body: { id: msg.id } };
   }
 
