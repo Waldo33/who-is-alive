@@ -483,17 +483,20 @@ function build(): void {
   // «Дзен»: Капибара сидит в горячем источнике с мандарином на голове, пар, глаза закрыты
   add('zen', (l) => {
     const { t, ink, fx } = l;
-    ink.drawImage(cr('capybara', F.STUN), FX, FY + 3);
-    // кадушка: вода по плечи, деревянные бока с обручем
-    for (let y = 24; y < 38; y++) {
-      const w = y < 26 ? 30 : 30 - Math.max(0, y - 33);
-      P(fx, 24 - w / 2, y, y === 24 ? PAL.cyan : PAL.blue, w, 1);
+    ink.drawImage(cr('capybara', F.STUN), FX, FY + 1);
+    // деревянная кадушка: вода по плечи, доски с тёмными щелями, два обруча
+    P(fx, 9, 24, PAL.cyan, 30, 1);
+    P(fx, 9, 25, PAL.blue, 30, 1);
+    for (let y = 26; y < 38; y++) {
+      const inset = y > 34 ? y - 34 : 0;
+      for (let x = 8 + inset; x < 40 - inset; x++) P(fx, x, y, (x - 8) % 5 === 0 ? PAL.umber : (x - 8) % 5 === 1 ? PAL.tan : PAL.clay, 1, 1);
     }
-    for (let i = 0; i < 2; i++) P(fx, 14 + ((i * 11 + t) % 18), 27 + i * 4, PAL.cyan, 3, 1);
-    P(fx, 8, 25, PAL.umber, 2, 13);
-    P(fx, 38, 25, PAL.umber, 2, 13);
-    P(fx, 8, 30, PAL.steel, 32, 1);
-    P(fx, 9, 37, PAL.umber, 30, 1);
+    P(fx, 8, 28, PAL.steel, 32, 1);
+    P(fx, 9, 34, PAL.steel, 30, 1);
+    P(fx, 8, 24, PAL.umber, 1, 2);
+    P(fx, 39, 24, PAL.umber, 1, 2);
+    // круги на воде
+    if (t % 8 < 4) P(fx, 14 + (t % 8), 24, PAL.white, 2, 1);
     // пар
     for (let i = 0; i < 4; i++) {
       const k = (t + i * 5) % 10;
@@ -550,31 +553,40 @@ function build(): void {
     note(fx, 40, 16 - ((t + 4) % 8), PAL.yellow);
   }, 2);
 
-  // «Угроза»: гусь с ножом в клюве, глаза-щёлки, блик по лезвию
+  // «Угроза»: гусь вразвалку идёт с кухонным ножом в клюве, брови домиком вниз, по лезвию бежит блик
   add('knife', (l) => {
     const { t, ink, fx } = l;
-    const near = t >= 10 ? 1 : 0;
-    const h = cr('goose', F.D);
+    const stop = t >= 12;
+    const sway = stop ? 0 : [0, 1, 0, -1][Math.floor(t / 2) % 4];
+    const h = cr('goose', stop ? F.D : F.D + 1 + (Math.floor(t / 2) % 2) * 2);
     const g = h.getContext('2d') as Ctx;
-    // злые брови поверх глаз
-    P(g, 4, 8, PAL.ink, 2, 1);
-    P(g, 6, 9, PAL.ink, 2, 1);
-    P(g, 12, 8, PAL.ink, 2, 1);
-    P(g, 10, 9, PAL.ink, 2, 1);
-    ink.drawImage(h, FX + (t % 8 < 4 ? 0 : 1) - near, FY + near * 2);
-    // нож поперёк клюва: рукоять слева, лезвие вправо
-    const kx = FX + 3 - near + (t % 8 < 4 ? 0 : 1);
-    const ky = FY + 13 + near * 2;
-    P(ink, kx, ky, PAL.umber, 5, 2);
-    P(ink, kx + 1, ky, PAL.tan, 1, 1);
+    // взгляд исподлобья: глаза-щёлки «\ /» с тяжёлыми веками
+    P(g, 6, 8, PAL.ink, 2, 1);
+    P(g, 10, 8, PAL.ink, 2, 1);
+    const gx = FX + sway;
+    const gy = FY + (stop ? 1 : Math.floor(t / 4) % 2);
+    ink.drawImage(h, gx, gy);
+    // нож поперёк клюва: тёмная рукоять с заклёпками торчит слева, лезвие — вправо, кончик чуть вверх
+    const kx = gx + 1;
+    const ky = gy + 12;
+    P(ink, kx, ky, PAL.night, 5, 2);
+    P(ink, kx + 1, ky, PAL.mist, 1, 1);
+    P(ink, kx + 3, ky, PAL.mist, 1, 1);
     P(ink, kx + 5, ky - 1, PAL.steel, 1, 4);
-    P(ink, kx + 6, ky, PAL.mist, 10, 2);
-    P(ink, kx + 6, ky, PAL.white, 9, 1);
-    P(ink, kx + 16, ky + 1, PAL.mist, 1, 1);
-    const gl = (t * 2) % 14;
-    if (gl < 10) P(fx, kx + 6 + gl, ky, PAL.white, 1, 1);
-    if (gl === 10) spark(fx, kx + 16, ky - 1, PAL.white);
-    if (t >= 10 && t % 4 < 3) l.text.push({ s: '!', x: 22, y: 6, col: PAL.red, size: 2 });
+    P(ink, kx + 6, ky - 1, PAL.slate, 10, 1);
+    P(ink, kx + 6, ky, PAL.white, 10, 1);
+    P(ink, kx + 6, ky + 1, PAL.mist, 9, 1);
+    P(ink, kx + 16, ky - 1, PAL.slate, 2, 1);
+    P(ink, kx + 16, ky, PAL.white, 1, 1);
+    P(ink, kx + 18, ky - 2, PAL.white, 1, 1);
+    // клюв поверх ножа — зажал
+    P(ink, gx + 6, gy + 11, PAL.orange, 7, 1);
+    P(ink, gx + 7, gy + 12, PAL.clay, 5, 1);
+    // блик бежит по лезвию, на кончике — вспышка
+    const gl = (t * 3) % 18;
+    if (gl < 11) P(fx, kx + 6 + gl, ky, PAL.cyan, 2, 1);
+    if (stop && t % 4 < 2) spark(fx, kx + 18, ky - 3, PAL.white);
+    if (stop && t % 6 < 4) l.text.push({ s: '!', x: 20, y: 4, col: PAL.red, size: 2 });
   }, 2);
 
   // «Га!»: крылья в стороны, клюв раскрыт, волны крика
