@@ -595,14 +595,16 @@ function build(): void {
     rows(0, GOOSE_HEAD.length);
     // нож поперёк клюва (строки 10–11 головы): слева рукоять, справа широкое лезвие с изгибом к острию
     const ky = hy + 10;
+    // нож целиком лежит перед головой: рукоять на левой щеке, лезвие уходит вправо за голову
     // рукоять: чёрная, две заклёпки
-    P(ink, hx - 8, ky, PAL.night, 9, 2);
-    P(ink, hx - 6, ky, PAL.mist, 1, 1);
-    P(ink, hx - 3, ky, PAL.mist, 1, 1);
+    P(ink, hx - 6, ky, PAL.night, 11, 2);
+    P(ink, hx - 4, ky, PAL.mist, 1, 1);
+    P(ink, hx - 1, ky, PAL.mist, 1, 1);
+    // упор между рукоятью и лезвием
+    P(ink, hx + 5, ky - 2, PAL.steel, 1, 5);
     // лезвие: прямой обух сверху (строка выше), голубая сталь, светлая кромка снизу; кромка плавно поднимается к острию
-    const x0 = hx + 14;
-    const len = 16;
-    P(ink, x0 - 1, ky - 2, PAL.steel, 1, 5);
+    const x0 = hx + 6;
+    const len = 24;
     for (let i = 0; i < len; i++) {
       const x = x0 + i;
       const belly = i < len - 5 ? 0 : i < len - 2 ? 1 : 2;
@@ -610,10 +612,18 @@ function build(): void {
       if (belly < 2) P(ink, x, ky, PAL.cyan, 1, 1);
       if (belly < 1) P(ink, x, ky + 1, PAL.white, 1, 1);
     }
-    // середина ножа под клювом не видна: клюв поверх
-    rows(8, 12);
+    // нож лежит поверх щёк (он перед головой), а клюв зажимает его: верхний клюв
+    // накрывает обух, нижний — кромку, посередине между ними видна сталь
+    const beak = (y: number) => {
+      for (let x = 0; x < GOOSE_HEAD[y].length; x++) {
+        const ch = GOOSE_HEAD[y][x];
+        if (ch === 'o' || ch === 'O') P(ink, hx + x, hy + y, GOOSE_COL[ch], 1, 1);
+      }
+    };
+    beak(9);
+    beak(11);
     // блик бежит по лезвию, на острие — вспышка
-    const gl = (t * 2) % 22;
+    const gl = (t * 2) % (len + 6);
     if (gl < len - 2) P(fx, x0 + gl, ky, PAL.white, 2, 1);
     if (gl >= len && gl < len + 3) spark(fx, x0 + len, ky - 3, PAL.white);
     if (t >= 6 && t % 6 < 4) l.text.push({ s: '!', x: 10, y: 4, col: PAL.red, size: 2 });
