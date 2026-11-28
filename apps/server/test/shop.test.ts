@@ -600,6 +600,12 @@ describe('гардероб', () => {
     expect(buyItem('garland')).toBeUndefined();
     expect(badgesOf(NO_STATS, u.items, 0).find((b) => b.id === 'premiere')?.have).toBe(true);
     expect(calls.filter((c) => c.method === 'sendMessage').length).toBeGreaterThanOrEqual(3);
+    // 60 — скин «Снеговик»: сразу надет, значок скина открыт, купить нельзя
+    await bot.shop.premiereReward(77, 'skin');
+    const w = (await store.shopUser(77))!;
+    expect(skinOf(w.items)).toBe('snowman');
+    expect(buyItem('snowman')).toBeUndefined();
+    expect(badgesOf(NO_STATS, w.items, 0).find((b) => b.id === 'snowman')?.have).toBe(true);
   });
 
   it('список кнопки shop-gift — весь каталог гардероба', async () => {

@@ -5,6 +5,7 @@ import { F } from '../sprites';
 import { slotBadgeFrame, slotBadgeStill } from './badge-slots';
 import type { SlotBadge } from './badge-slots';
 import { kotBananFrame } from './kot-banan';
+import { snowmanFrame } from './snowman';
 
 /**
  * Значки для эмодзи-статуса Telegram (game-core/badges.ts): пиксельные иконки 18×18 + белый контур = 20×20,
@@ -141,10 +142,10 @@ function reel(): HTMLCanvasElement {
   return c;
 }
 
-/** Голова Кот-банана: верх кадра стоя (банан + морда). */
-function kotBananHead(): HTMLCanvasElement {
-  const f = kotBananFrame(F.D, 'D');
-  const { c, g } = canvas(f.width, 21);
+/** Голова скина: верх кадра стоя (Кот-банан — банан и морда, Снеговик — ведро, голова и шарф). */
+function skinHead(id: 'kotBanan' | 'snowman'): HTMLCanvasElement {
+  const f = (id === 'snowman' ? snowmanFrame : kotBananFrame)(F.D, 'D');
+  const { c, g } = canvas(f.width, id === 'snowman' ? 19 : 21);
   g.drawImage(f, 0, 0);
   return c;
 }
@@ -193,7 +194,7 @@ function starShine(src: HTMLCanvasElement, t: number): HTMLCanvasElement {
 
 function art(id: BadgeId, t?: number): HTMLCanvasElement {
   if (id === 'reel') return reel();
-  if (id === 'kotBanan') return kotBananHead();
+  if (id === 'kotBanan' || id === 'snowman') return skinHead(id);
   const rows = ROWS[id as keyof typeof ROWS];
   const { c, g } = canvas(rows[0]!.length, rows.length);
   grid(g, 0, 0, rows, K);

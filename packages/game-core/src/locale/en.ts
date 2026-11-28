@@ -516,7 +516,7 @@ export const en: Dict = {
       preparing: 'Badges are getting ready, check back in a minute',
       progress: '{n} of {of}',
       hoursLeft: '{h} h left',
-      names: { onSet: 'On set', star: 'Star of the take', director: 'Director', reel: 'Film reel', oscar: 'Statuette', jackpot: 'Jackpot', skulls: 'Three skulls', premiere: 'Premiere', kotBanan: 'Catnana' },
+      names: { onSet: 'On set', star: 'Star of the take', director: 'Director', reel: 'Film reel', oscar: 'Statuette', jackpot: 'Jackpot', skulls: 'Three skulls', premiere: 'Premiere', kotBanan: 'Catnana', snowman: 'Snowman' },
       how: {
         onSet: 'Play your first match',
         star: 'Win a match, lasts a day',
@@ -527,6 +527,7 @@ export const en: Dict = {
         skulls: 'Hit a skull on a casino spin',
         premiere: '30 tickets in the New Year Premiere',
         kotBanan: 'Buy the set in the wardrobe',
+        snowman: '60 tickets in the New Year Premiere',
       },
     },
     emojiPack: {
@@ -579,6 +580,8 @@ export const en: Dict = {
     fxCategory: 'Sticker effects',
     gift: '7 stickers as a gift',
     giftHow: '2 now, 5 for awards',
+    earnGift: 'Premiere reward',
+    earnHow: 'for 60 tickets',
     paying: 'Paying…',
     paid: 'Done! Stickers are on their way to your pack',
     failed: 'Something went wrong. Try again',
@@ -602,6 +605,7 @@ export const en: Dict = {
     loggedAs: 'Logged in: {name}',
     logout: 'Log out',
     items: {
+      snowman: { name: 'SNOWMAN', tagline: 'New Year costume', title: 'Snowman', invoice: 'A New Year Premiere reward: the Snowman costume.' },
       kotBanan: { name: 'CATNANA', tagline: 'Crying, but a banana', title: 'Catnana', invoice: 'A Be Nobody set: the Catnana costume and 7 Telegram stickers.' },
       holo: { name: 'HOLOGRAM', tagline: 'Your sticker shimmers', title: 'Hologram', invoice: 'A Be Nobody effect: any sticker in your pack shimmers like a hologram.' },
       noir: { name: 'NOIR', tagline: 'Like an old movie', title: 'Noir', invoice: 'A Be Nobody effect: any sticker in your pack goes black and white, like an old movie.' },
@@ -824,7 +828,7 @@ export const en: Dict = {
     invite: 'Invite a friend',
     inviteText: 'New Year Premiere in Be Nobody: let’s play, Telegram Premium giveaway on Dec 31',
     road: 'Rewards on the way',
-    milestones: { sticker: 'Premiere! sticker', snow: 'Snowfall effect', badge: 'Premiere badge', garland: 'Garland effect', skin: 'New Year skin' },
+    milestones: { sticker: 'Premiere! sticker', snow: 'Snowfall effect', badge: 'Premiere badge', garland: 'Garland effect', skin: 'Snowman skin' },
     next: 'Next: {what} at {at}',
     allOpen: 'All rewards unlocked',
     noTg: 'Tickets are saved to your Telegram account',
@@ -839,7 +843,7 @@ export const en: Dict = {
     botBadge: '🎟 30 tickets! The Premiere status badge is in the game’s Badges',
     botSnow: '🎟 20 tickets! The Snowfall effect is yours — put it on a sticker or your actor',
     botGarland: '🎟 45 tickets! The Garland effect is yours — put it on a sticker or your actor',
-    botSkin: '🎟 60 tickets! The New Year skin is yours — it’s in the wardrobe',
+    botSkin: '⛄ 60 tickets! The Snowman skin is yours and already on. Take it off or put it on in the wardrobe',
   },
   share: {
     text: '{title} {name}: {points}, {kills}. {squares}',

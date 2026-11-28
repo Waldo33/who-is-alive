@@ -145,7 +145,7 @@ export default function BadgesClient() {
       <ul className="badges-list" style={{ visibility: known ? 'visible' : 'hidden' }}>
         {(list ?? BADGE_IDS.map((id): Badge => ({ id, have: false, n: 0, of: 1, until: null, emoji: null })))
           // значок «Премьера» (награда «Новогодней премьеры») — в сезон или когда уже получен
-          .filter((b) => b.id !== 'premiere' || b.have || premiereOn())
+          .filter((b) => (b.id !== 'premiere' && b.id !== 'snowman') || b.have || premiereOn())
           .map((b) => {
           const ic = icons[b.id];
           return (

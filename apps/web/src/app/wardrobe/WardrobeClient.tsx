@@ -2,7 +2,7 @@
 
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
-import { DICTS, SHOP_ITEMS, STICKER_LIST, earnOnly, fmt, isEffect, shopItem } from '@kto/game-core';
+import { DICTS, SHOP_ITEMS, STICKER_LIST, earnOnly, fmt, isEffect, isSkin, shopItem } from '@kto/game-core';
 import type { Lang, ShopItemId } from '@kto/game-core';
 import { track } from '@/lib/analytics';
 import { TG_APP } from '@/lib/env';
@@ -79,9 +79,9 @@ export default function WardrobeClient() {
   const [paidAt, setPaidAt] = useState(0);
   const waiting = !owned && paidAt > 0;
   // эффект на витрине — на том, кто ты в игре: в надетом Кот-банане или обычным актёром
-  const cat = st?.worn === 'kotBanan';
-  const stRef = useRef({ lang, owned, item: ITEM, cat });
-  stRef.current = { lang, owned, item: ITEM, cat };
+  const skin = isSkin(st?.worn) ? st.worn : undefined;
+  const stRef = useRef({ lang, owned, item: ITEM, skin });
+  stRef.current = { lang, owned, item: ITEM, skin };
 
   useEffect(() => {
     const l = detectLang();
@@ -186,9 +186,9 @@ export default function WardrobeClient() {
       const f = Math.floor((now - t0) / 100);
       if (f === last) return;
       last = f;
-      const { lang: l, owned: o, item, cat } = stRef.current;
+      const { lang: l, owned: o, item, skin: sk } = stRef.current;
       g.setTransform(scale, 0, 0, scale, 0, 0);
-      drawCard(g, now - t0, { lang: l, item, cat, issued: new Set(o ? STICKER_LIST.filter((s) => s.set === item && s.now).map((s) => s.id) : []) });
+      drawCard(g, now - t0, { lang: l, item, skin: sk, issued: new Set(o ? STICKER_LIST.filter((s) => s.set === item && s.now).map((s) => s.id) : []) });
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
@@ -350,17 +350,15 @@ export default function WardrobeClient() {
               <p className="muted">{t.sending}</p>
             )}
             {/* в браузере место подсказки занимает строка входа (iPhone SE: витрина должна влезть) */}
-            {inTg && !isEffect(ITEM) && <p className="muted">{t.packHint}</p>}
+            {inTg && !isEffect(ITEM) && !earnOnly(ITEM) && <p className="muted">{t.packHint}</p>}
           </>
         ) : (
           <>
+            {/* награда премьеры: «за что» написано на витрине — кнопка того же размера, что «Купить», ведёт в план */}
             {earnOnly(ITEM) ? (
-              <>
-                <p className="wardrobe-owned">{t.earnOnly}</p>
-                <button className="btn small" onClick={() => router.push('/premiere')}>
-                  {t.earnOpen}
-                </button>
-              </>
+              <button className="btn" onClick={() => router.push('/premiere')}>
+                {t.earnOpen}
+              </button>
             ) : inTg || login ? (
               <button className="btn" onClick={() => void buy()} aria-disabled={!!busy}>
                 {was && <s className="wardrobe-was">{was}</s>}

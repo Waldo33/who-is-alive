@@ -43,6 +43,7 @@ export const SHOP_ITEMS: ShopItem[] = [
   // «Новогодняя премьера» (решение владельца 28.11.2026: награды по пути — только свои, не из магазина)
   { id: 'snow', stars: 0, effect: true, earn: true },
   { id: 'garland', stars: 0, effect: true, earn: true },
+  { id: 'snowman', stars: 0, earn: true },
 ];
 
 /** Эффекты стикеров — товары гардероба категории «Эффекты» (решение владельца 28.11.2026); порядок витрины — от дорогих к простым. */
@@ -248,9 +249,9 @@ export function earnedStickers(pid: string, rounds: EarnRound[], match: Pick<Mat
   return STICKER_LIST.filter((s) => (s.earn === 'theme' ? !!s.theme && themes.has(s.theme) : s.earn && ev.has(s.earn))).map((s) => s.id);
 }
 
-/** Скины гардероба — наборы, которые меняют самого актёра (сейчас один: Кот-банан). */
-export type SkinId = 'kotBanan';
-export const SKINS: readonly SkinId[] = ['kotBanan'];
+/** Скины гардероба — наборы, которые меняют самого актёра: Кот-банан (за звёзды), Снеговик (награда премьеры). */
+export type SkinId = 'kotBanan' | 'snowman';
+export const SKINS: readonly SkinId[] = ['kotBanan', 'snowman'];
 export const isSkin = (x: unknown): x is SkinId => SKINS.includes(x as SkinId);
 /**
  * Какой скин надет у игрока с этими покупками (`ShopUser.items`). Выбор в гардеробе — отметка `wear:<скин>`

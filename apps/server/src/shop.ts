@@ -16,7 +16,7 @@ import type { Logger } from './log';
 import type { ShopPayment, ShopUser, Store, TgLink } from './store';
 
 /** Вещи гардероба — награды «Новогодней премьеры» (не продаются, `earn` в каталоге). Скин на 60 — когда нарисован. */
-const PREMIERE_ITEMS: Partial<Record<MilestoneId, ShopItemId>> = { snow: 'snow', garland: 'garland' };
+const PREMIERE_ITEMS: Partial<Record<MilestoneId, ShopItemId>> = { snow: 'snow', garland: 'garland', skin: 'snowman' };
 
 /**
  * Гардероб (за флагом shop в клиенте): наборы за звёзды Telegram и личный стикерпак игрока.
@@ -1322,7 +1322,7 @@ export class Shop {
   /**
    * «Награды по пути» премьеры (premiere.ts › premiereMilestones, один раз на игрока; только свои, не из магазина):
    * 10 — стикер «Премьера!» в пак (без дневного лимита стикеров), 20 и 45 — эффекты «Снегопад» и «Гирлянда»
-   * (как подарок: «покупка» на 0 звёзд), 30 — значок «Премьера» для статуса, 60 — новогодний скин.
+   * (как подарок: «покупка» на 0 звёзд), 30 — значок «Премьера» для статуса, 60 — скин «Снеговик» (надевается сразу, как купленный).
    * В очереди игрока, как выдача стикеров за матч.
    */
   premiereReward(tgUser: number, id: MilestoneId): Promise<void> {
