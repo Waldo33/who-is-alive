@@ -310,20 +310,37 @@ export function extinguisherFrame(frame: number, o: ExOpts = {}): HTMLCanvasElem
   return c;
 }
 
-/** Язык пламени (витрина и стикеры): ширина `w` у основания, высота `h`; пояса от красного края к жёлтой сердцевине. */
-export function flame(g: Ctx, cx: number, base: number, w: number, h: number): void {
-  const bands: [number, string][] = [[1, PAL.red], [0.78, PAL.orange], [0.55, PAL.amber], [0.3, PAL.yellow]];
-  for (const [kk, col] of bands) {
-    const hh = Math.round(h * kk);
-    const ww = w * kk + (kk < 1 ? 1 : 0);
-    g.fillStyle = col;
-    for (let y = 0; y < hh; y++) {
-      const hw = (ww / 2) * (1 - y / hh) ** 0.8;
-      const x0 = Math.round(cx - hw);
-      const x1 = Math.round(cx + hw);
-      if (x1 > x0) g.fillRect(x0, base - y, x1 - x0, 1);
-    }
-  }
+/**
+ * Язык пламени крупным пикселем (витрина и стикеры): r — край, o — середина, y — сердцевина; два кадра — дрожит.
+ * Клетка спрайта = пиксель костюма (на витрине ×4, в стикере ×2), чтобы огонь не был мельче героя.
+ */
+export const FIRE = {
+  small: [
+    ['.r...', '.rr.r', 'rorrr', 'royor', 'oyyyo'],
+    ['...r.', 'r.rr.', 'rrror', 'royor', 'oyyyo'],
+  ],
+  big: [
+    ['..r....', '..rr..r', '.rorr.r', '.roorrr', 'rrooyor', 'royyyor', 'royyyyr', 'oyyyyyo'],
+    ['....r..', 'r..rr..', 'r.rror.', 'rrroor.', 'royoorr', 'royyyor', 'ryyyyor', 'oyyyyyo'],
+  ],
+  tall: [
+    ['...r.....', '...rr....', '..rorr..r', '..roor.rr', '.rrooorr.', '.rooyoor.', 'rrooyyorr', 'rooyyyoor', 'royyyyyor', 'royyyyyor', 'oyyyyyyyo'],
+    ['.....r...', '....rr...', 'r..rror..', 'rr.roor..', '.rrooorr.', '.rooyoor.', 'rroyyoorr', 'rooyyyoor', 'royyyyyor', 'royyyyyor', 'oyyyyyyyo'],
+  ],
+} as const satisfies Record<string, readonly [readonly string[], readonly string[]]>;
+export type FireKind = keyof typeof FIRE;
+const FIRE_COL: Record<string, string> = { r: PAL.red, o: PAL.orange, y: PAL.yellow };
+
+/** Нарисовать язык пламени: левый край `x`, низ — `base`, кадр `ph` (чётный/нечётный), клетка `k` пикселей. */
+export function fire(g: Ctx, x: number, base: number, kind: FireKind, ph: number, k = 1): void {
+  const spr = FIRE[kind][ph % 2];
+  spr.forEach((row, y) =>
+    [...row].forEach((ch, dx) => {
+      if (ch === '.') return;
+      g.fillStyle = FIRE_COL[ch];
+      g.fillRect(x + dx * k, base - (spr.length - y) * k, k, k);
+    }),
+  );
 }
 
 /** Круг пикселями (без сглаживания). */
