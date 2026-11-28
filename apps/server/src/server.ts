@@ -1153,6 +1153,7 @@ export class GameServer {
         if (!this.ownMachine(st.ip)) this.roomMissRate.take(st.ip, this.now());
         return this.fail(peer, 'room_not_found', true, ws);
       }
+      room.setLobbyUi(userId, !!m.lobby);
       const err = room.join(userId, m.name, peer, { seat: !!m.seat });
       if (err) return this.fail(peer, err, true, ws);
       st.userId = userId;
@@ -1199,6 +1200,9 @@ export class GameServer {
       }
       case 'join':
         err = room.promote(uid, st.name);
+        break;
+      case 'lobby':
+        err = room.toLobby(uid);
         break;
       case 'leave':
         room.leave(uid);

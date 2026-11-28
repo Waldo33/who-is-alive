@@ -17,6 +17,8 @@ export interface ServerLinkOptions {
   clipPrefs?: () => { lang: 'ru' | 'en'; mild: boolean };
   /** Пришли посреди матча — занять место ИИ, если оно есть (сервер решает; иначе — зритель). */
   seat?: boolean;
+  /** Клиент показывает лобби по «Ещё раз» (`to_lobby`): сервер ждёт его «Готов». */
+  lobby?: boolean;
 }
 
 type Listener<T> = (v: T) => void;
@@ -47,6 +49,7 @@ export class ServerLink implements Transport {
   private errorHandlers = new Set<Listener<WireError>>();
   private endHandlers = new Set<Listener<'kicked' | 'closed' | WireError>>();
   private filmHandlers = new Set<Listener<WireFilm>>();
+  private lobbyHandlers = new Set<() => void>();
   /** Последнее известие о фильме матча (сбрасывает клиент, когда начинается новый матч). */
   film: WireFilm | null = null;
   /** Код загадки из фильма этого матча (`{t:'puzzle'}`); новый матч — снова null. */
@@ -88,7 +91,7 @@ export class ServerLink implements Transport {
     this.lastMsgAt = Date.now();
     ws.onopen = () => {
       this.lastMsgAt = Date.now();
-      this.raw({ t: 'hello', v: WIRE_VERSION, token: this.o.token, code: this.o.code, name: this.name, ...(this.o.clipPrefs ? { clip: this.o.clipPrefs() } : {}), ...(this.o.seat ? { seat: true } : {}) });
+      this.raw({ t: 'hello', v: WIRE_VERSION, token: this.o.token, code: this.o.code, name: this.name, ...(this.o.clipPrefs ? { clip: this.o.clipPrefs() } : {}), ...(this.o.seat ? { seat: true } : {}), ...(this.o.lobby ? { lobby: true } : {}) });
     };
     ws.onmessage = (e: MessageEvent) => {
       this.lastMsgAt = Date.now();
@@ -172,6 +175,9 @@ export class ServerLink implements Transport {
       case 'kicked':
       case 'closed':
         this.end(m.t);
+        return;
+      case 'to_lobby':
+        for (const h of this.lobbyHandlers) h();
         return;
       case 'hb':
         return;
@@ -350,6 +356,22 @@ export class ServerLink implements Transport {
 
   start(): void {
     this.raw({ t: 'start' });
+  }
+
+  /**
+   * Режиссёр: «Ещё раз» с экрана конца матча — всю комнату в лобби. false — сервер этого не умеет
+   * (старый экземпляр): тогда как раньше, намерение rematch.
+   */
+  toLobby(): boolean {
+    if (!this.caps.includes('lobby') || !this.ws || this.ws.readyState !== 1) return false;
+    this.raw({ t: 'lobby' });
+    return true;
+  }
+
+  /** Комната ушла в лобби по «Ещё раз» режиссёра. */
+  onToLobby(h: () => void): () => void {
+    this.lobbyHandlers.add(h);
+    return () => this.lobbyHandlers.delete(h);
   }
 
   /** Зритель: матч кончился — занять место в комнате. */

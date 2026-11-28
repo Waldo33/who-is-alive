@@ -27,6 +27,7 @@ import { Room, SPECTATE_DELAY_MS } from '@/net/room';
 import { GAME_API } from '@/lib/env';
 import { serverClipFile } from '@/lib/clips';
 import type { RemoteSession } from '@kto/net';
+import { LOBBY_WAIT_MS } from '@kto/net';
 import type { Audio as GameAudio, RoundMusic } from '@/game/audio';
 import type { RunningGame } from '@/game/boot';
 import type { RoomSettings, RoomState } from '@/net/room';
@@ -378,7 +379,17 @@ export function Lobby({
   }, [alone]);
   // «Мотор!» — только когда все подключённые игроки нажали «Готов» (режиссёр — не в счёт); сервер проверяет так же
   const allReady = online.every((m) => m.userId === state.hostId || m.ready);
-  const canStart = isHost && enough && allReady;
+  // лобби после «Ещё раз»: ждём «Готов» (люди забирают награды), но через минуту можно и без молчащих
+  const waitUntil = state.waitUntil;
+  const [clock, setClock] = useState(() => Date.now());
+  useEffect(() => {
+    if (!waitUntil || allReady) return;
+    setClock(Date.now());
+    const id = setInterval(() => setClock(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [waitUntil, allReady]);
+  const waitLeft = waitUntil ? Math.min(LOBBY_WAIT_MS / 1000, Math.max(0, Math.ceil((waitUntil - clock) / 1000))) : null;
+  const canStart = isHost && enough && (allReady || waitLeft === 0);
   // язык отправителя в ссылке — для превью в мессенджере (t меняется вместе с языком)
   // в Telegram ссылка и QR — на бота (inviteLink): друг откроет игру сразу в Telegram, в эту комнату
   const url = useMemo(() => (typeof window === 'undefined' ? '' : inviteLink(withLang(`${window.location.origin}/r/${state.code}`, 'invite'))), [state.code, t]);
@@ -567,7 +578,11 @@ export function Lobby({
               }}>
               {t.lobby.start}
             </button>
-            {!allReady ? <p className="muted">{t.lobby.waitReady}</p> : online.length === 1 && st.aiFill && <p className="muted">{t.lobby.soloHint}</p>}
+            {!allReady ? (
+              <p className="muted">{waitLeft === null ? t.lobby.waitReady : waitLeft > 0 ? fmt(t.lobby.waitReadyN, { n: waitLeft }) : t.lobby.startAnyway}</p>
+            ) : (
+              online.length === 1 && st.aiFill && <p className="muted">{t.lobby.soloHint}</p>
+            )}
             </>
           )
         ) : (
@@ -578,7 +593,7 @@ export function Lobby({
               }}>
               {me?.ready ? `✓ ${t.lobby.ready}` : t.lobby.imReady}
             </button>
-            {me?.ready && <p className="muted">{t.lobby.waitHost}</p>}
+            {me?.ready ? <p className="muted">{t.lobby.waitHost}</p> : waitUntil && <p className="muted">{t.lobby.againHint}</p>}
           </>
         )}
       </div>

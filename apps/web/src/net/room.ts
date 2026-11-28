@@ -52,6 +52,11 @@ export interface RoomState {
   hostId: string;
   members: Member[];
   settings: RoomSettings;
+  /**
+   * Лобби после «Ещё раз»: с какого момента (Date.now) режиссёр может начать, не дожидаясь «Готов».
+   * Нет — обычное лобби.
+   */
+  waitUntil?: number;
 }
 
 export class Room {
@@ -129,8 +134,10 @@ export class Room {
     this.set({ selfId: user.userId });
     // язык и «без крови» — серверу для клипа выбывшего: он смонтирует его сразу после удара, до нажатия
     const clipPrefs = () => ({ lang: detectLang(), mild: mildOn() });
-    const link = new ServerLink({ url: info.wsUrl, token: user.token, selfId: user.userId, code: this.state.code, name, clipPrefs, seat: true });
+    const link = new ServerLink({ url: info.wsUrl, token: user.token, selfId: user.userId, code: this.state.code, name, clipPrefs, seat: true, lobby: true });
     this.link = link;
+    // режиссёр нажал «Ещё раз»: экран конца матча — в лобби (досмотреть клип или фильм — сначала их)
+    link.onToLobby(() => this.backToLobby());
     link.onRoom((r) => this.onRoom(r));
     // аварийный выключатель видео: сервер сказал — кнопки клипа и фильма прячутся сразу
     link.onFlags((f) => setVideoOff(!f.video));
@@ -174,6 +181,7 @@ export class Room {
 
   private applyRoom(r: WireRoom): void {
     this.set({
+      waitUntil: typeof r.wait === 'number' ? Date.now() + r.wait : undefined,
       code: r.code,
       hostId: r.directorId,
       settings: { ...DEFAULT_SETTINGS, ...r.settings },
@@ -279,9 +287,33 @@ export class Room {
 
   // ───────────── действия ─────────────
 
-  /** Режиссёр жмёт «Ещё дубль»: новый ли состав, решает сервер — здесь всегда обычный путь. */
+  /**
+   * Режиссёр жмёт «Ещё раз»: сервер умеет — вся комната уходит в лобби (true: намерение rematch не шлём);
+   * старый сервер — false, как раньше: новый ли состав, решает он сам.
+   */
   rematchWithNewcomers(): boolean {
-    return false;
+    return this.link?.toLobby() ?? false;
+  }
+
+  private lobbyTimer: ReturnType<typeof setInterval> | null = null;
+
+  /** Комната ушла в лобби: закрыть игру. Открыт клип или фильм — дождаться, пока его закроют. */
+  private backToLobby(): void {
+    if (this.lobbyTimer) clearInterval(this.lobbyTimer);
+    this.lobbyTimer = null;
+    if (this.state.status !== 'game' || this.link?.spectator) return;
+    const go = () => {
+      if (this.lobbyTimer) clearInterval(this.lobbyTimer);
+      this.lobbyTimer = null;
+      // за это время мог начаться новый матч — тогда уже не в лобби
+      if (this.state.status !== 'game' || this.session?.phase !== 'match_end') return;
+      this.myReady = false;
+      this.dropSession();
+      this.set({ status: 'lobby' });
+    };
+    const busy = () => typeof document !== 'undefined' && !!document.querySelector('.clip-overlay');
+    if (!busy()) return go();
+    this.lobbyTimer = setInterval(() => !busy() && go(), 500);
   }
 
   /** Режиссёр: начать матч с теми, кто сейчас в комнате. */
@@ -324,6 +356,7 @@ export class Room {
     this.left = true;
     if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', this.onVisible);
     if (this.retryTimer) clearTimeout(this.retryTimer);
+    if (this.lobbyTimer) clearInterval(this.lobbyTimer);
     this.stopWatching();
     await this.link?.close();
     this.link = null;

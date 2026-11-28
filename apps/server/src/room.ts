@@ -1,6 +1,6 @@
 import { DICTS, DIRECTOR_HUMANS, slotHits, TICK_MS, fmt, earnedRewards, earnedStickers, recordRound, renamePid, seasonLeadTheme, premiereFacts } from '@kto/game-core';
 import type { EffectId, GameConfig, PlayerInfo, PremiereFacts, SkinId } from '@kto/game-core';
-import { DEFAULT_WIRE_SETTINGS, HostSession } from '@kto/net';
+import { DEFAULT_WIRE_SETTINGS, HostSession, LOBBY_WAIT_MS } from '@kto/net';
 import type { Channel, PresenceMember, RoomMsg, ServerMsg, Transport, WireError, WireRoom, WireRoomSettings } from '@kto/net';
 import type { Logger } from './log';
 import type { FilmDone, FilmService } from './film';
@@ -138,6 +138,8 @@ export interface RoomSnapshot {
   emptyMs?: number;
   /** Метка приглашения из Telegram: по той же карточке после переезда — в эту же комнату. */
   invite?: string;
+  /** Лобби по «Ещё раз»: сколько мс назад нажали (сосед продолжает ждать «Готов»). Старые версии не шлют. */
+  waitAgo?: number;
   /** Матч уже был (карточку в чате держит фильм, а не сбор). */
   played?: boolean;
   /** Комната уже засчитана режиссёру для значка «Режиссёр». */
@@ -343,6 +345,7 @@ export class Room {
       for (const id of snap.spectators) this.expectSpectators.add(id);
       this.played = snap.played === true;
       this.directorCounted = snap.directorCounted === true;
+      if (typeof snap.waitAgo === 'number' && snap.waitAgo >= 0) this.waitFrom = o.now() - Math.min(snap.waitAgo, LOBBY_WAIT_MS);
       return;
     }
     // создатель занимает место и цвет 0 сразу (как create_room), подключится следом
@@ -358,6 +361,25 @@ export class Room {
   }
 
   // ───────────── вход и выход ─────────────
+
+  /** Игроки, чей клиент показывает лобби по «Ещё раз» (hello.lobby): только их «Готов» и ждём. */
+  private lobbyUi = new Set<string>();
+  /**
+   * Режиссёр нажал «Ещё раз» — комната в лобби, ждём «Готов» (успеть забрать награды); 0 — обычное лобби.
+   * Через LOBBY_WAIT_MS режиссёр начинает и без молчащих.
+   */
+  private waitFrom = 0;
+
+  /** Клиент сказал в hello, умеет ли он лобби по «Ещё раз» (до join: зритель займёт место позже). */
+  setLobbyUi(userId: string, on: boolean): void {
+    if (on) this.lobbyUi.add(userId);
+    else this.lobbyUi.delete(userId);
+  }
+
+  /** Что умеет этот сервер сверх базового протокола — в welcome. */
+  private caps(): string[] {
+    return [...(this.o.film && this.videoOn() ? ['clip'] : []), 'lobby'];
+  }
 
   /** Зрители, чей клиент умеет занять место ИИ посреди матча (hello.seat). */
   private seatable = new Map<string, string>();
@@ -427,7 +449,7 @@ export class Room {
       this.members.set(userId, m);
     }
     this.lastActive = now;
-    this.sendTo(userId, { t: 'welcome', selfId: userId, room: this.view(), ...(this.o.film && (this.o.videoOn?.() ?? true) ? { caps: ['clip'] } : {}) });
+    this.sendTo(userId, { t: 'welcome', selfId: userId, room: this.view(), caps: this.caps() });
     this.broadcastRoom();
     return null;
   }
@@ -463,7 +485,7 @@ export class Room {
     if (!this.members.has(this.directorId)) this.passDirector();
     this.lastActive = now;
     this.log('info', 'seat_taken', { room: this.code, ai: seat.startsWith('ai-') });
-    this.sendTo(userId, { t: 'welcome', selfId: userId, room: this.view(), ...(this.o.film && this.videoOn() ? { caps: ['clip'] } : {}) });
+    this.sendTo(userId, { t: 'welcome', selfId: userId, room: this.view(), caps: this.caps() });
     this.broadcastRoom();
     return true;
   }
@@ -595,6 +617,26 @@ export class Room {
     this.broadcastRoom();
   }
 
+  /**
+   * «Ещё раз» режиссёра на экране конца матча: всех — в лобби, «Готов» заново. Новый матч — обычным
+   * «Мотор!»: когда все готовы или через LOBBY_WAIT_MS без молчащих.
+   */
+  toLobby(userId: string): WireError | null {
+    if (userId !== this.directorId) return 'not_director';
+    if (this.status !== 'lobby' || !this.played || this.waitFrom || (this.runner && this.runner.host.phase !== 'match_end')) return 'not_now';
+    this.waitFrom = this.now();
+    for (const m of this.members.values()) m.ready = false;
+    this.lastActive = this.waitFrom;
+    this.broadcastText(JSON.stringify({ t: 'to_lobby' } satisfies ServerMsg));
+    this.broadcastRoom();
+    return null;
+  }
+
+  /** Кого ждём перед стартом: подключённые, кроме режиссёра, без «Готов» (после «Ещё раз» — только с лобби на экране). */
+  private notReady(): Member[] {
+    return this.onlineMembers().filter((m) => m.userId !== this.directorId && !m.ready && (!this.waitFrom || this.lobbyUi.has(m.userId)));
+  }
+
   rename(userId: string, name: string): void {
     const m = this.members.get(userId);
     if (!m) return;
@@ -636,9 +678,12 @@ export class Room {
     if (this.status === 'playing' && this.runner?.host.phase !== 'match_end') return 'not_now';
     const humans: PlayerInfo[] = this.onlineMembers().map((m) => ({ pid: m.userId, name: m.name, color: m.color, ...lookOf(m) }));
     if (humans.length < this.minHumans()) return 'not_enough_players';
-    // из лобби — только когда все подключённые нажали «Готов»; «Ещё дубль» с экрана итогов — без этого
-    const rematch = this.runner?.host.phase === 'match_end';
-    if (!rematch && this.onlineMembers().some((m) => m.userId !== this.directorId && !m.ready)) return 'not_ready';
+    // из лобби — только когда все подключённые нажали «Готов»; «Ещё дубль» с экрана итогов (старый клиент) — без этого;
+    // после «Ещё раз» в лобби — ждём «Готов», но не дольше LOBBY_WAIT_MS
+    const rematch = this.runner?.host.phase === 'match_end' && !this.waitFrom;
+    const waitOver = !!this.waitFrom && this.now() - this.waitFrom >= LOBBY_WAIT_MS;
+    if (!rematch && !waitOver && this.notReady().length) return 'not_ready';
+    this.waitFrom = 0;
     const players = [...humans, ...this.aiFill(humans)];
     const cfg: Partial<GameConfig> = {
       roundSec: this.settings.roundSec,
@@ -771,6 +816,11 @@ export class Room {
     if (!r) {
       // комната переехала с экрана конца матча (матча здесь нет): «Ещё дубль» — новый матч
       if (msg?.t === 'i' && msg.i?.k === 'rematch' && userId === this.directorId) this.start(userId);
+      return;
+    }
+    // комната уже в лобби по «Ещё раз»: «Ещё дубль» со старого экрана (режиссёр сменился) — обычный старт
+    if (this.waitFrom && msg?.t === 'i' && msg.i?.k === 'rematch') {
+      if (userId === this.directorId) this.start(userId);
       return;
     }
     if (msg?.t === 'i' && msg.i?.k === 'rematch' && userId === this.directorId && r.host.phase === 'match_end') {
@@ -910,7 +960,9 @@ export class Room {
       settings: this.settings,
       members: [...this.members.values()]
         .sort((a, b) => a.joinedAt - b.joinedAt)
-        .map((m) => ({ userId: m.userId, name: m.name, color: m.color, joinedAt: m.joinedAt, online: !!m.peer, ready: m.ready, ...lookOf(m) })),
+        // после «Ещё раз» старый клиент лобби не видит — его «Готов» не ждём, и на экране он готов
+        .map((m) => ({ userId: m.userId, name: m.name, color: m.color, joinedAt: m.joinedAt, online: !!m.peer, ready: m.ready || (!!this.waitFrom && !this.lobbyUi.has(m.userId)), ...lookOf(m) })),
+      ...(this.waitFrom ? { wait: Math.max(0, LOBBY_WAIT_MS - (this.now() - this.waitFrom)) } : {}),
     };
   }
 
@@ -984,6 +1036,7 @@ export class Room {
       ...(this.invite ? { invite: this.invite } : {}),
       ...(this.played ? { played: true } : {}),
       ...(this.directorCounted ? { directorCounted: true } : {}),
+      ...(this.waitFrom ? { waitAgo: this.now() - this.waitFrom } : {}),
     };
   }
 

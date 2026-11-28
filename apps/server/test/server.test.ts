@@ -40,8 +40,8 @@ async function create(http: string, token: string, body: object = { name: 'Ре�
   return (await r.json()) as { code: string; wsUrl: string };
 }
 
-function link(ws: string, u: { userId: string; token: string }, code: string, name: string): ServerLink {
-  const l = new ServerLink({ url: ws, token: u.token, selfId: u.userId, code, name, silenceMs: 60_000 });
+function link(ws: string, u: { userId: string; token: string }, code: string, name: string, opts: { lobby?: boolean } = {}): ServerLink {
+  const l = new ServerLink({ url: ws, token: u.token, selfId: u.userId, code, name, silenceMs: 60_000, ...opts });
   links.push(l);
   return l;
 }
@@ -494,6 +494,35 @@ describe('игровой сервер: матч', () => {
     expect(s2.players.map((p) => p.pid).sort()).toEqual([a.userId, b.userId, c.userId].sort());
   }, 90_000);
 
+  it('«Ещё раз» по WebSocket: все в лобби, «Готов» заново, потом новый матч', async () => {
+    const { http, ws, srv } = await boot(40);
+    const [a, b] = await Promise.all([anon(http), anon(http)]);
+    const { code } = await create(http, a.token, { name: 'A', settings: { roundSec: 60, maxRounds: 3, kidsMode: false, aiFill: false } });
+    const la = link(ws, a, code, 'A', { lobby: true });
+    const lb = link(ws, b, code, 'B', { lobby: true });
+    await la.connect();
+    await lb.connect();
+    expect(la.caps).toContain('lobby');
+    let toLobby = 0;
+    lb.onToLobby(() => toLobby++);
+    const errs: string[] = [];
+    la.onError((e) => errs.push(e));
+    await readyUp(la, [lb]);
+    la.start();
+    const room = srv.rooms.get(code)!;
+    await until(() => room.runner?.host.phase === 'match_end', 60_000, 'конец матча');
+    const first = room.runner;
+    expect(la.toLobby()).toBe(true);
+    await until(() => toLobby === 1, 3000, 'в лобби');
+    await until(() => typeof lb.room?.wait === 'number' && !lb.room.members.find((m) => m.userId === b.userId)?.ready, 3000, '«Готов» сброшен');
+    la.start();
+    await until(() => errs.includes('not_ready'), 3000, 'ждём «Готов»');
+    lb.setReady(true);
+    await until(() => !!la.room?.members.find((m) => m.userId === b.userId)?.ready, 3000, 'b готов');
+    la.start();
+    await until(() => room.runner !== first && room.status === 'playing', 3000, 'новый матч');
+  }, 90_000);
+
   it('опоздавший смотрит матч зрителем (только общий канал), после матча занимает место', async () => {
     const { http, ws, srv } = await boot(40);
     const [a, b, c] = await Promise.all([anon(http), anon(http), anon(http)]);
@@ -610,7 +639,7 @@ describe('игровой сервер: клип выбывшего', () => {
       const [la, lb] = [link(ws, a, code, 'A'), link(ws, b, code, 'B')];
       await la.connect();
       await lb.connect();
-      expect(lb.caps).toEqual(['clip']);
+      expect(lb.caps).toEqual(['clip', 'lobby']);
       await readyUp(la, [lb]);
       la.start();
       const room = srv.rooms.get(code)!;
@@ -639,13 +668,13 @@ describe('игровой сервер: клип выбывшего', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-    // сервер без монтажа: caps нет — телефон пишет сам, не спрашивая
+    // сервер без монтажа: caps без clip — телефон пишет сам, не спрашивая
     const { http, ws } = await boot();
     const u = await anon(http);
     const { code } = await create(http, u.token);
     const l = link(ws, u, code, 'U');
     await l.connect();
-    expect(l.caps).toEqual([]);
+    expect(l.caps).toEqual(['lobby']);
     expect(await l.deathClip(1, 'ru', false)).toBeNull();
   }, 120_000);
 });

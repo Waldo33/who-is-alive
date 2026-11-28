@@ -9,6 +9,9 @@ import { z } from 'zod';
 /** Версия протокола: сервер отвечает `bad_version`, если клиент старше — клиент перезагружается. */
 export const WIRE_VERSION = 1;
 
+/** Сколько ждём «Готов» после «Ещё раз», мс: дальше режиссёр начинает без молчащих. */
+export const LOBBY_WAIT_MS = 60_000;
+
 /** Максимальный размер сообщения клиента, байт. */
 export const WIRE_MAX_BYTES = 4096;
 
@@ -46,6 +49,8 @@ export const ClientMsg = z.discriminatedUnion('t', [
     clip: z.object({ lang: z.enum(['ru', 'en']), mild: z.boolean() }).optional(),
     /** Клиент умеет войти в идущий матч на место ИИ (иначе — только зрителем). Старые клиенты не шлют. */
     seat: z.boolean().optional(),
+    /** Клиент умеет уйти в лобби по «Ещё раз» (`to_lobby`). Старые клиенты не шлют — их «Готов» не ждём. */
+    lobby: z.boolean().optional(),
   }),
   z.object({ t: z.literal('ready'), on: z.boolean() }),
   z.object({ t: z.literal('rename'), name: Name }),
@@ -64,6 +69,11 @@ export const ClientMsg = z.discriminatedUnion('t', [
    * n — номер запроса (вернётся в ответе), round — дубль; кого подсветить, сервер решает сам.
    */
   z.object({ t: z.literal('clip'), n: z.number().int(), round: z.number().int(), lang: z.enum(['ru', 'en']), mild: z.boolean() }),
+  /**
+   * Режиссёр на экране конца матча жмёт «Ещё раз»: вся комната — в лобби, «Готов» заново (успеть забрать
+   * награды). Шлём, только если в welcome есть caps 'lobby'; иначе — как раньше, намерение rematch.
+   */
+  z.object({ t: z.literal('lobby') }),
 ]);
 export type ClientMsg = z.infer<typeof ClientMsg>;
 
@@ -87,6 +97,11 @@ export interface WireRoom {
   directorId: string;
   settings: WireRoomSettings;
   members: WireMember[];
+  /**
+   * Комната вернулась в лобби по «Ещё раз»: через сколько мс режиссёр может начать, не дожидаясь «Готов»
+   * (0 — уже может). Нет поля — обычное лобби. Старые серверы не шлют.
+   */
+  wait?: number;
 }
 
 export type WireError =
@@ -112,6 +127,8 @@ export type ServerMsg =
   | { t: 'room'; room: WireRoom }
   | { t: 'error'; code: WireError; fatal?: boolean }
   | { t: 'kicked' }
+  /** Режиссёр нажал «Ещё раз» (`lobby`): закрыть экран конца матча и показать лобби. Старые клиенты пропускают. */
+  | { t: 'to_lobby' }
   | { t: 'closed' }
   /** Игра: ch = 'room' — всем, 'private' — лично тебе. */
   | { t: 'g'; ch: 'room' | 'private'; m: unknown }

@@ -397,7 +397,7 @@ describe('клип выбывшего на сервере (комната)', () 
     room.join('a', 'A', pa);
     room.join('b', 'B', pb);
     const w = pa.got.find((m) => m.t === 'welcome');
-    expect(w?.t === 'welcome' && w.caps).toEqual(['clip']);
+    expect(w?.t === 'welcome' && w.caps).toEqual(['clip', 'lobby']);
     room.clip('a', { n: 1, round: 1, lang: 'ru', mild: false });
     expect(pa.got.at(-1)).toEqual({ t: 'clip', n: 1, state: 'failed' });
     room.setReady('b', true);
@@ -408,11 +408,83 @@ describe('клип выбывшего на сервере (комната)', () 
     expect(pa.got.at(-1)).toEqual({ t: 'clip', n: 2, state: 'failed' });
     // никого не выбили — до монтажа дело не дошло
     expect(asked.length).toBe(0);
-    // без монтажа на сервере caps нет: старый путь
+    // без монтажа на сервере caps без clip: старый путь
     const plain = makeRoom().room;
     const pc = fakePeer();
     plain.join('c', 'C', pc);
     const w2 = pc.got.find((m) => m.t === 'welcome');
-    expect(w2?.t === 'welcome' && w2.caps).toBeUndefined();
+    expect(w2?.t === 'welcome' && w2.caps).toEqual(['lobby']);
+  });
+
+  it('«Ещё раз» → лобби: «Готов» заново, старые клиенты не ждём, через минуту можно без молчащих', () => {
+    let now = 1_000_000;
+    const room = new Room({ code: 'LOBY', directorId: 'a', directorName: 'A', settings: { roundSec: 60, maxRounds: 3, kidsMode: false, aiFill: false }, lang: 'ru', now: () => now, log: silentLogger, speed: 50 });
+    const [pa, pb, pc] = [fakePeer(), fakePeer(), fakePeer()];
+    for (const u of ['a', 'b']) room.setLobbyUi(u, true);
+    room.join('a', 'A', pa);
+    room.join('b', 'B', pb);
+    // c — старый клиент: лобби по «Ещё раз» не покажет
+    room.join('c', 'C', pc);
+    room.setReady('b', true);
+    room.setReady('c', true);
+    // до матча «Ещё раз» не к месту
+    expect(room.toLobby('a')).toBe('not_now');
+    expect(room.start('a')).toBeNull();
+    const first = room.runner;
+    for (let i = 0; i < 40000 && room.runner?.host.phase !== 'match_end'; i++) {
+      now += 50;
+      room.pump();
+    }
+    expect(room.runner!.host.phase).toBe('match_end');
+    expect(room.status).toBe('lobby');
+    // не режиссёр — отказ
+    expect(room.toLobby('b')).toBe('not_director');
+    expect(room.toLobby('a')).toBeNull();
+    expect(pb.got.some((m) => m.t === 'to_lobby')).toBe(true);
+    expect(room.members.get('b')!.ready).toBe(false);
+    const last = pb.got.filter((m) => m.t === 'room').at(-1);
+    expect(last?.t === 'room' && last.room.wait).toBe(60_000);
+    // старый клиент на экране готов (его не ждём), новый — нет
+    expect(last?.t === 'room' && last.room.members.find((m) => m.userId === 'c')?.ready).toBe(true);
+    expect(last?.t === 'room' && last.room.members.find((m) => m.userId === 'b')?.ready).toBe(false);
+    // второй раз — не к месту; «Мотор!» без «Готов» — нельзя
+    expect(room.toLobby('a')).toBe('not_now');
+    expect(room.start('a')).toBe('not_ready');
+    // «Ещё дубль» со старого экрана не перезапускает матч в обход «Готов»
+    room.game('a', { t: 'i', i: { k: 'rematch' } });
+    room.pump();
+    expect(room.runner).toBe(first);
+    expect(room.status).toBe('lobby');
+    // переезд на соседа помнит ожидание
+    expect(room.snapshot().waitAgo).toBe(0);
+    // минута прошла — можно без молчащих
+    now += 60_000;
+    expect(room.start('a')).toBeNull();
+    expect(room.runner).not.toBe(first);
+    expect(room.status).toBe('playing');
+    const after = pb.got.filter((m) => m.t === 'room').at(-1);
+    expect(after?.t === 'room' && after.room.wait).toBeUndefined();
+    room.close('test');
+  });
+
+  it('«Ещё раз» → лобби: все нажали «Готов» — старт сразу', () => {
+    let now = 1_000_000;
+    const room = new Room({ code: 'LOBZ', directorId: 'a', directorName: 'A', settings: { roundSec: 60, maxRounds: 3, kidsMode: false, aiFill: false }, lang: 'ru', now: () => now, log: silentLogger, speed: 50 });
+    const [pa, pb] = [fakePeer(), fakePeer()];
+    room.setLobbyUi('b', true);
+    room.join('a', 'A', pa);
+    room.join('b', 'B', pb);
+    room.setReady('b', true);
+    expect(room.start('a')).toBeNull();
+    for (let i = 0; i < 40000 && room.runner?.host.phase !== 'match_end'; i++) {
+      now += 50;
+      room.pump();
+    }
+    expect(room.toLobby('a')).toBeNull();
+    now += 5000;
+    room.setReady('b', true);
+    expect(room.start('a')).toBeNull();
+    expect(room.status).toBe('playing');
+    room.close('test');
   });
 });
