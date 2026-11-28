@@ -556,42 +556,43 @@ function build(): void {
     note(fx, 40, 16 - ((t + 4) % 8), PAL.yellow);
   }, 2);
 
-  // «Угроза»: гусь вразвалку идёт с кухонным ножом в клюве, брови домиком вниз, по лезвию бежит блик
+  // «Угроза»: крупный план — гусь с большим кухонным ножом поперёк клюва, взгляд исподлобья, по лезвию бежит блик
   add('knife', (l) => {
     const { t, ink, fx } = l;
-    const stop = t >= 12;
-    const sway = stop ? 0 : [0, 1, 0, -1][Math.floor(t / 2) % 4];
-    const h = cr('goose', stop ? F.D : F.D + 1 + (Math.floor(t / 2) % 2) * 2);
+    // сетка ×3: голова и грудь гуся (низ уходит за край кадра)
+    const near = t < 6 ? 2 - Math.floor(t / 3) : 0;
+    const h = cr('goose', F.D);
     const g = h.getContext('2d') as Ctx;
-    // взгляд исподлобья: глаза-щёлки «\ /» с тяжёлыми веками
+    // тяжёлые веки: глаза-щёлки «\ /»
     P(g, 6, 8, PAL.ink, 2, 1);
     P(g, 10, 8, PAL.ink, 2, 1);
-    const gx = FX + sway;
-    const gy = FY + (stop ? 1 : Math.floor(t / 4) % 2);
+    const gx = 7;
+    const gy = -1 + near;
     ink.drawImage(h, gx, gy);
-    // нож поперёк клюва: тёмная рукоять с заклёпками торчит слева, лезвие — вправо, кончик чуть вверх
-    const kx = gx + 1;
-    const ky = gy + 12;
-    P(ink, kx, ky, PAL.night, 5, 2);
-    P(ink, kx + 1, ky, PAL.mist, 1, 1);
-    P(ink, kx + 3, ky, PAL.mist, 1, 1);
-    P(ink, kx + 5, ky - 1, PAL.steel, 1, 4);
-    // лезвие сине-стальное, чтобы не сливалось с белым гусем: тёмный обух, голубая середина, стальная кромка
-    P(ink, kx + 6, ky - 1, PAL.navy, 10, 1);
-    P(ink, kx + 6, ky, PAL.cyan, 10, 1);
-    P(ink, kx + 6, ky + 1, PAL.steel, 9, 1);
-    P(ink, kx + 16, ky - 1, PAL.navy, 2, 1);
-    P(ink, kx + 16, ky, PAL.cyan, 1, 1);
-    P(ink, kx + 18, ky - 2, PAL.blue, 1, 1);
-    // клюв поверх ножа — зажал
-    P(ink, gx + 6, gy + 11, PAL.orange, 7, 1);
-    P(ink, gx + 7, gy + 12, PAL.clay, 5, 1);
-    // блик бежит по лезвию, на кончике — вспышка
-    const gl = (t * 3) % 18;
-    if (gl < 11) P(fx, kx + 6 + gl, ky, PAL.white, 2, 1);
-    if (stop && t % 4 < 2) spark(fx, kx + 18, ky - 3, PAL.white);
-    if (stop && t % 6 < 4) l.text.push({ s: '!', x: 20, y: 4, col: PAL.red, size: 2 });
-  }, 2);
+    const by = gy + 11;
+    // рукоять: чёрная, две заклёпки, торчит слева из клюва
+    P(ink, gx - 4, by, PAL.night, 9, 2);
+    P(ink, gx - 4, by - 1, PAL.night, 1, 1);
+    P(ink, gx - 2, by, PAL.mist, 1, 1);
+    P(ink, gx + 1, by, PAL.mist, 1, 1);
+    // лезвие: широкое у клюва, сужается к острию; тёмный обух сверху, голубая сталь, светлая кромка
+    const x0 = gx + 13;
+    for (let i = 0; i < 11; i++) {
+      const hh = i < 7 ? 3 : i < 10 ? 2 : 1;
+      P(ink, x0 + i, by - 1, PAL.navy, 1, 1);
+      P(ink, x0 + i, by, PAL.cyan, 1, Math.max(1, hh - 1));
+      if (hh === 3) P(ink, x0 + i, by + 1, PAL.white, 1, 1);
+    }
+    P(ink, x0 - 1, by - 1, PAL.steel, 1, 4);
+    // клюв поверх — зажал
+    P(ink, gx + 5, by, PAL.orange, 8, 1);
+    P(ink, gx + 6, by + 1, PAL.clay, 6, 1);
+    // блик бежит по лезвию, на острие — вспышка
+    const gl = (t * 2) % 16;
+    if (gl < 10) P(fx, x0 + gl, by, PAL.white, 2, 1);
+    if (gl >= 10 && gl < 13) spark(fx, x0 + 11, by - 2, PAL.white);
+    if (t >= 8 && t % 6 < 4) l.text.push({ s: '!', x: 8, y: 6, col: PAL.red, size: 2 });
+  }, 3);
 
   // «Га!»: крылья в стороны, клюв раскрыт, волны крика
   add('honk', (l) => {
@@ -651,40 +652,44 @@ function build(): void {
 
   // «Грызу»: грызёт карандаш, тот укорачивается, летят щепки
   add('gnaw', (l) => {
-    // берёзовую ветку обгрызает, как кукурузу: ветка едет влево, за зубами остаётся светлая обглоданная палочка
+    // «Грызу»: крупный план — бобр вгрызается в бревно, выемка «огрызком» растёт, летят щепки
     const { t, ink, fx } = l;
     const sh = t % 2;
-    ink.drawImage(cr('beaver', F.D), FX, FY + sh);
-    const mouth = FX + 9;
-    const off = Math.min(9, Math.floor(t * 0.6));
-    const x0 = FX - 5 - off;
-    const y0 = FY + 18 + sh;
-    for (let x = x0; x < x0 + 26; x++) {
-      if (x >= mouth + 1) {
-        // обглодано: тонкая светлая сердцевина с зазубринами
-        P(ink, x, y0 + 1, PAL.sand, 1, 1);
-        if ((x - x0) % 3 === 0) P(ink, x, y0, PAL.sand, 1, 1);
-        else if ((x - x0) % 3 === 1) P(ink, x, y0 + 2, PAL.sand, 1, 1);
-      } else {
-        // берёзовая кора: белая, с тёмными чёрточками, серый низ — видна на буром бобре
-        P(ink, x, y0, PAL.white, 1, 1);
-        P(ink, x, y0 + 1, (x - x0) % 5 === 2 || (x - x0) % 7 === 5 ? PAL.ink : PAL.white, 1, 1);
-        P(ink, x, y0 + 2, PAL.mist, 1, 1);
-      }
+    const bx = 7;
+    const by = -4;
+    ink.drawImage(cr('beaver', F.D), bx, by + sh);
+    // бревно: кора с тёмными бороздами, справа — срез с годовыми кольцами
+    const ly = 16;
+    const mid = bx + 9;
+    const depth = Math.min(3, 1 + Math.floor(t / 5));
+    for (let x = 1; x < 26; x++) {
+      const dist = Math.abs(x - mid + 0.5);
+      const d = dist < 4 ? Math.max(0, depth - Math.floor(dist)) : 0;
+      const top = ly + d;
+      const bot = ly + 7 - d;
+      // кора тёмная, чтобы бревно не сливалось с бобром: светлый верх, бороздки
+      P(ink, x, top, PAL.umber, 1, bot - top);
+      P(ink, x, top, d ? PAL.sand : PAL.clay, 1, 1);
+      if (d) P(ink, x, bot - 1, PAL.sand, 1, 1);
+      else if (x % 3 === 0) P(ink, x, top + 2, PAL.night, 1, 3);
     }
-    // резцы поверх ветки — вгрызся
-    P(ink, mouth - 1, y0 - 1, PAL.white, 2, 3);
-    P(ink, mouth - 1, y0 + 2, PAL.mist, 2, 1);
-    // листик на конце ветки
-    P(ink, x0 - 1, y0 - 2, PAL.green, 2, 2);
-    P(ink, x0, y0 - 1, PAL.forest, 1, 1);
-    // щепки летят из-под зубов
-    for (let i = 0; i < 4; i++) {
-      const k = (t + i * 3) % 6;
+    // срез справа: годовые кольца
+    P(ink, 26, ly, PAL.tan, 4, 7);
+    P(ink, 25, ly + 1, PAL.tan, 1, 5);
+    P(ink, 30, ly + 1, PAL.tan, 1, 5);
+    P(ink, 26, ly + 1, PAL.sand, 4, 5);
+    P(ink, 27, ly + 2, PAL.clay, 2, 3);
+    P(ink, 27, ly + 3, PAL.sand, 2, 1);
+    // резцы вгрызаются в бревно сверху
+    P(ink, mid - 1, ly - 2 + sh, PAL.white, 2, 3);
+    P(ink, mid - 1, ly + 1 + sh, PAL.mist, 2, 1);
+    // щепки летят в стороны
+    for (let i = 0; i < 5; i++) {
+      const k = (t + i * 2) % 6;
       const side = i % 2 ? 1 : -1;
-      P(fx, mouth + side * (2 + k * 2), y0 - 2 - k + Math.floor((k * k) / 4), i < 2 ? PAL.tan : PAL.fawn, 2, 1);
+      P(fx, mid + side * (2 + k * 2), ly - 1 - k + Math.floor((k * k) / 3), i % 3 ? PAL.sand : PAL.tan, 2, 1);
     }
-  }, 2);
+  }, 3);
 
   // «Стройка»: в каске складывает брёвна в плотину
   add('build', (l) => {
@@ -1102,43 +1107,52 @@ function build(): void {
   });
 
   add('allIn', (l) => {
-    // «Ва-банк!»: за покерным столом двигает вперёд все фишки — три стопки, пот на лбу, верхние фишки сыплются
+    // «Ва-банк!» (сетка ×2): за покерным столом двигает на зрителя все фишки — три высокие стопки, пот на лбу
     const { t, ink, fx } = l;
-    const push = Math.min(5, Math.max(0, t - 5));
-    const lean = t >= 5 && t < 11 ? 1 : 0;
-    man(ink, cas, own(CAS, M.hold), OX + lean, OY);
-    // стол: деревянный борт, сукно со светлой кромкой
-    P(ink, 0, OY + 13, PAL.umber, 32, 1);
-    P(ink, 0, OY + 14, PAL.green, 32, 1);
-    P(ink, 0, OY + 15, PAL.forest, 32, 3);
-    // фишки: сплошные стопки; ребро — цвет фишки, насечки — его светлый оттенок через ряд, верх — светлый с точкой
-    const stack = (x: number, n: number, col: string, top: string) => {
-      for (let i = 0; i < n; i++) {
-        const y = OY + 14 - i;
-        P(ink, x, y, col, 4, 1);
-        P(ink, x + (i % 2 ? 0 : 2), y, top, 2, 1);
-      }
-      P(ink, x, OY + 13 - n, top, 4, 1);
-      P(ink, x + 1, OY + 13 - n, PAL.white, 2, 1);
+    const push = Math.min(4, Math.max(0, Math.floor((t - 4) / 2)));
+    man(ink, cas, own(CAS, M.hold), 18, 4 + (push ? 1 : 0));
+    // стол: тёмный деревянный борт, зелёное сукно
+    P(ink, 0, 19, PAL.umber, 48, 2);
+    P(ink, 0, 19, PAL.clay, 48, 1);
+    P(ink, 0, 21, PAL.green, 48, 1);
+    P(ink, 0, 22, PAL.forest, 48, 14);
+    // фишка — круглая, вид сверху-сбоку: ребро в цвет с белыми насечками, сверху овал с белым кантом
+    const chip = (x: number, y: number, col: string, dark: string) => {
+      P(ink, x, y, col, 7, 1);
+      P(ink, x, y + 1, dark, 7, 1);
+      P(ink, x + 1, y, PAL.white, 1, 1);
+      P(ink, x + 5, y, PAL.white, 1, 1);
+      P(ink, x + 3, y + 1, PAL.white, 1, 1);
     };
-    stack(OX - 1 + push, 4, PAL.red, PAL.coral);
-    stack(OX + 4 + push, 5, PAL.night, PAL.steel);
-    stack(OX + 9 + push, 3, PAL.blue, PAL.cyan);
-    // две карты рубашкой вверх у края стола
-    P(ink, 2, OY + 14, PAL.white, 4, 3);
-    P(ink, 3, OY + 15, PAL.red, 2, 1);
-    P(ink, 5, OY + 15, PAL.white, 4, 3);
-    P(ink, 6, OY + 16, PAL.red, 2, 1);
-    // верхние фишки слетают и катятся
-    if (t >= 11) {
-      const k = t - 11;
-      P(fx, OX + 13 + push + k, OY + 8 + Math.min(6, k * 2), PAL.coral, 2, 1);
-      P(fx, OX + 9 + push + k * 2, OY + 7 + Math.min(7, k * 3), PAL.white, 2, 1);
+    const top = (x: number, y: number, col: string) => {
+      P(ink, x + 1, y - 2, col, 5, 1);
+      P(ink, x, y - 1, col, 7, 1);
+      P(ink, x + 2, y - 2, PAL.white, 3, 1);
+      P(ink, x + 3, y - 1, PAL.white, 1, 1);
+    };
+    const stack = (x: number, n: number, col: string, dark: string, light: string) => {
+      const base = 30 + push;
+      for (let i = 0; i < n; i++) chip(x, base - i * 2, col, dark);
+      top(x, base - (n - 1) * 2, light);
+    };
+    stack(9, 5, PAL.red, PAL.wine, PAL.coral);
+    stack(20, 7, PAL.night, PAL.ink, PAL.steel);
+    stack(31, 4, PAL.blue, PAL.navy, PAL.cyan);
+    // две карты рубашкой вверх
+    P(ink, 1, 30, PAL.white, 6, 5);
+    P(ink, 2, 31, PAL.red, 4, 3);
+    P(ink, 40, 31, PAL.white, 6, 5);
+    P(ink, 41, 32, PAL.red, 4, 3);
+    // верхние фишки слетают со стопок
+    if (t >= 12) {
+      const k = t - 12;
+      P(fx, 27 + k * 2, 16 + Math.min(14, k * k), PAL.steel, 4, 1);
+      P(fx, 13 - k * 2, 20 + Math.min(10, k * k), PAL.coral, 4, 1);
     }
-    // пот со лба
-    if (t % 6 < 4) P(fx, OX + 1, OY + 2 + (t % 6), PAL.cyan, 1, 2);
-    if (t >= 12 && t % 2) for (const [dx, dy] of [[-2, 1], [12, -1], [15, 4]]) spark(fx, OX + push + dx, OY + 4 + dy, PAL.yellow);
-  });
+    // пот со лба и блеск
+    if (t % 6 < 4) P(fx, 19, 8 + (t % 6), PAL.cyan, 1, 2);
+    if (t >= 12 && t % 2) for (const [x, y] of [[6, 18], [40, 20], [24, 12]]) spark(fx, x, y, PAL.yellow);
+  }, 2);
 
   add('payday', (l) => {
     const { t, ink, fx } = l;
