@@ -353,6 +353,30 @@ describe('гардероб', () => {
     expect(u?.issued).toEqual(expect.arrayContaining(['hi', 'lure~vhs']));
   });
 
+  it('пак удалён, а getStickerSet его ещё отдаёт (кэш Telegram): дополнять нельзя — собирает новый под следующим именем', async () => {
+    const store = new MemoryStore();
+    await store.saveShopUser({ userId: 77, lang: 'ru', name: 'Аня', items: ['starter', 'pack', 'played'], pack: 'm77_by_be_nobody_bot', issued: ['hi'] });
+    const { bot, calls } = makeBot({
+      store,
+      // так было 29.11.2026: набор «жив» для getStickerSet, но addStickerToSet — STICKERSET_INVALID, имя занято
+      result: (m) => (m === 'getStickerSet' ? { stickers: [{ file_id: 'f0', emoji: '👋' }] } : undefined),
+      fail: (m) => {
+        const name = String(calls.at(-1)?.body.name ?? '');
+        if (name !== 'm77_by_be_nobody_bot') return null;
+        if (m === 'addStickerToSet') return 'Bad Request: STICKERSET_INVALID';
+        if (m === 'createNewStickerSet') return 'Bad Request: sticker set name is already occupied';
+        return null;
+      },
+    });
+    await bot.shop.issue(77);
+    expect(calls.filter((c) => c.method === 'createNewStickerSet').map((c) => c.body.name)).toEqual(['m77_2_by_be_nobody_bot']);
+    const u = await store.shopUser(77);
+    expect(u?.pack).toBe('m77_2_by_be_nobody_bot');
+    expect(u?.issued).toEqual(expect.arrayContaining(['hi', 'lure~vhs']));
+    const st = (await bot.handle('POST', '/shop', {}, { initData: initData(ANYA) })).body as { pack: string; error: string | null };
+    expect(st).toMatchObject({ pack: 'https://t.me/addstickers/m77_2_by_be_nobody_bot', error: null });
+  });
+
   it('бесплатный пак есть — купленный набор сразу добавляется в него; пак по внешней ссылке /start stickers', async () => {
     // пак в Telegram: приманка (🎁) уже не последняя — бот переставит её в конец
     const set = { stickers: [...['👋', '💃', '😵', '🤨'].map((e, i) => ({ file_id: `f${i}`, emoji: e })), { file_id: 'lure_id', emoji: '🎁' }, { file_id: 'f5', emoji: '😭' }, { file_id: 'f6', emoji: '🍌' }] };
