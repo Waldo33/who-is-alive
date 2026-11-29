@@ -255,8 +255,9 @@ export default function HomeClient() {
           </a>
         )}
       </div>
+      {/* после пробного дубля — обратно на главную, к «Играть» (не в матч с ботами: решение владельца 29.11.2026) */}
       {newbie && (
-        <Link className="link" href={`/learn?next=${encodeURIComponent('/sandbox?go')}`} onClick={() => track('learn_tap', { from: 'home' })}>
+        <Link className="link" href="/learn" onClick={() => track('learn_tap', { from: 'home' })}>
           {t.start.learnFirst}
         </Link>
       )}
