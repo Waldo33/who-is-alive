@@ -1,10 +1,11 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { fmt, planShown } from '@kto/game-core';
+import { CAREER_STEPS, fmt, planShown } from '@kto/game-core';
 import type { Dict, Lang, PlanReward, PlanTask } from '@kto/game-core';
 import { track } from '@/lib/analytics';
-import { planOf, rewardIcon, rewardKey } from '@/lib/plan-view';
+import { careerChip, planOf, planTaskText, rewardIcon, rewardKey, waitCount, waitKey, waitingKeys } from '@/lib/plan-view';
+import { CareerPic, Ladder, careerShot } from '@/ui/Career';
 import { haptic, shopState, shopTake } from '@/lib/telegram';
 import { getAudio } from '@/game/audio';
 import type { Sfx } from '@/game/audio';
@@ -41,14 +42,14 @@ const thump = () => {
 /** Что сдвинулось: задания, где прогресс вырос или они выполнены (награда может ждать «Забрать»). */
 function haulRows(before: ShopState | null, after: ShopState): Row[] {
   const was = new Map(planOf(before, true).map((x) => [x.id, x]));
-  const waiting = new Set([...(after.waiting?.stickers ?? []).map((id) => `sticker:${id}`), ...(after.waiting?.rewards ?? []).map((id) => `emoji:${id}`)]);
+  const waiting = waitingKeys(after);
   const rows: Row[] = [];
   for (const a of planOf(after, true)) {
     if (a.id === 'free' || a.id === 'slot') continue;
     const b = before ? was.get(a.id) : undefined;
     const counter = a.n !== null && a.of !== null;
     // награда задания ждёт «Забрать» — оно сдвинулось в этом матче (у разовых заданий наград бывает несколько)
-    const holds = a.rewards.some((r) => waiting.has(rewardKey(r)));
+    const holds = a.rewards.some((r) => waiting.has(waitKey(r)));
     let of = counter ? a.of! : 1;
     let to = counter ? a.n! : a.done ? 1 : 0;
     let from = b ? (counter && b.n !== null ? b.n : b.done ? of : 0) : to;
@@ -56,7 +57,7 @@ function haulRows(before: ShopState | null, after: ShopState): Row[] {
     else if (holds && from >= to) from = Math.max(0, to - 1);
     if (to <= from) continue;
     const shown = planShown(a).filter((r) => r.kind !== 'slot');
-    rows.push({ task: a, from, to, of, reward: shown.find((r) => waiting.has(rewardKey(r))) ?? shown[0] ?? null });
+    rows.push({ task: a, from, to, of, reward: shown.find((r) => waiting.has(waitKey(r))) ?? shown[0] ?? null });
   }
   // сначала выполненные, потом остальное — сколько влезает
   return rows.sort((x, y) => Number(y.to >= y.of) - Number(x.to >= x.of)).slice(0, ROWS);
@@ -66,7 +67,7 @@ function haulRows(before: ShopState | null, after: ShopState): Row[] {
  * «Снято за матч» (после «Ещё раз», в лобби): полоски заданий заполняются с лёгкой вибрацией на каждом шаге,
  * выполненное вспыхивает; «Забрать» выдаёт ждущие награды и показывает каждую («Снято!»). onDone(true) — забрал.
  */
-export function MatchHaul({ t, lang, before, onDone }: { t: Dict; lang: Lang; before: ShopState | null; onDone: (took: boolean) => void }) {
+export function MatchHaul({ t, lang, before, color, onDone }: { t: Dict; lang: Lang; before: ShopState | null; color?: number; onDone: (took: boolean) => void }) {
   const h = t.plan.haul;
   const [after, setAfter] = useState<ShopState | null>(null);
   const [fill, setFill] = useState<Record<string, number>>({});
@@ -92,7 +93,7 @@ export function MatchHaul({ t, lang, before, onDone }: { t: Dict; lang: Lang; be
       for (let i = 0; i < 2 && !off; i++) {
         const s = await shopState();
         if (off) return;
-        if (s && (haulRows(before, s).length || s.waiting?.stickers.length || s.waiting?.rewards.length)) return setAfter(s);
+        if (s && (haulRows(before, s).length || waitCount(s))) return setAfter(s);
         if (i === 0) await sleep(2500);
       }
       if (!off) finish(false);
@@ -103,7 +104,7 @@ export function MatchHaul({ t, lang, before, onDone }: { t: Dict; lang: Lang; be
   }, []);
 
   const rows = useMemo(() => (after ? haulRows(before, after) : []), [before, after]);
-  const waitN = (after?.waiting?.stickers.length ?? 0) + (after?.waiting?.rewards.length ?? 0);
+  const waitN = waitCount(after);
 
   useEffect(() => {
     if (!after) return;
@@ -151,7 +152,11 @@ export function MatchHaul({ t, lang, before, onDone }: { t: Dict; lang: Lang; be
     sfx('click');
     const r = await shopTake();
     setBusy(false);
-    const got: PlanReward[] = [...(r?.took?.stickers ?? []).map((id) => ({ kind: 'sticker' as const, id, have: true })), ...(r?.took?.rewards ?? []).map((id) => ({ kind: 'emoji' as const, id, have: true }))];
+    // ступени «Карьеры» — первыми (звание, рамка, поза), стикер ступени придёт среди стикеров
+    const career: PlanReward[] = (r?.took?.career ?? []).flatMap((k) =>
+      (CAREER_STEPS.find((x) => x.key === k)?.rewards ?? []).flatMap((c): PlanReward[] => (c.kind === 'rank' || c.kind === 'frame' || c.kind === 'pose' ? [{ kind: 'career', step: k, r: c, have: true }] : [])),
+    );
+    const got: PlanReward[] = [...career, ...(r?.took?.stickers ?? []).map((id) => ({ kind: 'sticker' as const, id, have: true })), ...(r?.took?.rewards ?? []).map((id) => ({ kind: 'emoji' as const, id, have: true }))];
     track('haul_take', { ok: !!r, n: got.length });
     if (!r) return setErr(h.failed);
     if (!got.length) return finish(true);
@@ -183,7 +188,7 @@ export function MatchHaul({ t, lang, before, onDone }: { t: Dict; lang: Lang; be
   if (!after) return <div className="haul" aria-busy="true" />;
   const cur = shots?.[shot];
   const caption = (r: PlanReward) => (r.kind === 'sticker' ? (t.shop.stickers as Record<string, string[]>)[r.id]?.join(' ') ?? '' : '');
-  const taskText = (x: PlanTask) => (x.id === 'slot' ? '' : (t.plan.tasks[x.id] as string));
+  const taskText = (x: PlanTask) => (x.id === 'slot' ? '' : planTaskText(t, lang, x));
 
   return (
     <div className="haul" role="dialog" aria-label={h.title}>
@@ -198,11 +203,28 @@ export function MatchHaul({ t, lang, before, onDone }: { t: Dict; lang: Lang; be
               <span className="plan-text">
                 {taskText(x.task)}
                 <small>{x.of > 1 ? fmt(t.plan.page, { n: x.to, of: x.of }) : full ? `✓ ${t.plan.have}` : ''}</small>
-                <span className="haul-bar">
-                  <i style={{ width: `${Math.round((fill[x.task.id] ?? x.from / x.of) * 100)}%` }} />
-                </span>
+                {/* у лесенки полоска — её текущая ступень */}
+                {x.task.step ? (
+                  <Ladder n={x.task.step.n} of={x.task.step.of} part={fill[x.task.id] ?? x.from / x.of} />
+                ) : (
+                  <span className="haul-bar">
+                    <i style={{ width: `${Math.round((fill[x.task.id] ?? x.from / x.of) * 100)}%` }} />
+                  </span>
+                )}
               </span>
-              <span className="plan-rew">{x.reward && icons[k] && <img src={icons[k]} alt="" className={`${x.reward.kind}${full ? ' pop' : ' locked'}`} />}</span>
+              <span className="plan-rew">
+                {x.task.step
+                  ? planShown(x.task)
+                      .slice(0, 2)
+                      .map((r) =>
+                        r.kind === 'career' ? (
+                          <i key={rewardKey(r)} className={`plan-chip ${r.r.kind}${full ? ' pop' : ''}`}>
+                            {careerChip(t, r)}
+                          </i>
+                        ) : null,
+                      )
+                  : x.reward && icons[k] && <img src={icons[k]} alt="" className={`${x.reward.kind}${full ? ' pop' : ' locked'}`} />}
+              </span>
             </div>
           );
         })}
@@ -231,10 +253,23 @@ export function MatchHaul({ t, lang, before, onDone }: { t: Dict; lang: Lang; be
             <i />
             {h.shot}
           </div>
-          <div className="haul-pic">{icons[rewardKey(cur)] && <img src={icons[rewardKey(cur)]} alt="" />}</div>
-          <b>{cur.kind === 'sticker' ? h.sticker : h.emoji}</b>
-          {caption(cur) && <span className="haul-cap">«{caption(cur)}»</span>}
-          <span className="plan-note">{cur.kind === 'sticker' ? h.inPack : h.inSet}</span>
+          {cur.kind === 'career' && cur.r.kind !== 'sticker' ? (
+            <>
+              <div className="haul-pic career">
+                <CareerPic t={t} r={cur.r} color={color} />
+              </div>
+              <b>{careerShot(t, cur.r).title}</b>
+              {cur.r.kind === 'rank' && <span className="haul-cap">{t.plan.career.ranks[cur.r.id]}</span>}
+              <span className="plan-note">{careerShot(t, cur.r).hint}</span>
+            </>
+          ) : (
+            <>
+              <div className="haul-pic">{icons[rewardKey(cur)] && <img src={icons[rewardKey(cur)]} alt="" />}</div>
+              <b>{cur.kind === 'sticker' ? h.sticker : h.emoji}</b>
+              {caption(cur) && <span className="haul-cap">«{caption(cur)}»</span>}
+              <span className="plan-note">{cur.kind === 'sticker' ? h.inPack : h.inSet}</span>
+            </>
+          )}
           <button className="btn" onClick={nextShot}>
             {shot + 1 < shots!.length ? fmt(h.next, { n: shots!.length - shot - 1 }) : h.done}
           </button>

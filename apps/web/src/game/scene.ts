@@ -69,6 +69,8 @@ import {
 import { skinArt, skinFrame } from './skins/skin-art';
 import type { SkinArt } from './skins/skin-art';
 import { AURA_BOTTOM, AURA_TOP, AURA_X, auraFx, auraPixels, auraStep } from './skins/aura';
+import { POSE_FRAMES, poseSheet } from './skins/poses';
+import type { PoseProp } from './skins/poses';
 import type { EffectId } from '@kto/game-core';
 import { isThemeLoaded, loadTheme, lookCount, preloadThemes, themeLook, themePack, variantOf } from './themes';
 import type { Look } from './themes';
@@ -730,6 +732,10 @@ export class GameScene extends Phaser.Scene {
     this.iconNames = icons.names;
     this.addSheet('icons', icons.canvas, 8, 8);
     this.addSheet('awards', makeAwardIcons().canvas, AWARD_ICON, AWARD_ICON);
+    if (!this.textures.exists('poses')) {
+      const tex = this.textures.addCanvas('poses', poseSheet())!;
+      for (const [k, f] of Object.entries(POSE_FRAMES)) tex.add(k, 0, f.x, 0, f.w, f.h);
+    }
   }
 
   /**
@@ -4672,7 +4678,16 @@ export class GameScene extends Phaser.Scene {
     const fx = auraFx(info.fx);
     if (fx) this.auraExtra.push({ src: body, fx, slot: 'triumph' });
     const head = (sk ? sk.ay - 3 : CH_H) * 3;
-    const crown = this.ov(this.add.image(90, cy - head - 2, 'icons', this.icon('crown')).setOrigin(0.5, 1).setScale(3), 2053);
+    // поза из «Карьеры» (game-core/career.ts): «Статуэтка» — золотая статуэтка над головой вместо короны
+    const pose = info.pose === 'bravo' || info.pose === 'kiss' || info.pose === 'oscar' ? info.pose : null;
+    const crown = this.ov(
+      pose === 'oscar' ? this.add.image(90, cy - head - 2, 'poses', 'statuette' satisfies PoseProp) : this.add.image(90, cy - head - 2, 'icons', this.icon('crown')),
+      2053,
+    ).setOrigin(0.5, 1).setScale(3);
+    if (pose === 'oscar') {
+      body.setFrame(F.JUMP);
+      ol.setFrame(F.JUMP);
+    }
     const me = pid === sim.selfPid;
     const title = this.ovText(90, AY + 40, (me ? this.t.game.youWon : this.t.game.winner).replace(/:$/, ''), 'yellow');
     // крупно, если влезает в ширину поля
@@ -4690,11 +4705,14 @@ export class GameScene extends Phaser.Scene {
       loop: true,
       callback: () => {
         k++;
-        const fr = F.DANCE + (k % 4);
+        // со статуэткой — руки вверх и подпрыгивает, иначе пляшет
+        const fr = pose === 'oscar' ? F.JUMP : F.DANCE + (k % 4);
         const hop = k % 2 === 0 ? 0 : -3;
         body.setFrame(fr).setY(cy + hop);
         ol.setFrame(fr).setY(cy + hop);
         crown.setY(cy - head - 2 + hop);
+        if (pose === 'kiss' && k % 3 === 1) this.poseHeart(90 + (k % 6 < 3 ? -14 : 14), cy - head + 6);
+        if (pose === 'bravo' && k % 2 === 1 && k < 40) this.poseRose(cy);
       },
     });
     let finished = false;
@@ -4708,6 +4726,21 @@ export class GameScene extends Phaser.Scene {
     this.time.delayedCall(TRIUMPH_SKIP_MS, () => {
       if (!finished) this.input.once('pointerup', finish);
     });
+  }
+
+  /** «Воздушный поцелуй»: сердечко поднимается от победителя и тает. */
+  private poseHeart(x: number, y: number): void {
+    const h = this.ov(this.add.image(x, y, 'poses', 'heart' satisfies PoseProp).setScale(3), 2054);
+    this.tweens.add({ targets: h, y: y - 36, alpha: 0, duration: 1100, ease: 'Sine.easeOut', onComplete: () => h.destroy() });
+  }
+
+  /** «Браво!»: из зала на сцену летит роза и остаётся лежать у ног победителя. */
+  private poseRose(floor: number): void {
+    const side = Math.random() < 0.5 ? -1 : 1;
+    const x = 90 + side * (24 + Math.floor(Math.random() * 30));
+    const r = this.ov(this.add.image(x, AY + 20, 'poses', 'rose' satisfies PoseProp).setScale(2).setOrigin(0.5, 1), 2050);
+    // без поворота: пиксели только целые
+    this.tweens.add({ targets: r, y: floor + 4 - Math.floor(Math.random() * 6), duration: 520, ease: 'Quad.easeIn' });
   }
 
   /**

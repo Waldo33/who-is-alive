@@ -90,6 +90,10 @@ export interface WireMember {
   skin?: string;
   /** Эффект на персонаже (по покупкам, подставляет сервер) — виден там же, где скин. Старые серверы не шлют. */
   fx?: string;
+  /** «Карьера» (game-core/career.ts, подставляет сервер): поза на триумфе, звание у имени и рамка карточки. Старые серверы не шлют. */
+  pose?: string;
+  rank?: string;
+  frame?: string;
 }
 
 export interface WireRoom {

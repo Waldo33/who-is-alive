@@ -4,6 +4,9 @@ import { STICKER_LIST } from './shop';
 import type { EarnId, StickerId, StickerMeta } from './shop';
 import type { BadgeId } from './badges';
 import { THEME_RULES } from './themes';
+import { NO_STATS } from './badges';
+import { ladderViews } from './career';
+import type { CareerReward, LadderId } from './career';
 
 /**
  * «Съёмочный план» (решение владельца 28.11.2026): одно место, где игрок видит, что сделать, чтобы открыть стикеры,
@@ -13,10 +16,19 @@ import { THEME_RULES } from './themes';
  * Здесь — чистая функция от того, что уже знает экран (ответ `/tg/shop/state`).
  */
 
-export type PlanReward = { kind: 'sticker'; id: StickerId; have: boolean } | { kind: 'emoji'; id: RewardId; have: boolean } | { kind: 'badge'; id: BadgeId; have: boolean } | { kind: 'slot'; have: false };
+export type PlanReward =
+  | { kind: 'sticker'; id: StickerId; have: boolean }
+  | { kind: 'emoji'; id: RewardId; have: boolean }
+  | { kind: 'badge'; id: BadgeId; have: boolean }
+  | { kind: 'slot'; have: false }
+  /** Награда ступени «Карьеры» (career.ts): звание, рамка, поза, бонусный стикер. step — ключ ступени. */
+  | { kind: 'career'; step: string; r: Exclude<CareerReward, { kind: 'badge' }>; have: boolean };
+
+/** Задание-лесенка «Карьеры» по её id. */
+export const LADDER_TASK: Record<LadderId, PlanTaskId> = { played: 'ladPlayed', wins: 'ladWins', cuts: 'ladCuts' };
 
 /** Какое задание: событие матча, площадки, значок за счётчик, место под свой стикер, бесплатный пак. */
-export type PlanTaskId = (typeof ORDER)[number] | 'free' | 'skulls' | 'director' | 'reel' | 'oscar' | 'slot';
+export type PlanTaskId = (typeof ORDER)[number] | 'free' | 'skulls' | 'director' | 'reel' | 'oscar' | 'slot' | 'ladPlayed' | 'ladWins' | 'ladCuts';
 
 export interface PlanTask {
   id: PlanTaskId;
@@ -26,6 +38,8 @@ export interface PlanTask {
   of: number | null;
   /** Все награды открыты. */
   done: boolean;
+  /** Лесенка «Карьеры»: номер ближайшей ступени и сколько их; of — сколько нужно на этой ступени. */
+  step?: { key: string; n: number; of: number };
 }
 
 /** Что известно о игроке (из ответа гардероба; без входа в Telegram — всё пустое). */
@@ -40,6 +54,8 @@ export interface PlanInput {
   badges: readonly { id: BadgeId; have: boolean; n: number; of: number }[];
   /** Через сколько матчей следующее место под свой стикер (null — все открыты или пака нет). */
   slotIn: number | null;
+  /** «Карьера»: счётчики и взятые ступени (старый сервер не шлёт — тогда значки «50 матчей» и «100 побед» по-старому). */
+  career?: { matches: number; wins: number; cuts: number; taken: readonly string[] } | null;
 }
 
 /**
@@ -71,6 +87,23 @@ export function planTasks(p: PlanInput): PlanTask[] {
   };
   // бесплатный пак — первым: без него стикеры за игру некуда класть
   if (!p.items.includes('starter')) push('free', [{ kind: 'sticker', id: 'hi', have: false }]);
+  // «Карьера»: ближайшая ступень каждой лесенки — следом, это самые близкие цели
+  if (p.career) {
+    const c = p.career;
+    for (const v of ladderViews({ ...NO_STATS, matches: c.matches, wins: c.wins, cuts: c.cuts }, c.taken)) {
+      const have = c.taken.includes(v.key);
+      const rewards = v.rewards.flatMap((r): PlanReward[] =>
+        r.kind === 'badge' ? (badge(r.id) ? [{ kind: 'badge', id: r.id, have: !!badge(r.id)?.have }] : []) : [{ kind: 'career', step: v.key, r, have }],
+      );
+      push(LADDER_TASK[v.ladder], rewards, v.n, v.of);
+      const t = tasks[tasks.length - 1];
+      if (t?.id === LADDER_TASK[v.ladder]) {
+        t.step = { key: v.key, n: v.step, of: v.steps };
+        // значок у ступени есть и раньше (Premium) — ступень всё равно не взята
+        t.done = false;
+      }
+    }
+  }
   for (const ev of ORDER) {
     const st = STICKER_LIST.filter((s) => s.earn === ev && reachable(s, p.items));
     const em = REWARDS.filter((r) => (ev === 'theme' ? !!r.theme : r.event === ev));
@@ -91,6 +124,8 @@ export function planTasks(p: PlanInput): PlanTask[] {
   const skulls = badge('skulls');
   if (skulls) push('skulls', [{ kind: 'badge', id: 'skulls', have: skulls.have }]);
   for (const id of COUNT_BADGES) {
+    // «50 матчей» и «100 побед» — теперь последние ступени лесенок
+    if (p.career && id !== 'director') continue;
     const b = badge(id);
     if (b) push(id, [{ kind: 'badge', id, have: b.have }], b.n, b.of);
   }
@@ -112,5 +147,6 @@ export function planTaskOf(s: StickerMeta, items: readonly string[]): PlanTaskId
 
 /** Награды задания для показа: сначала ещё закрытые (их и надо получить), не больше `max`. */
 export function planShown(t: PlanTask, max = 3): PlanReward[] {
+  if (t.step) return t.rewards.slice(0, max);
   return [...t.rewards.filter((r) => !r.have), ...t.rewards.filter((r) => r.have)].slice(0, max);
 }

@@ -5,8 +5,9 @@ import QRCode from 'qrcode';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { PAL } from '@kto/assets';
-import { DICTS, fmt, tp } from '@kto/game-core';
+import { DICTS, fmt, isFrameId, isRankId, tp } from '@kto/game-core';
 import type { Dict, Lang } from '@kto/game-core';
+import { RankPill } from '@/ui/Career';
 import { getAudio } from '@/game/audio';
 import { tutorialDone } from '@/game/tutorial';
 import { TutorialStage } from '@/ui/TutorialStage';
@@ -222,7 +223,7 @@ export default function RoomClient({ code, bot = false }: { code: string; bot?: 
       {topBar}
       {screen}
       {/* после триумфа (поверх итогов) — «Снято за матч»: прогресс заданий и «Забрать»; забрал — в лобби «Готов» сам */}
-      {state?.haul && <MatchHaul t={t} lang={lang} before={roomRef.current!.planBefore} onDone={(took) => roomRef.current?.haulDone(took)} />}
+      {state?.haul && <MatchHaul t={t} lang={lang} before={roomRef.current!.planBefore} color={state.members.find((m) => m.userId === state.selfId)?.color} onDone={(took) => roomRef.current?.haulDone(took)} />}
       {tutOpen && inLobby && <TutorialStage lang={lang} t={t} onClose={() => setTutOpen(false)} />}
     </>
   );
@@ -492,7 +493,7 @@ export function Lobby({
       <section className="cast" aria-label={fmt(t.lobby.players, { n: state.members.length })}>
         {slots.map((m, i) =>
           m ? (
-            <div key={m.userId} className={`cast-card${m.online ? '' : ' offline'}${kickAsk === m.userId ? ' ask' : ''}${m.userId === state.selfId && editing ? ' editing' : ''}`}>
+            <div key={m.userId} className={`cast-card${m.frame && isFrameId(m.frame) ? ` frame-${m.frame}` : ''}${m.online ? '' : ' offline'}${kickAsk === m.userId ? ' ask' : ''}${m.userId === state.selfId && editing ? ' editing' : ''}`}>
               <Actor color={m.color} waving={m.ready || m.userId === state.hostId} skin={m.skin} fx={m.fx} />
               {m.userId === state.selfId && editing ? (
                 <NameEditor
@@ -516,6 +517,8 @@ export function Lobby({
                   {m.name}
                 </button>
               )}
+              {/* звание «Карьеры» — у имени, его видят все (по ступеням Telegram, подставляет сервер) */}
+              {m.rank && isRankId(m.rank) && <RankPill t={t} rank={m.rank} />}
               <span className="badges">
                 {m.userId === state.selfId && <span className="badge you">{t.lobby.you}</span>}
                 {m.userId === state.hostId && <span className="badge host">{t.lobby.host}</span>}

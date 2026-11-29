@@ -855,6 +855,33 @@ describe('гардероб', () => {
     expect((await store.shopUser(77))!.items).toContain('st:oops');
   });
 
+  it('«Карьера»: пройденные ступени — в «Забрать» (уже сыгранное тоже), бонусный стикер вне дневного лимита, звание после «Забрать»', async () => {
+    const { bot, store } = makeBot();
+    await played(bot);
+    await bot.handle('POST', '/shop/claim', {}, { initData: initData(ANYA) });
+    await store.bumpTgStats(77, { matches: 3, wins: 1, rooms: 0, winAt: Date.now(), cuts: 1 });
+    type St = { waiting: { stickers: string[]; career: string[] }; career: { matches: number; cuts: number; taken: string[]; rank: string | null; pose: string | null } };
+    const st = (await bot.handle('POST', '/shop', {}, { initData: initData(ANYA) })).body as St;
+    expect([...st.waiting.career].sort()).toEqual(['cuts1', 'played1', 'played3', 'wins1']);
+    // стикер у played1, played3, cuts1 — три бонусных, ждут вместе со ступенями
+    expect(st.waiting.stickers.length).toBe(3);
+    expect(st.career).toMatchObject({ matches: 3, cuts: 1, taken: [], rank: null });
+    // повторный заход не выдаёт второй раз
+    const again = (await bot.handle('POST', '/shop', {}, { initData: initData(ANYA) })).body as St;
+    expect(again.waiting.career.length).toBe(4);
+    expect(again.waiting.stickers.length).toBe(3);
+    const r = (await bot.handle('POST', '/shop/take', {}, { initData: initData(ANYA) })).body as St & { took: { career: string[]; stickers: string[] } };
+    expect([...r.took.career].sort()).toEqual(['cuts1', 'played1', 'played3', 'wins1']);
+    expect(r.took.stickers.length).toBe(3);
+    expect(r.career).toMatchObject({ rank: 'episode', pose: 'bravo' });
+    expect(r.waiting.career).toEqual([]);
+    // следующий заход без новых матчей — ничего нового
+    const later = (await bot.handle('POST', '/shop', {}, { initData: initData(ANYA) })).body as St;
+    expect(later.waiting.career).toEqual([]);
+    const u = (await store.shopUser(77))!;
+    expect(u.items.filter((i) => i.startsWith('lad:')).sort()).toEqual(['lad:cuts1', 'lad:played1', 'lad:played3', 'lad:wins1']);
+  });
+
   it('ждущие «Забрать» без захода в игру: обход выдаёт их через сутки и снимает отметку', async () => {
     const { bot, store } = makeBot();
     await played(bot);

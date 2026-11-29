@@ -1,5 +1,5 @@
 import { DICTS, DIRECTOR_HUMANS, slotHits, TICK_MS, fmt, earnedRewards, earnedStickers, recordRound, renamePid, seasonLeadTheme, premiereFacts } from '@kto/game-core';
-import type { EffectId, GameConfig, PlayerInfo, PremiereFacts, SkinId } from '@kto/game-core';
+import type { EffectId, FrameId, GameConfig, PlayerInfo, PoseId, PremiereFacts, RankId, SkinId } from '@kto/game-core';
 import { DEFAULT_WIRE_SETTINGS, HostSession, LOBBY_WAIT_MS } from '@kto/net';
 import type { Channel, PresenceMember, RoomMsg, ServerMsg, Transport, WireError, WireRoom, WireRoomSettings } from '@kto/net';
 import type { Logger } from './log';
@@ -36,10 +36,17 @@ export interface Member {
   skin?: SkinId;
   /** Эффект на персонаже — по покупкам (server.ts › skinFor), виден там же, где скин. */
   fx?: EffectId;
+  /** «Карьера» (game-core/career.ts) — по ступеням его Telegram (server.ts › skinFor): поза на триумфе, звание и рамка в лобби. */
+  pose?: PoseId;
+  rank?: RankId;
+  frame?: FrameId;
 }
 
-/** Облик игрока из гардероба для PlayerInfo и состава лобби: скин и эффект, только если есть. */
-const lookOf = (m: { skin?: SkinId; fx?: EffectId } | undefined): { skin?: SkinId; fx?: EffectId } => ({ ...(m?.skin ? { skin: m.skin } : {}), ...(m?.fx ? { fx: m.fx } : {}) });
+type Look = { skin?: SkinId; fx?: EffectId; pose?: PoseId; rank?: RankId; frame?: FrameId };
+/** Облик игрока для PlayerInfo и состава лобби: скин, эффект и поза на триумфе, только если есть. */
+const lookOf = (m: Look | undefined): { skin?: SkinId; fx?: EffectId; pose?: PoseId } => ({ ...(m?.skin ? { skin: m.skin } : {}), ...(m?.fx ? { fx: m.fx } : {}), ...(m?.pose ? { pose: m.pose } : {}) });
+/** Звание и рамка — только в составе лобби. */
+const badgeOf = (m: Look | undefined): { rank?: RankId; frame?: FrameId } => ({ ...(m?.rank ? { rank: m.rank } : {}), ...(m?.frame ? { frame: m.frame } : {}) });
 
 /** Сколько держим место за отключившимся: 75 с. */
 export const HOLD_MS = 75_000;
@@ -393,20 +400,25 @@ export class Room {
   /** Зрители, чей клиент умеет занять место ИИ посреди матча (hello.seat). */
   private seatable = new Map<string, string>();
   /** Скины по покупкам (приходят после входа): игрок → скин, null — без скина. Переживает выход и место ИИ. */
-  private skins = new Map<string, { skin?: SkinId; fx?: EffectId }>();
+  private skins = new Map<string, Look>();
 
   /**
    * Скин игрока узнали по покупкам (server.ts › skinFor). В лобби его видят все; в матч он уходит только со
    * следующим стартом (идущий матч уже знает состав) — на поле его рисует лишь телефон самого игрока.
    */
-  setSkin(userId: string, skin: SkinId | null, fx: EffectId | null = null): void {
+  setSkin(userId: string, skin: SkinId | null, fx: EffectId | null = null, career: { rank: RankId | null; frame: FrameId | null; pose: PoseId | null } | null = null): void {
     if (this.closed) return;
-    const look = lookOf({ ...(skin ? { skin } : {}), ...(fx ? { fx } : {}) });
+    const c = { ...(career?.rank ? { rank: career.rank } : {}), ...(career?.frame ? { frame: career.frame } : {}), ...(career?.pose ? { pose: career.pose } : {}) };
+    const look: Look = { ...lookOf({ ...(skin ? { skin } : {}), ...(fx ? { fx } : {}), ...c }), ...badgeOf(c) };
     this.skins.set(userId, look);
     const m = this.members.get(userId);
-    if (!m || ((m.skin ?? null) === skin && (m.fx ?? null) === fx)) return;
+    const same = (k: keyof Look) => (m?.[k] ?? null) === (look[k] ?? null);
+    if (!m || (same('skin') && same('fx') && same('pose') && same('rank') && same('frame'))) return;
     delete m.skin;
     delete m.fx;
+    delete m.pose;
+    delete m.rank;
+    delete m.frame;
     Object.assign(m, look);
     this.broadcastRoom();
   }
@@ -487,7 +499,7 @@ export class Room {
     const color = r.host.sim.info(seat)!.color;
     const nm = cleanName(name, 'Player');
     const look = this.skins.get(userId) ?? {};
-    if (!r.host.takeSeat(seat, { pid: userId, name: nm, color, ...look })) return false;
+    if (!r.host.takeSeat(seat, { pid: userId, name: nm, color, ...lookOf(look) })) return false;
     r.renameSeat(seat, userId);
     this.members.delete(seat);
     this.members.set(userId, { userId, name: nm, color, joinedAt: now, ready: false, peer, offlineSince: 0, ...look });
@@ -971,7 +983,7 @@ export class Room {
       members: [...this.members.values()]
         .sort((a, b) => a.joinedAt - b.joinedAt)
         // после «Ещё раз» старый клиент лобби не видит — его «Готов» не ждём, и на экране он готов
-        .map((m) => ({ userId: m.userId, name: m.name, color: m.color, joinedAt: m.joinedAt, online: !!m.peer, ready: m.ready || (!!this.waitFrom && !this.lobbyUi.has(m.userId)), ...lookOf(m) })),
+        .map((m) => ({ userId: m.userId, name: m.name, color: m.color, joinedAt: m.joinedAt, online: !!m.peer, ready: m.ready || (!!this.waitFrom && !this.lobbyUi.has(m.userId)), ...lookOf(m), ...badgeOf(m) })),
       ...(this.waitFrom ? { wait: Math.max(0, LOBBY_WAIT_MS - (this.now() - this.waitFrom)) } : {}),
     };
   }

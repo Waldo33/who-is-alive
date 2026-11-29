@@ -15,7 +15,7 @@ import type { AddressInfo } from 'node:net';
 import { WebSocketServer } from 'ws';
 import type { WebSocket } from 'ws';
 import { ClientMsg, DEFAULT_WIRE_SETTINGS, ROOM_CODE_ALPHABET, RoomSettingsSchema, WIRE_MAX_BYTES, WIRE_VERSION } from '@kto/net';
-import { auraOf, skinOf } from '@kto/game-core';
+import { auraOf, careerOf, skinOf, takenSteps } from '@kto/game-core';
 import type { ServerMsg, WireError } from '@kto/net';
 import { Auth } from './auth';
 import { Counter, MsgBudget, RateWindow } from './limits';
@@ -215,6 +215,9 @@ export class GameServer {
       // связь с Telegram часто приходит, когда игрок уже в лобби (RoomClient › linkTelegramOnce)
       (u) => {
         for (const r of this.rooms.values()) if (r.members.has(u)) this.skinFor(r, u);
+      },
+      (tg) => {
+        for (const r of this.rooms.values()) for (const u of r.members.keys()) if (this.tgOf.get(u) === tg) this.skinFor(r, u);
       },
     );
     this.http = createServer((req, res) => void this.onHttp(req, res));
@@ -806,7 +809,7 @@ export class GameServer {
           const won = mine.some((g) => m.winners.includes(g));
           const directed = m.director !== null && mine.includes(m.director);
           const hit = (k: 'jackpots' | 'skulls') => (m.slots ?? []).filter((x) => mine.includes(x.pid)).reduce((n, x) => n + x[k], 0);
-          await this.store.bumpTgStats(l.tgUser, { matches: 1, wins: won ? 1 : 0, rooms: directed ? 1 : 0, winAt: won ? at : null, jackpots: hit('jackpots'), skulls: hit('skulls') });
+          await this.store.bumpTgStats(l.tgUser, { matches: 1, wins: won ? 1 : 0, rooms: directed ? 1 : 0, winAt: won ? at : null, jackpots: hit('jackpots'), skulls: hit('skulls'), cuts: mine.reduce((n, g) => n + (m.facts?.[g]?.cuts ?? 0), 0) });
         }
         if (seen.size) this.log('info', 'badge_stats', { room: room.code, users: seen.size, ...(m.director ? { director: true } : {}) });
         // «Новогодняя премьера»: контрамарки за матч (вне сезона — ничего)
@@ -821,13 +824,20 @@ export class GameServer {
    * Скин игрока — по покупкам его Telegram (tg_links → shop_users), а не с телефона: надеть некупленное
    * нельзя. Приходит в комнату чуть позже входа; ошибка базы — просто без скина.
    */
+  /** Игрок → его Telegram (для обновления облика в лобби, когда меняется учёт гардероба); пополняет skinFor. */
+  private readonly tgOf = new Map<string, number>();
+
   private skinFor(room: Room, userId: string): void {
     void this.store
       .telegramOf([userId])
       .then(async (links) => {
         const tg = links[0];
+        if (tg) {
+          if (this.tgOf.size > 20_000) this.tgOf.clear();
+          this.tgOf.set(userId, tg.tgUser);
+        }
         const u = tg ? await this.store.shopUser(tg.tgUser) : null;
-        room.setSkin(userId, (u && skinOf(u.items)) ?? null, (u && auraOf(u.items)) ?? null);
+        room.setSkin(userId, (u && skinOf(u.items)) ?? null, (u && auraOf(u.items)) ?? null, u ? careerOf(takenSteps(u.items)) : null);
       })
       .catch((e) => this.log('warn', 'skin_lookup', { room: room.code, err: String(e) }));
   }

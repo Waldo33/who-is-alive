@@ -15,7 +15,7 @@
  */
 import { premierePhase } from '@kto/game-core';
 import type { MilestoneId } from '@kto/game-core';
-import type { BadgeState, EffectId, MyFig, MySticker, RewardId, StickerId } from '@kto/game-core';
+import type { BadgeState, EffectId, FrameId, MyFig, MySticker, PoseId, RankId, RewardId, StickerId } from '@kto/game-core';
 import { GAME_API, TG_APP } from './env';
 import { ensureGameUser } from './game-server';
 import type { SharedClip } from './clips';
@@ -554,9 +554,11 @@ export interface ShopState {
   /** Личный эмодзи-пак (game-core/emoji-pack.ts): забран ли, ссылка на набор, открытые награды, сколько ещё положить; старый сервер не шлёт. */
   emoji?: { claimed: boolean; pack: string | null; open: RewardId[]; pending: number };
   /** Награды за матчи ждут «Забрать» (через сутки выдаются сами); старый сервер не шлёт. */
-  waiting?: { stickers: StickerId[]; rewards: RewardId[] };
-  /** Ответ на «Забрать»: что выдали сейчас. */
-  took?: { stickers: StickerId[]; rewards: RewardId[] };
+  waiting?: { stickers: StickerId[]; rewards: RewardId[]; career?: string[] };
+  /** Ответ на «Забрать»: что выдали сейчас (career — ступени «Карьеры»). */
+  took?: { stickers: StickerId[]; rewards: RewardId[]; career?: string[] };
+  /** «Карьера» (game-core/career.ts): счётчики, взятые ступени, звание, рамка и поза; старый сервер не шлёт. */
+  career?: { matches: number; wins: number; cuts: number; taken: string[]; rank: RankId | null; frame: FrameId | null; pose: PoseId | null } | null;
 }
 
 /** «Съёмочный план» (apps/server/src/premiere.ts › premiereView + me, channel). */

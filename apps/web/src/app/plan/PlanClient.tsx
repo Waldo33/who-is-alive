@@ -3,10 +3,11 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { DICTS, EFFECTS, EMOJI_BASE, MY_MAX, REWARDS, STICKER_LIST, fmt, planShown, shopItem, tp } from '@kto/game-core';
+import { DICTS, EFFECTS, EMOJI_BASE, MY_MAX, REWARDS, STICKER_LIST, fmt, planShown, shopItem } from '@kto/game-core';
 import type { EffectId, Lang, PlanTask, PlanTaskId } from '@kto/game-core';
 import { track } from '@/lib/analytics';
-import { planOf, rewardIcon, rewardKey } from '@/lib/plan-view';
+import { careerChip, nextRank, planOf, planTaskText, rewardIcon, rewardKey, stepText, waitCount } from '@/lib/plan-view';
+import { Ladder } from '@/ui/Career';
 import { MatchHaul } from '@/ui/MatchHaul';
 import { detectLang } from '@/lib/lang';
 import { usePremiereOn } from '@/lib/premiere-on';
@@ -98,7 +99,7 @@ export default function PlanClient({ initial = 'tasks' }: { initial?: PlanTab })
 
   const tasks = useMemo(() => planOf(st), [st]);
   // награды за матчи ждут «Забрать» (не забрал после матча): кнопка над списком открывает «Снято за матч»
-  const waitN = (st?.waiting?.stickers.length ?? 0) + (st?.waiting?.rewards.length ?? 0);
+  const waitN = waitCount(st);
   const [haul, setHaul] = useState(false);
 
   // сколько строк влезает: поле списка берёт всё место между вкладками и листалкой
@@ -170,7 +171,9 @@ export default function PlanClient({ initial = 'tasks' }: { initial?: PlanTab })
   // премьера в декабре — первой вкладкой
   if (prOn) tabs.sort((a, b) => Number(b === 'premiere') - Number(a === 'premiere'));
 
-  const taskText = (x: PlanTask) => (x.id === 'slot' ? tp(lang, t.tasks.slot, x.of ?? 1) : t.tasks[x.id]);
+  const taskText = (x: PlanTask) => planTaskText(DICTS[lang], lang, x);
+  const career = st?.career ?? null;
+  const rankNext = nextRank(st);
   const open = (x: PlanTask) => {
     track('plan_task', { task: x.id });
     if (x.id === 'free' || x.id === 'slot') return router.push('/stickers');
@@ -211,6 +214,14 @@ export default function PlanClient({ initial = 'tasks' }: { initial?: PlanTab })
               <span>{t.counters.badges}</span>
             </Link>
           </div>
+          {/* «Карьера»: звание сейчас и к какому ведёт ближайшая ступень */}
+          {career && (
+            <div className="career-strip">
+              <b>{t.career.title}</b>
+              {career.rank ? <span className={`rank-pill r-${career.rank}`}>{t.career.ranks[career.rank]}</span> : <span className="career-none">{t.career.none}</span>}
+              {career.rank && rankNext && <span className="career-next">{fmt(t.career.next, { rank: t.career.ranks[rankNext as keyof typeof t.career.ranks] })}</span>}
+            </div>
+          )}
           {waitN > 0 ? (
             <button className="btn plan-take pulse" onClick={() => (track('plan_take_open', { n: waitN }), setHaul(true))}>
               {fmt(t.haul.take, { n: waitN })}
@@ -225,13 +236,22 @@ export default function PlanClient({ initial = 'tasks' }: { initial?: PlanTab })
               <button key={x.id} className={['plan-row', x.done ? 'done' : '', x.id === focus ? 'hot' : ''].join(' ').trim()} onClick={() => open(x)}>
                 <span className="plan-text">
                   {taskText(x)}
-                  {x.id === 'slot' ? <small>{t.slotSub}</small> : x.done ? <small>✓ {t.have}</small> : x.n !== null && x.of !== null ? <small>{fmt(t.page, { n: x.n, of: x.of })}</small> : null}
+                  {x.step ? (
+                    <>
+                      <small>{stepText(DICTS[lang], x)}</small>
+                      <Ladder n={x.step.n} of={x.step.of} part={(x.n ?? 0) / (x.of ?? 1)} />
+                    </>
+                  ) : x.id === 'slot' ? <small>{t.slotSub}</small> : x.done ? <small>✓ {t.have}</small> : x.n !== null && x.of !== null ? <small>{fmt(t.page, { n: x.n, of: x.of })}</small> : null}
                 </span>
                 <span className="plan-rew">
                   {planShown(x).map((r) =>
                     r.kind === 'slot' ? (
                       <i key="slot" className="plan-slot">
                         +1
+                      </i>
+                    ) : r.kind === 'career' ? (
+                      <i key={key(r)} className={`plan-chip ${r.r.kind}`}>
+                        {careerChip(DICTS[lang], r)}
                       </i>
                     ) : (
                       icons[key(r)] && <img key={key(r)} src={icons[key(r)]} alt="" className={`${r.kind}${r.have ? '' : ' locked'}`} />

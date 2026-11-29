@@ -5,6 +5,7 @@ import { silentLogger } from '../src/log';
 import { Room } from '../src/room';
 import type { Peer } from '../src/room';
 import { GameServer } from '../src/server';
+import type { ShopLedger } from '../src/shop';
 
 /**
  * Скин гардероба в комнате: сервер берёт его из покупок (tg_links → shop_users), а не с телефона;
@@ -42,7 +43,7 @@ describe('скин гардероба', () => {
     const [pa, pb] = [fakePeer(), fakePeer()];
     room.join('a', 'A', pa);
     room.join('b', 'B', pb);
-    room.setSkin('b', 'kotBanan');
+    room.setSkin('b', 'kotBanan', null, { rank: 'lead', frame: 'gold', pose: 'kiss' });
     room.setSkin('a', null, 'holo');
     const last = [...pa.got].reverse().find((m) => m.t === 'room') as Extract<ServerMsg, { t: 'room' }>;
     expect(last.room.members.find((m) => m.userId === 'b')?.skin).toBe('kotBanan');
@@ -57,6 +58,10 @@ describe('скин гардероба', () => {
     expect(players.find((p) => p.pid === 'b')?.skin).toBe('kotBanan');
     expect(players.find((p) => p.pid === 'a')?.skin).toBeUndefined();
     expect(players.find((p) => p.pid === 'a')?.fx).toBe('holo');
+    // поза «Карьеры» — в матч по игроку (видна на триумфе); звание и рамка — только в лобби
+    expect(players.find((p) => p.pid === 'b')).toMatchObject({ pose: 'kiss' });
+    expect(players.find((p) => p.pid === 'b')).not.toHaveProperty('rank');
+    expect(last.room.members.find((m) => m.userId === 'b')).toMatchObject({ rank: 'lead', frame: 'gold' });
     room.close('test');
   });
 
@@ -81,5 +86,34 @@ describe('скин гардероба', () => {
     await until(() => la.room?.members.find((m) => m.userId === b.userId)?.skin === 'kotBanan', 3000, 'скин b в лобби у a');
     expect(la.room!.members.find((m) => m.userId === b.userId)?.fx).toBe('vhs');
     expect(la.room!.members.find((m) => m.userId === a.userId)?.skin).toBeUndefined();
+  });
+
+  it('«Карьера»: звание и рамка — в составе лобби, поза — у игрока в матче; меняются, когда игрок взял ступень', async () => {
+    const srv = new GameServer({ authSecret: SECRET, log: silentLogger });
+    servers.push(srv);
+    const port = await srv.listen(0, '127.0.0.1');
+    const http = `http://127.0.0.1:${port}`;
+    const ws = `ws://127.0.0.1:${port}/i/blue/ws`;
+    const anon = async () => (await (await fetch(`${http}/v1/auth/anon`, { method: 'POST' })).json()) as { userId: string; token: string };
+    const [a, b] = [await anon(), await anon()];
+    await srv.store.linkTelegram({ gameUser: b.userId, tgUser: 778, name: 'B', lang: 'ru' });
+    await srv.store.saveShopUser({ userId: 778, lang: 'ru', name: 'B', items: ['starter', 'lad:played1', 'lad:wins1'], pack: null, issued: [] });
+    const r = await fetch(`${http}/v1/rooms`, { method: 'POST', headers: { authorization: `Bearer ${a.token}`, 'content-type': 'application/json' }, body: JSON.stringify({ name: 'A' }) });
+    const { code } = (await r.json()) as { code: string };
+    const la = new ServerLink({ url: ws, token: a.token, selfId: a.userId, code, name: 'A', silenceMs: 60_000 });
+    const lb = new ServerLink({ url: ws, token: b.token, selfId: b.userId, code, name: 'B', silenceMs: 60_000 });
+    links.push(la, lb);
+    await la.connect();
+    await lb.connect();
+    const mb = () => la.room?.members.find((m) => m.userId === b.userId);
+    await until(() => mb()?.rank === 'extra', 3000, 'звание b в лобби у a');
+    expect(mb()?.pose).toBe('bravo');
+    expect(mb()?.frame).toBeUndefined();
+    expect(la.room!.members.find((m) => m.userId === a.userId)?.rank).toBeUndefined();
+    // взял ступени в лобби (учёт гардероба изменился) — у соседей обновилось без перезахода
+    const u = (await srv.store.shopUser(778))!;
+    // запись — через учёт, как у бота (shop.ts › take)
+    await (srv as unknown as { ledger: ShopLedger }).ledger.saveShopUser({ ...u, items: [...u.items, 'lad:played3', 'lad:wins3'] });
+    await until(() => mb()?.rank === 'episode' && mb()?.frame === 'silver', 3000, 'новое звание и рамка');
   });
 });

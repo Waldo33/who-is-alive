@@ -43,6 +43,8 @@ export interface PlayerInfo {
   skin?: string;
   /** Эффект на персонаже (`EFFECTS`, `shop.ts › auraOf`): по покупкам, как скин, и виден там же, где скин. Матч его не читает. */
   fx?: string;
+  /** Поза на триумфе («Карьера», career.ts › POSES): по ступеням, как скин; видят все на триумфе победителя. Матч её не читает. */
+  pose?: string;
 }
 
 export type Phase = 'countdown' | 'play' | 'accuse' | 'reveal' | 'results' | 'match_end';

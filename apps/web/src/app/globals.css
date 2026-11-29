@@ -689,3 +689,45 @@ button.summary { color: var(--sand); cursor: pointer; }
 .tile-dot { position: absolute; right: -8px; top: -10px; width: 26px; height: 26px; display: grid; place-items: center; font-style: normal; font-size: 11px;
   color: #fff; background: var(--magenta); box-shadow: 0 0 0 2px var(--ink); }
 .plan-take { flex-shrink: 0; width: 100%; max-width: 420px; }
+
+/* «Карьера» (game-core/career.ts): лесенка ступеней, звание, рамки карточки, позы */
+.lad { display: flex; gap: 3px; margin-top: 6px; }
+.lad i { flex: 1; height: 6px; background: var(--dusk); box-shadow: 0 0 0 1px var(--ink); }
+.lad i.ok { background: var(--green); }
+.lad i.now { background: linear-gradient(90deg, var(--yellow) var(--p, 0%), var(--dusk) var(--p, 0%)); }
+.rank-pill { display: inline-block; font-size: 8px; line-height: 1; padding: 4px 6px; white-space: nowrap; color: var(--ink); background: var(--sand); box-shadow: 0 0 0 2px var(--ink); }
+.rank-pill.r-extra { background: var(--slate); }
+.rank-pill.r-episode { background: var(--mist); }
+.rank-pill.r-second { background: var(--sand); }
+.rank-pill.r-lead { background: var(--amber); }
+.rank-pill.r-star { background: var(--yellow); box-shadow: 0 0 0 2px var(--ink), 0 0 0 4px var(--amber); }
+.plan-chip { font-style: normal; font-size: 8px; line-height: 1; padding: 6px 5px; text-transform: uppercase; color: var(--ink); background: var(--amber); box-shadow: 0 0 0 2px var(--ink); }
+.plan-chip.rank { background: var(--mist); }
+.plan-chip.frame { background: var(--yellow); }
+.plan-chip.pose { background: var(--coral, #f6757a); }
+.plan-chip.sticker { background: var(--green); }
+.haul-row .plan-chip.pop { animation: haul-pop 0.4s cubic-bezier(0.3, 1.8, 0.5, 1); }
+.career-strip { display: flex; align-items: center; gap: 8px; width: 100%; max-width: 420px; flex-shrink: 0; padding: 7px 10px; font-size: 10px; text-align: left;
+  background: var(--night); box-shadow: 0 0 0 2px var(--ink), inset 0 0 0 2px var(--dusk); }
+.career-strip b { font-weight: normal; color: var(--yellow); }
+.career-none, .career-next { font-size: 9px; line-height: 1.4; color: var(--mist); min-width: 0; }
+.career-next { margin-left: auto; text-align: right; }
+/* звание в лобби — плашкой на верхнем краю карточки: карточка не растёт */
+.cast-card > .rank-pill { position: absolute; top: -7px; left: 50%; transform: translateX(-50%); z-index: 2; font-size: 7px; padding: 3px 5px; }
+/* рамки карточки: серебро, плёнка, золото */
+.cast-card.frame-silver, .career-card.frame-silver { box-shadow: 0 0 0 2px var(--ink), inset 0 0 0 2px var(--mist), inset 0 0 0 4px var(--slate); }
+.cast-card.frame-gold, .career-card.frame-gold { box-shadow: 0 0 0 2px var(--ink), 0 0 0 4px var(--amber), inset 0 0 0 2px var(--yellow), inset 0 0 0 4px var(--amber); }
+.cast-card.frame-film, .career-card.frame-film { box-shadow: 0 0 0 2px var(--ink), inset 0 0 0 2px var(--ink); padding-top: 12px; padding-bottom: 12px; }
+.cast-card.frame-film::before, .cast-card.frame-film::after, .career-card.frame-film::before, .career-card.frame-film::after { content: ''; position: absolute; left: 2px; right: 2px; height: 6px;
+  background: var(--ink) repeating-linear-gradient(90deg, transparent 0 2px, var(--sand) 2px 6px, transparent 6px 8px) 0 1px / 100% 4px no-repeat; pointer-events: none; }
+.cast-card.frame-film::before, .career-card.frame-film::before { top: 2px; }
+.cast-card.frame-film::after, .career-card.frame-film::after { bottom: 2px; }
+.career-card { position: relative; display: grid; place-items: center; width: 132px; height: 150px; background: var(--night); box-shadow: 0 0 0 2px var(--ink); }
+.career-card .actor, .career-pose .actor { width: 84px; height: 108px; image-rendering: pixelated; display: block; }
+.career-pose { position: relative; display: grid; place-items: center; width: 170px; height: 170px; }
+.career-pose img { position: absolute; image-rendering: pixelated; }
+.career-pose.pose-oscar img { width: 28px; height: 56px; top: -6px; left: 71px; }
+.career-pose.pose-kiss img { width: 28px; height: 24px; top: 22px; left: 124px; animation: pose-float 1.2s steps(6) infinite; }
+.career-pose.pose-bravo img { width: 20px; height: 36px; bottom: 26px; left: 30px; }
+@keyframes pose-float { from { transform: translateY(8px); opacity: 1; } to { transform: translateY(-16px); opacity: 0.2; } }
+.haul-pic.career > .rank-pill { font-size: 14px; padding: 10px 14px; animation: haul-rise 0.45s cubic-bezier(0.3, 1.8, 0.5, 1); }

@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { DICTS, EMOJI_PACK, emojiIssued, emojiWanted, isRewardId, openRewards, rewardMark, STARTER_DRIP, MY_SLOT_EVERY, mySlots, mySlotIn, packGames, starterOpen, EFFECTS, EARN_PER_DAY, NO_STATS, badgesOf, EARN_PER_MATCH, MY_FIGS, MY_ISSUED, MY_MARKS, MY_MAX, MY_POSE_EMOJI, RETIRED_STICKERS, SHOP_ITEMS, STICKER_LIST, TEST_ITEM, buyItem, shopItem, priceOf, priceOk, canDrop, colMark, fmt, fxMark, isEffect, isLookIssued, lookIssued, stdLook, MY_COLORS, isMySticker, issuedBase, stickerFx, isSkin, isStickerId, myFigOpen, myIssued, offSticker, parseMySticker, pickEarned, skinOf, wearItems, auraOf, auraItems } from '@kto/game-core';
+import { DICTS, EMOJI_PACK, emojiIssued, emojiWanted, isRewardId, openRewards, rewardMark, STARTER_DRIP, MY_SLOT_EVERY, mySlots, mySlotIn, packGames, starterOpen, EFFECTS, EARN_PER_DAY, NO_STATS, badgesOf, EARN_PER_MATCH, MY_FIGS, MY_ISSUED, MY_MARKS, MY_MAX, MY_POSE_EMOJI, RETIRED_STICKERS, SHOP_ITEMS, STICKER_LIST, TEST_ITEM, buyItem, shopItem, priceOf, priceOk, canDrop, colMark, fmt, fxMark, isEffect, isLookIssued, lookIssued, stdLook, MY_COLORS, isMySticker, issuedBase, stickerFx, isSkin, isStickerId, myFigOpen, myIssued, offSticker, parseMySticker, pickEarned, skinOf, wearItems, auraOf, auraItems, CAREER_STEPS, careerMark, careerOf, reachedSteps, takenSteps } from '@kto/game-core';
 import { SKIN_BADGE_EMOJI } from '@kto/game-core';
 import { PREMIERE, PREMIERE_BADGE, PREMIERE_ENTRY, premierePhase } from '@kto/game-core';
 import type { MilestoneId, ShopItemId } from '@kto/game-core';
@@ -59,10 +59,11 @@ export type VerifyToken = (token: string) => Promise<string | null>;
 
 /** Учёт в своей базе (бот и игровой сервер в одном процессе: разработка, тесты). */
 /** onLink — игрок сервера связан с Telegram (его скин теперь известен: server.ts обновит комнату). */
-export function localLedger(store: Store, verify?: VerifyToken, onLink?: (gameUser: string) => void): ShopLedger {
+export function localLedger(store: Store, verify?: VerifyToken, onLink?: (gameUser: string) => void, onSave?: (tgUser: number) => void): ShopLedger {
   return {
     shopUser: (id) => store.shopUser(id),
-    saveShopUser: (u) => store.saveShopUser(u),
+    // учёт изменился (надел скин, взял ступень «Карьеры») — лобби, где сидит игрок, обновит его облик
+    saveShopUser: (u) => store.saveShopUser(u).then(() => onSave?.(u.userId)),
     shopUsersWith: (item) => store.shopUsersWith(item),
     shopPacks: (after, limit) => store.shopPacks(after, limit),
     packOwn: (id) => store.packOwn(id),
@@ -114,7 +115,7 @@ export const waitingOf = (items: readonly string[]): { at: number; mark: string;
     const j = raw.indexOf(':', 3);
     const at = Number(raw.slice(3, j));
     const mark = raw.slice(j + 1);
-    return j > 3 && Number.isFinite(at) && (mark.startsWith('st:') || mark.startsWith('em:')) ? [{ at, mark, raw }] : [];
+    return j > 3 && Number.isFinite(at) && (mark.startsWith('st:') || mark.startsWith('em:') || mark.startsWith('lad:')) ? [{ at, mark, raw }] : [];
   });
 /** Отметка есть — выдана или ждёт «Забрать». */
 const hasMark = (items: readonly string[], mark: string) => items.includes(mark) || items.some((i) => i.startsWith('wt:') && i.endsWith(`:${mark}`));
@@ -124,7 +125,7 @@ const earnable = (items: readonly string[]) =>
 /** Напоминание о стикерах — с 10 до 22 по Москве (не ночью). */
 const REMIND_FROM = 10;
 const REMIND_TO = 22;
-const ITEM = /^(?:starter|(?:st|in|own|made|off|wear|aura):[A-Za-z]{1,24}|[A-Za-z]{1,24}|day:\d{8}:\d{1,2}|remind:\d{8}|fx:[A-Za-z]{1,24}:[a-z]{2,8}|col:[A-Za-z]{1,24}:\d|games:\d{1,5})$/;
+const ITEM = /^(?:starter|(?:st|in|own|made|off|wear|aura):[A-Za-z]{1,24}|[A-Za-z]{1,24}|day:\d{8}:\d{1,2}|remind:\d{8}|fx:[A-Za-z]{1,24}:[a-z]{2,8}|col:[A-Za-z]{1,24}:\d|games:\d{1,5}|lad:[a-z]{1,8}\d{1,3})$/;
 const PACK = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 /**
  * Номер платежа Telegram (telegram_payment_charge_id): у звёзд — длинный «stx…» с символами base64 и прочими.
@@ -455,6 +456,8 @@ export class Shop {
   }
 
   private async state(id: number, kick: boolean) {
+    // «Карьера»: пройденные ступени — в «Забрать» (счётчики считает сервер после матча)
+    if (kick) await this.careerSync(id);
     let u = await this.d.ledger.shopUser(id);
     // не забранное за сутки — выдать само (игрок закрыл игру, старая вкладка)
     if (kick && u && waitingOf(u.items).some((w) => (this.d.now ?? Date.now)() - w.at >= WAIT_MS)) {
@@ -497,7 +500,10 @@ export class Shop {
       waiting: {
         stickers: waitingOf(u?.items ?? []).filter((w) => w.mark.startsWith('st:')).map((w) => w.mark.slice(3)),
         rewards: waitingOf(u?.items ?? []).filter((w) => w.mark.startsWith('em:')).map((w) => w.mark.slice(3)),
+        career: waitingOf(u?.items ?? []).filter((w) => w.mark.startsWith('lad:')).map((w) => w.mark.slice(4)),
       },
+      /** «Карьера»: счётчики, взятые ступени и что они дают (звание, рамка, поза). */
+      career: await this.careerState(id, u?.items ?? []),
       /** Дневной лимит стикеров за матчи исчерпан — когда снова (мс); null — можно открывать. */
       earnNext: u && earnedToday(u.items, now) >= EARN_PER_DAY && earnable(u.items).length ? nextDay(now) : null,
       /** Эффекты на стандартных стикерах пака: id → эффект (только купленные). */
@@ -967,6 +973,57 @@ export class Shop {
     return run;
   }
 
+  private async stats(id: number): Promise<BadgeStats | null> {
+    if (!this.d.ledger.tgStats) return null;
+    try {
+      return { ...NO_STATS, ...(await this.d.ledger.tgStats(id)) };
+    } catch {
+      return null;
+    }
+  }
+
+  private async careerState(id: number, items: readonly string[]) {
+    const s = await this.stats(id);
+    if (!s) return null;
+    const taken = takenSteps(items);
+    return { matches: s.matches, wins: s.wins, cuts: s.cuts, taken, ...careerOf(taken) };
+  }
+
+  /**
+   * «Карьера» (game-core/career.ts): ступени, до которых игрок дошёл по счётчикам `tg_stats`, — в «Забрать»
+   * (`wt:<мс>:lad:<ступень>`); бонусный стикер ступени — тоже ждущий, вне дневного лимита (это награда, а не матч).
+   * Уже сыгранное засчитывается: старый игрок с 30 матчами получит все пройденные ступени разом.
+   * В очереди игрока: запись предметов не перетрёт выдачу, которая идёт прямо сейчас.
+   */
+  private careerSync(id: number): Promise<void> {
+    const prev = this.queue.get(id) ?? Promise.resolve();
+    const run = prev
+      .then(async () => {
+        const s = await this.stats(id);
+        if (!s) return;
+        const u = await this.d.ledger.shopUser(id);
+        if (!u) return;
+        const fresh = reachedSteps(s).filter((k) => !hasMark(u.items, careerMark(k)));
+        if (!fresh.length) return;
+        const now = (this.d.now ?? Date.now)();
+        for (const k of fresh) {
+          u.items.push(waitMark(now, careerMark(k)));
+          if (!CAREER_STEPS.find((x) => x.key === k)?.rewards.some((r) => r.kind === 'sticker')) continue;
+          const st = pickEarned(earnable(u.items), 1)[0];
+          if (st) u.items.push(waitMark(now, `st:${st.id}`));
+        }
+        if (!u.items.includes(WAIT_FLAG)) u.items.push(WAIT_FLAG);
+        await this.d.ledger.saveShopUser(u);
+        this.d.log('info', 'shop_career', { n: fresh.length });
+      })
+      .catch((e: unknown) => this.d.log('warn', 'shop_career', errFields(e)));
+    this.queue.set(id, run);
+    void run.finally(() => {
+      if (this.queue.get(id) === run) this.queue.delete(id);
+    });
+    return run;
+  }
+
   /** «Забрать» после матча или в «Съёмочном плане»: что выдали — для «Снято!» на телефоне, и состояние. */
   private async takeRoute(id: number): Promise<ShopReply> {
     const took = await this.take(id, Infinity);
@@ -977,8 +1034,8 @@ export class Shop {
    * Выдать ждущие награды, открытые не позже `upTo` (Infinity — все): отметки `wt:` → `st:`/`em:`, в очереди игрока;
    * стикеры кладёт в пак бот следом (той же очередью), эмодзи — в личный набор.
    */
-  private async take(id: number, upTo: number): Promise<{ stickers: string[]; rewards: string[] }> {
-    const took = { stickers: [] as string[], rewards: [] as string[] };
+  private async take(id: number, upTo: number): Promise<{ stickers: string[]; rewards: string[]; career: string[] }> {
+    const took = { stickers: [] as string[], rewards: [] as string[], career: [] as string[] };
     const prev = this.queue.get(id) ?? Promise.resolve();
     const run = prev.then(async () => {
       const u = await this.d.ledger.shopUser(id);
@@ -990,8 +1047,11 @@ export class Shop {
       u.items = [...u.items.filter((i) => !raw.has(i)), ...marks];
       if (!waitingOf(u.items).length) u.items = u.items.filter((i) => i !== WAIT_FLAG);
       await this.d.ledger.saveShopUser(u);
-      for (const m of marks) (m.startsWith('st:') ? took.stickers : took.rewards).push(m.slice(3));
-      this.d.log('info', 'shop_take', { st: took.stickers.length, em: took.rewards.length });
+      for (const m of marks) {
+        if (m.startsWith('lad:')) took.career.push(m.slice(4));
+        else (m.startsWith('st:') ? took.stickers : took.rewards).push(m.slice(3));
+      }
+      this.d.log('info', 'shop_take', { st: took.stickers.length, em: took.rewards.length, lad: took.career.length });
     });
     const tail = run.catch((e: unknown) => this.d.log('warn', 'shop_take', errFields(e)));
     this.queue.set(id, tail);

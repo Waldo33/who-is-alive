@@ -26,9 +26,11 @@ export interface BadgeStats {
   jackpots: number;
   /** Сколько раз выбил череп в «Крутке». */
   skulls: number;
+  /** Сколько живых актёров вырезал (с 29.11.2026, «Карьера»). */
+  cuts: number;
 }
 
-export const NO_STATS: BadgeStats = { matches: 0, wins: 0, rooms: 0, lastWin: null, jackpots: 0, skulls: 0 };
+export const NO_STATS: BadgeStats = { matches: 0, wins: 0, rooms: 0, lastWin: null, jackpots: 0, skulls: 0, cuts: 0 };
 
 /** «Звезда дубля» держится сутки после победы (и в статусе — на столько же). */
 export const STAR_MS = 24 * 3600_000;
@@ -128,4 +130,6 @@ export interface StatsDelta {
   /** 777 и черепа в «Крутках» матча (нет — 0; старые вызовы не шлют). */
   jackpots?: number;
   skulls?: number;
+  /** Вырезал живых в матче (нет — 0). */
+  cuts?: number;
 }

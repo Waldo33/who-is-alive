@@ -43,7 +43,7 @@ export default function HomeClient() {
   // награды за матч ждут «Забрать»: число на плитке «Съёмочного плана» (из последнего ответа гардероба)
   const [waitN, setWaitN] = useState(0);
   useEffect(() => {
-    const count = (w: { stickers: string[]; rewards: string[] } | undefined) => setWaitN((w?.stickers.length ?? 0) + (w?.rewards.length ?? 0));
+    const count = (w: { stickers: string[]; rewards: string[]; career?: string[] } | undefined) => setWaitN((w?.stickers.length ?? 0) + (w?.rewards.length ?? 0) + (w?.career?.length ?? 0));
     count(shopCached()?.waiting);
     // после матча (ушёл, не дождавшись «Ещё раз») кэш ещё старый — спросить сервер
     if (shopSignedIn()) void shopState().then((st) => st && count(st.waiting));

@@ -41,6 +41,9 @@ export interface Member {
   skin?: string;
   /** Эффект на персонаже (по покупкам, как скин) — в лобби его видят все. */
   fx?: string;
+  /** «Карьера» (подставляет сервер по ступеням): звание у имени и рамка карточки. */
+  rank?: string;
+  frame?: string;
 }
 
 export interface RoomState {
