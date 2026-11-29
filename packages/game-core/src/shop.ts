@@ -261,7 +261,7 @@ export const isStickerId = (id: unknown): id is StickerId => STICKER_LIST.some((
 
 /** Итоги дубля, которых хватает для `earnedEvents` (RoundSummary целиком или запись матча). */
 export type EarnRound = Pick<RoundSummary, 'reveal' | 'awards' | 'accusations'> &
-  Partial<Pick<RoundSummary, 'starWinner' | 'points'>> & {
+  Partial<Pick<RoundSummary, 'starWinner' | 'points' | 'botHits'>> & {
     /** Площадка дубля (индекс THEME_RULES). */
     theme?: number;
   };
@@ -279,10 +279,14 @@ export function earnedEvents(pid: string, rounds: EarnRound[], match: Pick<Match
     if (r.accusations.some((a) => a.pid === pid)) out.add('accuse');
     if (r.starWinner === pid) out.add('stars');
     if ((r.points?.[pid]?.slot ?? 0) > 0) out.add('jackpot');
+    // точно по условию, а не по карточке награды: карточек за дубль не больше двух и «Параноик» — только у одного
+    const me = r.reveal.find((x) => x.pid === pid);
+    if (me?.alive && !r.accusations.some((a) => a.eid === me.eid)) out.add('unsuspected');
+    if ((r.botHits?.[pid] ?? 0) >= 2) out.add('paranoid');
     for (const a of r.awards) {
       if (!a.pids.includes(pid)) continue;
-      if (a.id === 'paranoid') out.add('paranoid');
-      if (a.id === 'botlike') out.add('unsuspected');
+      // старые записи без botHits — по карточке, как раньше
+      if (a.id === 'paranoid' && !r.botHits) out.add('paranoid');
     }
   }
   return out;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CAREER_STEPS, LADDERS, NO_STATS, badgesOf, careerOf, ladderViews, planTasks, reachedSteps, takenSteps } from '../src';
+import { CAREER_STEPS, LADDERS, NO_STATS, STEP_STICKER_EVENT, badgesOf, careerOf, earnedEvents, ladderViews, planTasks, reachedSteps, takenSteps } from '../src';
 
 const stats = (matches: number, wins = 0, cuts = 0) => ({ ...NO_STATS, matches, wins, cuts });
 
@@ -47,5 +47,31 @@ describe('«Карьера»: лесенки', () => {
     const p = tasks.find((t) => t.id === 'ladPlayed')!;
     expect(p).toMatchObject({ n: 2, of: 3, step: { key: 'played3', n: 2, of: 6 }, done: false });
     expect(p.rewards.map((r) => (r.kind === 'career' ? r.r.kind : r.kind))).toEqual(['sticker', 'rank']);
+  });
+
+  it('пройдено несколько ступеней разом — видна самая дальняя («Сыграй 10», а не «Сыграй 1»)', () => {
+    expect(ladderViews(stats(12), []).find((x) => x.ladder === 'played')).toMatchObject({ key: 'played10', of: 10, reached: true, step: 4 });
+  });
+
+  it('бонусный стикер — только «за то же самое», у ударов его нет', () => {
+    expect(STEP_STICKER_EVENT).toEqual({ played: 'played', wins: 'win', cuts: null });
+    for (const s of LADDERS.cuts) expect(s.rewards.some((r) => r.kind === 'sticker')).toBe(false);
+  });
+});
+
+describe('условия заданий — точно по тексту', () => {
+  const round = (over: object) => ({ reveal: [{ pid: 'a', eid: 1, alive: true, x: 0, y: 0 }, { pid: 'b', eid: 2, alive: false, x: 0, y: 0 }], awards: [], accusations: [], ...over });
+  const win = { winners: ['b'] };
+  it('«Доиграй дубль вне подозрений»: дожил и никто не поставил на тебя «?» — без карточки награды', () => {
+    expect(earnedEvents('a', [round({})], win).has('unsuspected')).toBe(true);
+    expect(earnedEvents('a', [round({ accusations: [{ pid: 'b', eid: 1, correct: true }] })], win).has('unsuspected')).toBe(false);
+    expect(earnedEvents('b', [round({})], win).has('unsuspected')).toBe(false);
+  });
+  it('«Ударь двух ботов за дубль»: по счёту ударов, даже если карточку «Параноик» получил другой', () => {
+    expect(earnedEvents('a', [round({ botHits: { a: 2, b: 3 } })], win).has('paranoid')).toBe(true);
+    expect(earnedEvents('a', [round({ botHits: { a: 1 } })], win).has('paranoid')).toBe(false);
+  });
+  it('«Выбей 777» — только за очки «Крутки»', () => {
+    expect(earnedEvents('a', [round({})], win).has('jackpot')).toBe(false);
   });
 });

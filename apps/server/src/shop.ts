@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { DICTS, EMOJI_PACK, emojiIssued, emojiWanted, isRewardId, openRewards, rewardMark, STARTER_DRIP, MY_SLOT_EVERY, mySlots, mySlotIn, packGames, starterOpen, EFFECTS, EARN_PER_DAY, NO_STATS, badgesOf, EARN_PER_MATCH, MY_FIGS, MY_ISSUED, MY_MARKS, MY_MAX, MY_POSE_EMOJI, RETIRED_STICKERS, SHOP_ITEMS, STICKER_LIST, TEST_ITEM, buyItem, shopItem, priceOf, priceOk, canDrop, colMark, fmt, fxMark, isEffect, isLookIssued, lookIssued, stdLook, MY_COLORS, isMySticker, issuedBase, stickerFx, isSkin, isStickerId, myFigOpen, myIssued, offSticker, parseMySticker, pickEarned, skinOf, wearItems, auraOf, auraItems, CAREER_STEPS, careerMark, careerOf, reachedSteps, takenSteps } from '@kto/game-core';
+import { DICTS, EMOJI_PACK, emojiIssued, emojiWanted, isRewardId, openRewards, rewardMark, STARTER_DRIP, MY_SLOT_EVERY, mySlots, mySlotIn, packGames, starterOpen, EFFECTS, EARN_PER_DAY, NO_STATS, badgesOf, EARN_PER_MATCH, MY_FIGS, MY_ISSUED, MY_MARKS, MY_MAX, MY_POSE_EMOJI, RETIRED_STICKERS, SHOP_ITEMS, STICKER_LIST, TEST_ITEM, buyItem, shopItem, priceOf, priceOk, canDrop, colMark, fmt, fxMark, isEffect, isLookIssued, lookIssued, stdLook, MY_COLORS, isMySticker, issuedBase, stickerFx, isSkin, isStickerId, myFigOpen, myIssued, offSticker, parseMySticker, pickEarned, skinOf, wearItems, auraOf, auraItems, CAREER_STEPS, STEP_STICKER_EVENT, careerMark, careerOf, reachedSteps, takenSteps } from '@kto/game-core';
 import { SKIN_BADGE_EMOJI } from '@kto/game-core';
 import { PREMIERE, PREMIERE_BADGE, PREMIERE_ENTRY, premierePhase } from '@kto/game-core';
 import type { MilestoneId, ShopItemId } from '@kto/game-core';
@@ -1003,18 +1003,32 @@ export class Shop {
         if (!s) return;
         const u = await this.d.ledger.shopUser(id);
         if (!u) return;
+        // починка 29.11: бонусный стикер ступени брался из любого задания («Выбей 777» открывался без 777) —
+        // ждущие стикеры, выданные вместе со ступенью, но не «за то же самое», убираем
+        const lads = waitingOf(u.items).filter((w) => w.mark.startsWith('lad:'));
+        const wrong = waitingOf(u.items).filter((w) => {
+          const same = lads.filter((l) => l.at === w.at).map((l) => l.mark.slice(4));
+          if (!w.mark.startsWith('st:') || !same.length) return false;
+          const ev = STICKER_LIST.find((x) => x.id === w.mark.slice(3))?.earn;
+          const ok = CAREER_STEPS.filter((x) => same.includes(x.key)).map((x) => STEP_STICKER_EVENT[x.ladder]);
+          return !ev || !ok.includes(ev);
+        });
+        if (wrong.length) u.items = u.items.filter((i) => !wrong.some((w) => w.raw === i));
         const fresh = reachedSteps(s).filter((k) => !hasMark(u.items, careerMark(k)));
-        if (!fresh.length) return;
+        if (!fresh.length && !wrong.length) return;
         const now = (this.d.now ?? Date.now)();
         for (const k of fresh) {
           u.items.push(waitMark(now, careerMark(k)));
-          if (!CAREER_STEPS.find((x) => x.key === k)?.rewards.some((r) => r.kind === 'sticker')) continue;
-          const st = pickEarned(earnable(u.items), 1)[0];
+          const step = CAREER_STEPS.find((x) => x.key === k);
+          const ev = step ? STEP_STICKER_EVENT[step.ladder] : null;
+          if (!ev || !step?.rewards.some((r) => r.kind === 'sticker')) continue;
+          const st = pickEarned(earnable(u.items).filter((x) => x.earn === ev), 1)[0];
           if (st) u.items.push(waitMark(now, `st:${st.id}`));
         }
-        if (!u.items.includes(WAIT_FLAG)) u.items.push(WAIT_FLAG);
+        if (!waitingOf(u.items).length) u.items = u.items.filter((i) => i !== WAIT_FLAG);
+        else if (!u.items.includes(WAIT_FLAG)) u.items.push(WAIT_FLAG);
         await this.d.ledger.saveShopUser(u);
-        this.d.log('info', 'shop_career', { n: fresh.length });
+        this.d.log('info', 'shop_career', { n: fresh.length, ...(wrong.length ? { fixed: wrong.length } : {}) });
       })
       .catch((e: unknown) => this.d.log('warn', 'shop_career', errFields(e)));
     this.queue.set(id, run);

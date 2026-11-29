@@ -7,7 +7,7 @@ import { silentLogger } from '../src/log';
 import { GameServer } from '../src/server';
 import { RemoteLedger, Shop, boughtText, localLedger, packName, shopLedgerOp, wantedStickers } from '../src/shop';
 import { MemoryStore } from '../src/store';
-import { MY_MAX, NO_STATS, PREMIERE_BADGE, mySlots, SHOP_ITEMS, buyItem, shopItem, auraOf, badgesOf, skinOf } from '@kto/game-core';
+import { MY_MAX, NO_STATS, STICKER_LIST, PREMIERE_BADGE, mySlots, SHOP_ITEMS, buyItem, shopItem, auraOf, badgesOf, skinOf } from '@kto/game-core';
 
 /** Гардероб: бесплатный пак, покупка за звёзды, выдача стикеров в личный пак (shop.ts). */
 
@@ -863,23 +863,38 @@ describe('гардероб', () => {
     type St = { waiting: { stickers: string[]; career: string[] }; career: { matches: number; cuts: number; taken: string[]; rank: string | null; pose: string | null } };
     const st = (await bot.handle('POST', '/shop', {}, { initData: initData(ANYA) })).body as St;
     expect([...st.waiting.career].sort()).toEqual(['cuts1', 'played1', 'played3', 'wins1']);
-    // стикер у played1, played3, cuts1 — три бонусных, ждут вместе со ступенями
-    expect(st.waiting.stickers.length).toBe(3);
+    // стикер у played1 и played3 — два бонусных, ждут вместе со ступенями; только «за игру»: чужое задание («Выбей 777») не открывается
+    expect(st.waiting.stickers.length).toBeLessThanOrEqual(2);
+    expect(st.waiting.stickers.every((id) => STICKER_LIST.find((x) => x.id === id)?.earn === 'played')).toBe(true);
     expect(st.career).toMatchObject({ matches: 3, cuts: 1, taken: [], rank: null });
     // повторный заход не выдаёт второй раз
     const again = (await bot.handle('POST', '/shop', {}, { initData: initData(ANYA) })).body as St;
     expect(again.waiting.career.length).toBe(4);
-    expect(again.waiting.stickers.length).toBe(3);
+    expect(again.waiting.stickers).toEqual(st.waiting.stickers);
     const r = (await bot.handle('POST', '/shop/take', {}, { initData: initData(ANYA) })).body as St & { took: { career: string[]; stickers: string[] } };
     expect([...r.took.career].sort()).toEqual(['cuts1', 'played1', 'played3', 'wins1']);
-    expect(r.took.stickers.length).toBe(3);
-    expect(r.career).toMatchObject({ rank: 'episode', pose: 'bravo' });
+    expect(r.took.stickers).toEqual(st.waiting.stickers);
+    expect(r.career).toMatchObject({ rank: 'episode', pose: 'kiss' });
     expect(r.waiting.career).toEqual([]);
     // следующий заход без новых матчей — ничего нового
     const later = (await bot.handle('POST', '/shop', {}, { initData: initData(ANYA) })).body as St;
     expect(later.waiting.career).toEqual([]);
     const u = (await store.shopUser(77))!;
     expect(u.items.filter((i) => i.startsWith('lad:')).sort()).toEqual(['lad:cuts1', 'lad:played1', 'lad:played3', 'lad:wins1']);
+  });
+
+  it('«Карьера», починка: ждущий чужой стикер, выданный со ступенью (Джекпот без 777), убирается при заходе', async () => {
+    const { bot, store } = makeBot();
+    await played(bot);
+    await bot.handle('POST', '/shop/claim', {}, { initData: initData(ANYA) });
+    await store.bumpTgStats(77, { matches: 1, wins: 0, rooms: 0, winAt: null });
+    const u = (await store.shopUser(77))!;
+    const at = Date.now() - 60_000;
+    await store.saveShopUser({ ...u, items: [...u.items, `wt:${at}:lad:played1`, `wt:${at}:st:jackpot`, `wt:${at - 5}:st:star`, 'wtq'] });
+    const st = (await bot.handle('POST', '/shop', {}, { initData: initData(ANYA) })).body as { waiting: { stickers: string[]; career: string[] } };
+    expect(st.waiting.career).toEqual(['played1']);
+    // джекпот ушёл, стикер за матч (не со ступенью) остался
+    expect(st.waiting.stickers).toEqual(['star']);
   });
 
   it('ждущие «Забрать» без захода в игру: обход выдаёт их через сутки и снимает отметку', async () => {

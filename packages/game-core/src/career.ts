@@ -54,21 +54,26 @@ export const LADDERS: Record<LadderId, readonly { at: number; rewards: readonly 
   wins: [
     { at: 1, rewards: [pose('bravo')] },
     { at: 3, rewards: [frame('silver')] },
-    { at: 5, rewards: [rank('second')] },
+    { at: 5, rewards: [st] },
     { at: 10, rewards: [st, frame('gold')] },
     { at: 25, rewards: [rank('lead'), pose('oscar')] },
     { at: 100, rewards: [rank('star'), badge('oscar')] },
   ],
+  // стикеров за удары нет (стикер «Вырезан» — за то, что вырезали тебя), поэтому здесь — поза и звание
   cuts: [
-    { at: 1, rewards: [st] },
-    { at: 5, rewards: [pose('kiss')] },
-    { at: 15, rewards: [st] },
-    { at: 50, rewards: [st] },
+    { at: 1, rewards: [pose('kiss')] },
+    { at: 5, rewards: [rank('second')] },
   ],
 };
 export const LADDER_IDS = Object.keys(LADDERS) as LadderId[];
 
 export const stepKey = (ladder: LadderId, at: number): string => `${ladder}${at}`;
+/**
+ * Бонусный стикер ступени — только «за то же самое»: за матчи — стикер «за игру», за победы — «за победу».
+ * Иначе стикер чужого задания («Выбей 777») откроется без него, и задание в плане покажется выполненным.
+ */
+export const STEP_STICKER_EVENT: Record<LadderId, string | null> = { played: 'played', wins: 'win', cuts: null };
+
 export const careerMark = (key: string): string => `lad:${key}`;
 export const CAREER_STEPS: readonly (CareerStep & { key: string })[] = LADDER_IDS.flatMap((l) => LADDERS[l].map((s) => ({ ladder: l, ...s, key: stepKey(l, s.at) })));
 export const careerStep = (key: string) => CAREER_STEPS.find((s) => s.key === key) ?? null;
@@ -124,8 +129,11 @@ export interface LadderView {
 export function ladderViews(stats: BadgeStats, taken: readonly string[]): LadderView[] {
   return LADDER_IDS.flatMap((l) => {
     const list = LADDERS[l];
-    const i = list.findIndex((s) => !taken.includes(stepKey(l, s.at)));
-    if (i < 0) return [];
+    const first = list.findIndex((s) => !taken.includes(stepKey(l, s.at)));
+    if (first < 0) return [];
+    // пройдено несколько ступеней разом (уже сыгранное) — показываем самую дальнюю из них: «Сыграй 10», а не «Сыграй 1»
+    let i = first;
+    while (i + 1 < list.length && !taken.includes(stepKey(l, list[i + 1].at)) && ladderCount(l, stats) >= list[i + 1].at) i++;
     const s = list[i];
     const n = Math.min(s.at, Math.max(0, ladderCount(l, stats)));
     return [{ ladder: l, key: stepKey(l, s.at), step: i + 1, steps: list.length, n, of: s.at, rewards: s.rewards, reached: n >= s.at }];

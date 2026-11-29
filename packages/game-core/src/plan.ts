@@ -5,7 +5,7 @@ import type { EarnId, StickerId, StickerMeta } from './shop';
 import type { BadgeId } from './badges';
 import { THEME_RULES } from './themes';
 import { NO_STATS } from './badges';
-import { ladderViews } from './career';
+import { STEP_STICKER_EVENT, ladderViews } from './career';
 import type { CareerReward, LadderId } from './career';
 
 /**
@@ -92,8 +92,11 @@ export function planTasks(p: PlanInput): PlanTask[] {
     const c = p.career;
     for (const v of ladderViews({ ...NO_STATS, matches: c.matches, wins: c.wins, cuts: c.cuts }, c.taken)) {
       const have = c.taken.includes(v.key);
+      // бонусный стикер — только пока есть неоткрытый «за то же самое» (shop.ts › careerSync), иначе плашку не обещаем
+      const ev = STEP_STICKER_EVENT[v.ladder];
+      const stickerLeft = !!ev && STICKER_LIST.some((x) => x.earn === ev && reachable(x, p.items) && !open.has(x.id));
       const rewards = v.rewards.flatMap((r): PlanReward[] =>
-        r.kind === 'badge' ? (badge(r.id) ? [{ kind: 'badge', id: r.id, have: !!badge(r.id)?.have }] : []) : [{ kind: 'career', step: v.key, r, have }],
+        r.kind === 'sticker' && !stickerLeft && !v.reached ? [] : r.kind === 'badge' ? (badge(r.id) ? [{ kind: 'badge', id: r.id, have: !!badge(r.id)?.have }] : []) : [{ kind: 'career', step: v.key, r, have }],
       );
       push(LADDER_TASK[v.ladder], rewards, v.n, v.of);
       const t = tasks[tasks.length - 1];

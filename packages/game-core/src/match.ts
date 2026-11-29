@@ -156,6 +156,8 @@ export interface RoundSummary {
   replayTo: number;
   /** Кто кого выбил (сущности). После разоблачения это уже не секрет — для повтора и клипа. */
   kills?: { by: number; victim: number; at: number }[];
+  /** Удары по ботам за дубль по игрокам (только у кого были) — для задания «Ударь двух ботов» (shop.ts › earnedEvents). */
+  botHits?: Record<string, number>;
   /** «Казино»: что выпало каждому игроку на каждой «Крутке» (at — начало «Крутки»). После дубля не секрет — для клипа. */
   slots?: SlotRecord[];
 }
@@ -1557,6 +1559,7 @@ export class MatchSim {
       replayFrom,
       replayTo,
       kills: [...this.roundKills],
+      ...(stats.some((x) => x.botHits > 0) ? { botHits: Object.fromEntries(stats.filter((x) => x.botHits > 0).map((x) => [x.pid, x.botHits])) } : {}),
       ...(this.roundSpins.length ? { slots: [...this.roundSpins] } : {}),
     };
     this.setPhase('reveal', revealMs(cfg));
