@@ -382,22 +382,25 @@ export const PLAY_ART: Art[] = [
     },
   },
   {
-    // дёрнул рычаг — барабаны встают 7-7-7, из лотка сыплются монеты
+    // дёрнул рычаг — барабаны встают 7-7-7, из лотка сыплются монеты; надпись выскакивает только на 777
     id: 'jackpot',
     draw(g, t, lang) {
-      const stopped = t < 6 ? 0 : t < 9 ? 1 : t < 12 ? 2 : 3;
+      const win = 10;
+      const stopped = t < 4 ? 0 : t < 7 ? 1 : t < win ? 2 : 3;
       put(g, slotMachine(t, stopped, t < 3 ? 1 : 0), MID - 34, 4);
       if (stopped === 3) {
         for (let i = 0; i < 6; i++) {
-          const k = t - 12 + (i % 3);
+          const k = t - win + (i % 3);
           if (k < 0) continue;
           const x = MID - 26 + i * 9 + (i % 2 ? k : -k);
           const y = 60 + Math.round(k * k * 0.6) - (i % 3) * 2;
           if (y < 80) coin(g, x, y, t + i);
         }
         if (t % 2) for (const [x, y] of [[8, 20], [84, 26], [10, 46], [86, 50]]) star(g, x, y);
+        // выскакивает снизу с белой вспышкой и садится на место
+        const k = t - win;
+        cap(g, 'jackpot', lang, 84 + (k === 0 ? 4 : k === 1 ? -2 : 0), k < 2 && k % 2 === 0 ? PAL.white : PAL.yellow);
       }
-      cap(g, 'jackpot', lang, 84, stopped === 3 ? PAL.yellow : PAL.white);
     },
   },
   {
