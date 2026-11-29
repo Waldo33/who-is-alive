@@ -132,6 +132,8 @@ export interface SceneInit {
   spectator?: { delaySec: number; watching: () => boolean };
   /** Режиссёр жмёт «Ещё дубль»: true — комната сама начала новый матч (пришли новые игроки). */
   onRematch?: () => boolean;
+  /** Итоги матча на экране (триумф закончился или его не было) — раз за матч: комната показывает «Снято за матч». */
+  onMatchEndShown?: () => void;
   /**
    * Клип выбывшего монтирует игровой сервер (комната): файл или null — тогда клип пишет телефон.
    * onEta — сколько мс ждать (для прогресса на кнопке).
@@ -319,6 +321,8 @@ export class GameScene extends Phaser.Scene {
   private crownEid = -1;
   /** Момент триумфа победителя матча уже показан (до следующего матча). */
   private triumphShown = false;
+  /** Итоги матча уже показаны (onMatchEndShown — раз за матч). */
+  private endShown = false;
   private hud: Record<string, Phaser.GameObjects.BitmapText> = {};
   private hudIcons: Phaser.GameObjects.Image[] = [];
   private hudStars: Phaser.GameObjects.Image[] = [];
@@ -1382,7 +1386,7 @@ export class GameScene extends Phaser.Scene {
       setErrorScene({ phase: n.phase });
       // начало матча — звуковой логотип игры, дальше — обычный отсчёт
       if (n.phase === 'countdown') this.audio.play(this.sim.round === 1 ? 'logo' : 'count');
-      if (n.phase !== 'match_end') this.triumphShown = false;
+      if (n.phase !== 'match_end') this.triumphShown = this.endShown = false;
       // Telegram: посреди матча — переспросить, если закрывают приложение
       if (!this.init0.tutorial && !this.init0.spectator) setClosingConfirmation(n.phase !== 'match_end');
       if (n.phase === 'play') {
@@ -4422,6 +4426,10 @@ export class GameScene extends Phaser.Scene {
         this.buildMatchEnd();
       });
       return;
+    }
+    if (!this.endShown && !this.init0.spectator) {
+      this.endShown = true;
+      this.init0.onMatchEndShown?.();
     }
     this.ovPanel(8, AY + 8, 164, 244);
     // в «Купальской ночи» вместо короны — цвет папоротника

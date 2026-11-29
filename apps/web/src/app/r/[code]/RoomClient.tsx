@@ -216,18 +216,13 @@ export default function RoomClient({ code, bot = false }: { code: string; bot?: 
     screen = (
       <GameView key={state.gameId} room={roomRef.current!} lang={lang} audio={audioRef} t={t} spectator={watching} onSettings={() => bar.current?.openSettings()} onExit={goHome} />
     );
-  } else
-    screen = (
-      <>
-        <Lobby t={t} lang={lang} state={state} room={roomRef.current!} onGesture={unlockAudio} sfxOff={sfxOff} />
-        {/* «Ещё раз»: сначала «Снято за матч» — прогресс заданий и «Забрать»; забрал — «Готов» сам */}
-        {state.haul && <MatchHaul t={t} lang={lang} before={roomRef.current!.planBefore} onDone={(took) => roomRef.current?.haulDone(took)} />}
-      </>
-    );
+  } else screen = <Lobby t={t} lang={lang} state={state} room={roomRef.current!} onGesture={unlockAudio} sfxOff={sfxOff} />;
   return (
     <>
       {topBar}
       {screen}
+      {/* после триумфа (поверх итогов) — «Снято за матч»: прогресс заданий и «Забрать»; забрал — в лобби «Готов» сам */}
+      {state?.haul && <MatchHaul t={t} lang={lang} before={roomRef.current!.planBefore} onDone={(took) => roomRef.current?.haulDone(took)} />}
       {tutOpen && inLobby && <TutorialStage lang={lang} t={t} onClose={() => setTutOpen(false)} />}
     </>
   );
@@ -280,6 +275,8 @@ function GameView({
         spectator: spectator ? { delaySec: SPECTATE_DELAY_MS / 1000, watching: () => (session as RemoteSession).watching } : undefined,
         // «Ещё дубль» у режиссёра: вошли новые игроки (досмотрели как зрители) — новый матч с ними
         onRematch: () => room.rematchWithNewcomers(),
+        // после триумфа — «Снято за матч» поверх итогов: прогресс заданий и «Забрать»
+        onMatchEndShown: spectator ? undefined : () => room.afterTriumph(),
         onSave: (file: File) => download(file),
         // клип выбывшего монтирует игровой сервер (Rust); не умеет или занят — пишет телефон
         deathClip: spectator

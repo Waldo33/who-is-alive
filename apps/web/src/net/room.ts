@@ -237,6 +237,7 @@ export class Room {
     // снимок плана до матча (новый матч, не возврат по снимку): после — «Снято за матч»
     if (this.claim && !resync) {
       this.planBefore = null;
+      this.haulShown = this.claimed = false;
       void shopState().then((s) => {
         if (s) this.planBefore = s;
       });
@@ -325,17 +326,37 @@ export class Room {
       if (this.state.status !== 'game' || this.session?.phase !== 'match_end') return;
       this.myReady = false;
       this.dropSession();
-      this.set({ status: 'lobby', haul: this.claim });
+      // «Снято за матч» обычно уже был после триумфа; не был (зритель, без триумфа) — сейчас
+      const haul = this.claim && !this.haulShown;
+      this.haulShown ||= haul;
+      this.set({ status: 'lobby', haul });
+      // награды уже забрал на экране итогов — «Готов» сам
+      if (this.claimed && !this.isHost) void this.setReady(true);
+      this.claimed = false;
     };
-    const busy = () => typeof document !== 'undefined' && !!document.querySelector('.clip-overlay');
+    const busy = () => typeof document !== 'undefined' && !!document.querySelector('.clip-overlay, .haul');
     if (!busy()) return go();
     this.lobbyTimer = setInterval(() => !busy() && go(), 500);
   }
 
-  /** «Снято за матч» закрыт: забрал награды — «Готов» сам (режиссёру «Готов» не нужен). */
+  /** «Снято за матч» показан в этом матче (после триумфа) — в лобби второй раз не показываем. */
+  private haulShown = false;
+  /** Забрал награды на экране итогов — в лобби «Готов» нажмётся сам. */
+  private claimed = false;
+
+  /** Итоги матча на экране (триумф закончился): «Снято за матч» поверх них — раз за матч. */
+  afterTriumph(): void {
+    if (!this.claim || this.haulShown || this.state.status !== 'game') return;
+    this.haulShown = true;
+    this.set({ haul: true });
+  }
+
+  /** «Снято за матч» закрыт: забрал награды — «Готов» сам (сейчас, если уже в лобби, иначе — при входе в него). */
   haulDone(took: boolean): void {
     this.set({ haul: false });
-    if (took && !this.isHost && this.state.status === 'lobby') void this.setReady(true);
+    if (!took || this.isHost) return;
+    if (this.state.status === 'lobby') void this.setReady(true);
+    else this.claimed = true;
   }
 
   /** Режиссёр: начать матч с теми, кто сейчас в комнате. */

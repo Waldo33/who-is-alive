@@ -6,6 +6,8 @@ import type { Dict, Lang, PlanReward, PlanTask } from '@kto/game-core';
 import { track } from '@/lib/analytics';
 import { planOf, rewardIcon, rewardKey } from '@/lib/plan-view';
 import { haptic, shopState, shopTake } from '@/lib/telegram';
+import { getAudio } from '@/game/audio';
+import type { Sfx } from '@/game/audio';
 import type { ShopState } from '@/lib/telegram';
 
 /** Строка «Снято за матч»: задание, откуда и докуда сдвинулось, и его главная награда. */
@@ -19,9 +21,22 @@ interface Row {
 
 const ROWS = 4;
 /** Шаг заполнения полоски и сколько шагов (каждый — лёгкая вибрация) не больше. */
-const STEP_MS = 150;
+const STEP_MS = 200;
 const MAX_STEPS = 6;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** Звук игры (выключен в шестерёнке — молчит сам). */
+const sfx = (name: Sfx, step = 0) => {
+  try {
+    getAudio().play(name, step);
+  } catch {
+    /* нет звука */
+  }
+};
+/** Удар вибрацией и следом — сигнал успеха: заметнее одного «тика». */
+const thump = () => {
+  haptic('heavy');
+  setTimeout(() => haptic('success'), 120);
+};
 
 /** Что сдвинулось: задания, где прогресс вырос или они выполнены (награда может ждать «Забрать»). */
 function haulRows(before: ShopState | null, after: ShopState): Row[] {
@@ -108,13 +123,16 @@ export function MatchHaul({ t, lang, before, onDone }: { t: Dict; lang: Lang; be
         const steps = Math.max(1, Math.min(MAX_STEPS, x.of === 1 ? 4 : x.to - x.from));
         for (let s = 1; s <= steps && !off; s++) {
           setFill((f) => ({ ...f, [x.task.id]: (x.from + ((x.to - x.from) * s) / steps) / x.of }));
-          haptic('tick');
+          // шаг прогресса: заметный толчок и звон звезды, с каждым шагом выше
+          haptic('medium');
+          sfx('starTake', s);
           await sleep(STEP_MS);
         }
         if (off) return;
         if (x.to >= x.of) {
           setLit((l) => ({ ...l, [x.task.id]: true }));
-          haptic('success');
+          thump();
+          sfx('slotCoins');
         }
         await sleep(350);
       }
@@ -129,7 +147,8 @@ export function MatchHaul({ t, lang, before, onDone }: { t: Dict; lang: Lang; be
     if (busy) return;
     setBusy(true);
     setErr('');
-    haptic('medium');
+    haptic('heavy');
+    sfx('click');
     const r = await shopTake();
     setBusy(false);
     const got: PlanReward[] = [...(r?.took?.stickers ?? []).map((id) => ({ kind: 'sticker' as const, id, have: true })), ...(r?.took?.rewards ?? []).map((id) => ({ kind: 'emoji' as const, id, have: true }))];
@@ -144,14 +163,21 @@ export function MatchHaul({ t, lang, before, onDone }: { t: Dict; lang: Lang; be
     setIcons((m) => ({ ...m, ...add }));
     setShots(got);
     setShot(0);
-    haptic('heavy');
+    reveal();
+  };
+
+  // приз на экране: хлопушка «Снято!», фанфары и толчок
+  const reveal = () => {
+    thump();
+    sfx('clap');
+    setTimeout(() => sfx('fanfare'), 180);
   };
 
   const nextShot = () => {
     if (!shots) return;
     if (shot + 1 >= shots.length) return finish(true);
     setShot(shot + 1);
-    haptic('heavy');
+    reveal();
   };
 
   if (!after) return <div className="haul" aria-busy="true" />;
