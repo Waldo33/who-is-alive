@@ -76,6 +76,8 @@ export interface BotOptions {
 
 /** Возврат звёзд вручную — кнопка запуска в GitHub Actions (.github/workflows/shop-refund.yml). */
 const REFUND_URL = 'https://github.com/Waldo33/who-is-alive/actions/workflows/shop-refund.yml';
+/** Подарок игроку от админа — кнопка запуска в GitHub Actions (.github/workflows/shop-gift.yml). */
+const GIFT_URL = 'https://github.com/Waldo33/who-is-alive/actions/workflows/shop-gift.yml';
 /** Канал игры в Telegram (новости, ролики). */
 const CHANNEL = 'https://t.me/benobody_app';
 /** Группа «benobody alerts» (как ALERTS_CHAT в game-deploy.yml): id чата не секрет без ключа бота. */
@@ -84,6 +86,13 @@ const SUPPORT_CHAT = '-5387784292';
 type SupportKind = 'pay' | 'help';
 /** Сколько после /paysupport или /support бот пересылает обычные сообщения игрока в поддержку. */
 const SUPPORT_OPEN_MS = 30 * 60_000;
+/** Сообщения игрока подряд в пределах этого окна склеиваются в одно сообщение в чате поддержки (правкой). */
+const SUPPORT_MERGE_MS = 15_000;
+/** Длиннее — склеивать не будем, придёт новым сообщением (у Telegram предел 4096 знаков). */
+const SUPPORT_MERGE_MAX = 3500;
+
+/** Последнее короткое сообщение обращения в чате поддержки — к нему дописываются сообщения подряд. */
+type SupportLast = { id: number; at: number; lines: string[] };
 
 const T = {
   ru: {
@@ -309,7 +318,7 @@ export class Bot {
   readonly nudges: Nudges;
   private readonly supportChat: string;
   /** Кто недавно написал /paysupport или /support: id → до какого времени пересылать его сообщения и о чём обращение. */
-  private readonly supportUntil = new Map<number, { until: number; kind: SupportKind }>();
+  private readonly supportUntil = new Map<number, { until: number; kind: SupportKind; card?: number; last?: SupportLast }>();
   private readonly supportRate = new RateWindow(5, 10 * 60_000);
 
   constructor(private readonly o: BotOptions) {
@@ -374,9 +383,16 @@ export class Bot {
       if (command) await this.shop.support(from.id, from.language_code, false, kind);
       return;
     }
-    if (!this.supportRate.take(String(from.id), Date.now())) return;
-    const items = await this.shop.itemsOf(from.id);
+    const open = this.supportUntil.get(from.id);
+    const now = Date.now();
     const name = cleanName(safeCaption(from.first_name ?? '', ''), '—');
+    // карточка уже есть (обращение открыто, игрок пишет ещё) — коротко, ответом на неё, без шапки и кнопок
+    if (!command && open?.card !== undefined) {
+      await this.supportMore(from.id, open, name, text, now);
+      return;
+    }
+    if (!this.supportRate.take(String(from.id), now)) return;
+    const items = await this.shop.itemsOf(from.id);
     const user = from.username && /^\w{3,32}$/.test(from.username) ? ` · ${from.username}` : '';
     const card = [
       `${kind === 'pay' ? '🧾 Поддержка (покупка)' : '🎬 Поддержка'}: ${name}${user}`,
@@ -385,30 +401,70 @@ export class Bot {
       '',
       text,
       '',
-      `Ответь на это сообщение — ответ уйдёт игроку. Возврат: кнопка ниже → Run workflow, номер ${from.id}.`,
+      `Ответь на это сообщение — ответ уйдёт игроку. Подарок или возврат: кнопка ниже → Run workflow, номер ${from.id}.`,
       `#u${from.id}`,
     ].join('\n');
-    // кнопки: профиль покупателя в Telegram (по нику — t.me, без ника — по id) и сразу страница возврата в GitHub
-    // (shop-refund.yml: номер покупателя вставить в поле who)
+    // кнопки: профиль покупателя в Telegram (по нику — t.me, без ника — по id) и сразу страницы подарка и возврата
+    // в GitHub (shop-gift.yml, shop-refund.yml: номер покупателя вставить в поле who)
+    const giftBtn = { text: '🎁 Подарить: shop-gift', url: GIFT_URL };
     const refundBtn = { text: '↩️ Возврат: shop-refund', url: REFUND_URL };
     const profileBtn = { text: '👤 Профиль покупателя', url: user ? `https://t.me/${from.username}` : `tg://user?id=${from.id}` };
     // «Закрыть обращение»: ответил игроку — нажал, кнопки уходят, в сообщении — кто закрыл
     const closeBtn = { text: '✅ Закрыть обращение', callback_data: 'sup:close' };
     const send = (rows: ({ text: string; url: string } | typeof closeBtn)[][]) =>
-      this.api('sendMessage', { chat_id: this.supportChat, text: card, disable_web_page_preview: true, reply_markup: { inline_keyboard: rows } });
+      this.api<{ message_id?: number } | true>('sendMessage', { chat_id: this.supportChat, text: card, disable_web_page_preview: true, reply_markup: { inline_keyboard: rows } });
     try {
+      let sent: { message_id?: number } | true;
       try {
-        await send([[profileBtn], [refundBtn], [closeBtn]]);
+        sent = await send([[profileBtn], [giftBtn, refundBtn], [closeBtn]]);
       } catch (e) {
         // ссылку по id Telegram не пускает, если игрок закрыл её настройками приватности, — тогда без профиля
         if (user) throw e;
-        await send([[refundBtn], [closeBtn]]);
+        sent = await send([[giftBtn, refundBtn], [closeBtn]]);
       }
+      // запомнить карточку: следующие сообщения обращения — ответом на неё
+      const cur = this.supportUntil.get(from.id);
+      const cardId = typeof sent === 'object' ? sent.message_id : undefined;
+      if (cur && typeof cardId === 'number') this.supportUntil.set(from.id, { until: cur.until, kind: cur.kind, card: cardId });
     } catch (e) {
       // бот не в чате поддержки — игроку всё равно ответим; тревога — по журналу
       this.o.log('error', 'tg_support', errFields(e));
     }
     if (command) await this.shop.support(from.id, from.language_code, true, kind);
+  }
+
+  /**
+   * Ещё одно сообщение в открытом обращении: в чат поддержки — коротко «💬 Имя: текст» ответом на карточку (метка
+   * #u<id> последней — ответ на него тоже уйдёт игроку). Пишет подряд (в пределах SUPPORT_MERGE_MS от прошлого) —
+   * дописываем строку в прошлое короткое сообщение правкой: в чате одно сообщение, без новых уведомлений.
+   */
+  private async supportMore(id: number, open: { until: number; kind: SupportKind; card?: number; last?: SupportLast }, name: string, text: string, now: number): Promise<void> {
+    const render = (lines: string[]) => [`💬 ${name}:`, ...lines, `#u${id}`].join('\n');
+    const last = open.last;
+    if (last && now - last.at <= SUPPORT_MERGE_MS && render([...last.lines, text]).length <= SUPPORT_MERGE_MAX) {
+      const lines = [...last.lines, text];
+      try {
+        await this.api('editMessageText', { chat_id: this.supportChat, message_id: last.id, text: render(lines), disable_web_page_preview: true });
+        open.last = { id: last.id, at: now, lines };
+        return;
+      } catch (e) {
+        // сообщение удалили или правка не прошла — пришлём новым
+        this.o.log('warn', 'tg_support_merge', errFields(e));
+      }
+    }
+    if (!this.supportRate.take(String(id), now)) return;
+    try {
+      const sent = await this.api<{ message_id?: number } | true>('sendMessage', {
+        chat_id: this.supportChat,
+        text: render([text]),
+        disable_web_page_preview: true,
+        reply_parameters: { message_id: open.card, allow_sending_without_reply: true },
+      });
+      const msgId = typeof sent === 'object' ? sent.message_id : undefined;
+      open.last = typeof msgId === 'number' ? { id: msgId, at: now, lines: [text] } : undefined;
+    } catch (e) {
+      this.o.log('error', 'tg_support', errFields(e));
+    }
   }
 
   /**

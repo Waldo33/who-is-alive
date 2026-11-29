@@ -406,11 +406,14 @@ describe('гардероб', () => {
     expect(card).not.toMatch(/evil\.example|@spam/);
     expect(card).toMatch(/#u77$/);
     const msg = calls.filter((c) => c.method === 'sendMessage' && String(c.body.chat_id) === SUPPORT).at(-1)!;
-    // кнопки — профиль покупателя (у Ани нет ника — по id) и сразу запуск возврата в GitHub Actions
+    // кнопки — профиль покупателя (у Ани нет ника — по id) и сразу запуск подарка и возврата в GitHub Actions
     expect(msg.body.reply_markup).toEqual({
       inline_keyboard: [
         [{ text: '👤 Профиль покупателя', url: 'tg://user?id=77' }],
-        [{ text: '↩️ Возврат: shop-refund', url: 'https://github.com/Waldo33/who-is-alive/actions/workflows/shop-refund.yml' }],
+        [
+          { text: '🎁 Подарить: shop-gift', url: 'https://github.com/Waldo33/who-is-alive/actions/workflows/shop-gift.yml' },
+          { text: '↩️ Возврат: shop-refund', url: 'https://github.com/Waldo33/who-is-alive/actions/workflows/shop-refund.yml' },
+        ],
         [{ text: '✅ Закрыть обращение', callback_data: 'sup:close' }],
       ],
     });
@@ -458,6 +461,52 @@ describe('гардероб', () => {
     // /paysupport по-прежнему — про покупку
     await hook(bot, { message: { chat: { id: 79, type: 'private' }, from: { ...ANYA, id: 79 }, text: '/paysupport верните звёзды' } });
     expect(sent(SUPPORT).at(-1)).toMatch(/^🧾 Поддержка \(покупка\): /);
+  });
+
+  it('поддержка без спама: карточка одна на обращение, дальше — коротко ответом на неё, сообщения подряд склеиваются', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-11-29T20:00:00Z'));
+      let n = 100;
+      const { bot, calls } = makeBot({ result: (m) => (m === 'sendMessage' ? { message_id: ++n } : undefined) });
+      const toSupport = () => calls.filter((c) => (c.method === 'sendMessage' || c.method === 'editMessageText') && String(c.body.chat_id) === SUPPORT);
+      const say = (text: string) => hook(bot, { message: { chat: { id: 77, type: 'private' }, from: ANYA, text } });
+      await say('/support');
+      await say('кошка-банана');
+      const [card] = toSupport();
+      expect(card.method).toBe('sendMessage');
+      expect(String(card.body.text)).toMatch(/^🎬 Поддержка: [\s\S]*кошка-банана[\s\S]*#u77$/);
+      const cardId = n;
+      // ещё сообщение — не карточка: коротко, ответом на карточку, без кнопок, метка последней
+      vi.advanceTimersByTime(60_000);
+      await say('кошка или банан непонятно');
+      const more = toSupport().at(-1)!;
+      expect(more.method).toBe('sendMessage');
+      expect(more.body.text).toBe('💬 Аня:\nкошка или банан непонятно\n#u77');
+      expect(more.body.reply_markup).toBeUndefined();
+      expect(more.body.reply_parameters).toEqual({ message_id: cardId, allow_sending_without_reply: true });
+      const moreId = n;
+      // подряд (в пределах 15 с) — дописываются в то же сообщение правкой, нового нет
+      vi.advanceTimersByTime(5_000);
+      await say('кот-банан');
+      vi.advanceTimersByTime(5_000);
+      await say('хочу его');
+      expect(toSupport().filter((c) => c.method === 'sendMessage')).toHaveLength(2);
+      const edit = toSupport().at(-1)!;
+      expect(edit.method).toBe('editMessageText');
+      expect(edit.body).toMatchObject({ message_id: moreId, text: '💬 Аня:\nкошка или банан непонятно\nкот-банан\nхочу его\n#u77' });
+      // ответ из чата на короткое сообщение — тоже игроку
+      await hook(bot, { message: { message_id: 9, chat: { id: Number(SUPPORT), type: 'group' }, from: { id: 1, first_name: 'Owner' }, text: 'Подарили!', reply_to_message: { text: String(edit.body.text), from: { id: 9, is_bot: true } } } });
+      expect(calls.filter((c) => c.method === 'sendMessage' && c.body.chat_id === 77).at(-1)?.body.text).toBe('Подарили!');
+      // пауза — снова новым коротким сообщением; новая команда — новая карточка
+      vi.advanceTimersByTime(60_000);
+      await say('ау');
+      expect(toSupport().at(-1)!.body.text).toBe('💬 Аня:\nау\n#u77');
+      await say('/paysupport верните звёзды');
+      expect(String(toSupport().at(-1)!.body.text)).toMatch(/^🧾 Поддержка \(покупка\): /);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('«Надеть» / «Снять»: только купленный скин; новая покупка надевается сама', async () => {
