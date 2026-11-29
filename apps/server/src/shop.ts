@@ -602,9 +602,11 @@ export class Shop {
    * Создать набор. Имя занято — либо набор уже есть (упали между созданием и записью: дальше докладываем по одному),
    * либо игрок его удалил, а имя Telegram не отдаёт, — тогда следующее имя (`<p><id>_2_by_<бот>`…).
    */
-  private async createSet(p: 'm' | 'e', id: number, bot: string, form: (name: string) => Promise<FormData>): Promise<{ name: string; n: number; made: boolean }> {
+  private async createSet(p: 'm' | 'e', id: number, bot: string, form: (name: string) => Promise<FormData>, dead: ReadonlySet<string> = new Set()): Promise<{ name: string; n: number; made: boolean }> {
     for (let n = 1; n <= 9; n++) {
       const name = setName(p, id, bot, n);
+      // имя пака, который уже оказался удалённым (Telegram отдаёт его в getStickerSet, но не даёт дополнять)
+      if (dead.has(name)) continue;
       try {
         await this.call('createNewStickerSet', await form(name));
         return { name, n, made: true };
@@ -1763,7 +1765,27 @@ export class Shop {
     await this.d.ledger.saveShopUser(fresh ? { ...fresh, issued: [...u.issued], pack: u.pack } : u);
   }
 
+  /**
+   * Выдача с починкой удалённого пака. Игрок удалил пак в @Stickers, а getStickerSet ещё какое-то время его отдаёт
+   * (кэш Telegram) — и только addStickerToSet и соседи отвечают STICKERSET_INVALID (так застрял пак игрока
+   * 29.11.2026: выдача падала на каждом заходе). Тогда забываем пак и собираем новый под следующим именем.
+   */
   private async issueRun(id: number): Promise<void> {
+    const dead = new Set<string>();
+    for (let k = 0; ; k++) {
+      try {
+        await this.issueOnce(id, dead);
+        return;
+      } catch (e) {
+        const u = isGone(e) && k < 2 ? await this.d.ledger.shopUser(id) : null;
+        if (!u?.pack) throw e;
+        dead.add(u.pack);
+        await this.packGone(u);
+      }
+    }
+  }
+
+  private async issueOnce(id: number, dead: ReadonlySet<string>): Promise<void> {
     const u = await this.d.ledger.shopUser(id);
     if (!u) return;
     if (!total(syncPlan(u))) return;
@@ -1847,7 +1869,7 @@ export class Shop {
           form.set('stickers', JSON.stringify(list.map(input)));
           for (const [i, e] of list.entries()) form.set(`f${i}`, await blob(e), `${e.key}.webm`);
           return form;
-        });
+        }, dead);
         if (made.made) {
           created = true;
           u.issued.push(...list.map((e) => e.key));
