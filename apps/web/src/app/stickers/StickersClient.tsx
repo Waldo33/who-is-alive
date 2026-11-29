@@ -434,7 +434,7 @@ export default function StickersClient() {
     // фигурка из набора гардероба ещё не куплена — сразу к покупке
     if (lockedItemFig) return toShop(lockedItemFig);
     if (!hasPack) return setNote(b.needPack);
-    if (!figs.has(draft.fig)) return setNote(b.errors.locked);
+    if (!figs.has(draft.fig)) return setNote(`${figName(draft.fig)}: ${fmt(b.locked, { how: figHow(draft.fig) })}`);
     setBusy(true);
     setNote(b.syncing);
     track('stickers_my', { fig: draft.fig, pose: draft.pose, edit: draft.slot !== null });
@@ -843,8 +843,8 @@ export default function StickersClient() {
                     aria-checked={draft.fig === f.id}
                     className={['stickers-fig', draft.fig === f.id ? 'on' : '', isOpen ? '' : 'locked'].join(' ')}
                     onClick={() => {
-                      // фигурку набора из гардероба можно примерить до покупки: кнопка станет «Купить …»
-                      if (!isOpen && !('item' in f)) return setNote(`${figName(f.id)}: ${fmt(b.locked, { how: figHow(f.id) })}`);
+                      // любую закрытую фигурку можно примерить: у набора из гардероба кнопка станет «Купить …»,
+                      // у героя площадки — подсказка, как его открыть
                       // у каждой фигурки свои жесты: общая поза остаётся, свой жест прошлой фигурки — на первый жест новой
                       setDraft((d) => ({ ...d, fig: f.id, pose: (MY_COMMON_POSES as readonly MyPose[]).includes(d.pose) ? d.pose : myPosesOf(f.id)[0] }));
                       if (!isOpen) return setNote(`${figName(f.id)}: ${fmt(b.locked, { how: figHow(f.id) })}`);

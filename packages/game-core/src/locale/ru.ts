@@ -863,7 +863,7 @@ export const ru = {
       poses: {
         wave: 'Привет', dance: 'Танец', stun: 'Оглушён', startle: 'Испуг', jump: 'Прыжок', freeze: 'Замри', ask: 'Вопрос',
         snap: 'Снято!', facepalm: 'Фейспалм', wait: 'Жду',
-        sob: 'Рыдает', hide: 'Меня нет', plead: 'Ну пожалуйста',
+        sob: 'Рыдает', hide: 'Меня нет', plead: 'Ну пжлст',
         chefKiss: 'Шедевр', onFire: 'Горит!', orderUp: 'Готово!',
         shiver: 'Дрожит', leave: 'Я ушёл', flop: 'Всё',
         liftoff: 'Поехали!', float: 'Невесомость', ping: 'Приём?',
@@ -872,6 +872,10 @@ export const ru = {
         toast: 'Тост!', gift: 'Это тебе!', karaoke: 'Караоке',
         shh: 'Тсс!', fireJump: 'Через костёр', daisy: 'Любит?',
         lever: 'Ну давай!', allIn: 'Ва-банк!', payday: 'Джекпот',
+        thisFine: 'Всё норм', coolIt: 'Остынь', deadline: 'Дедлайн',
+        zen: 'Дзен', birds: 'Мне норм', pullUp: 'Подъехала',
+        charge: 'В атаку!', honk: 'Га!', steal: 'Стащил',
+        scream: 'Ааа!', gnaw: 'Грызу', build: 'Stonks',
       },
       figs: { actor: 'Актёр', kotBanan: 'Кот-банан', extinguisher: 'Огнетушка', capybara: 'Капибара', goose: 'Гусь', beaver: 'Бобр' },
       /** За что открываются стикеры и фигурки. */

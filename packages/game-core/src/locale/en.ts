@@ -775,6 +775,10 @@ export const en: Dict = {
         toast: 'Cheers!', gift: 'For you!', karaoke: 'Karaoke',
         shh: 'Shh!', fireJump: 'Fire jump', daisy: 'Loves me?',
         lever: 'Come on!', allIn: 'All in!', payday: 'Jackpot',
+        thisFine: 'This is fine', coolIt: 'Chill', deadline: 'Deadline',
+        zen: 'Zen', birds: "I'm good", pullUp: 'Pulling up',
+        charge: 'Charge!', honk: 'Honk!', steal: 'Yoink',
+        scream: 'Aaa!', gnaw: 'Gnawing', build: 'Stonks',
       },
       figs: { actor: 'Actor', kotBanan: 'Catnana', extinguisher: 'Foamy', capybara: 'Capybara', goose: 'Goose', beaver: 'Beaver' },
       /** What unlocks stickers and figures. */
