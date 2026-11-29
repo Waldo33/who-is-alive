@@ -5,8 +5,8 @@
 #   draw   — после выхода раунда: случайность drand → 6 победителей (повтор отдаёт тот же итог);
 #   gift   — подарить Telegram Premium победителям со звёзд бота (1×12 мес, 5×3 мес — 7500 ⭐) и написать им.
 #            Необратимо: звёзды списываются. Подаренным повтор не дарит.
-# Запуск: Actions → premiere-draw → Run workflow → шаг. Итог — в Summary запуска (id победителей там же:
-# Summary видят только люди с доступом к репозиторию).
+# Запуск: Actions → premiere-draw → Run workflow → шаг. Итог — в Summary запуска. Репозиторий публичный, Summary и
+# лог видит любой: Telegram id участников и победителей там заменены метками (infra/redact.py), полные — в базе.
 name: premiere-draw
 
 on:
@@ -39,6 +39,10 @@ jobs:
       TWC_TOKEN: ${{ secrets.TWC_TOKEN }}
       SSH_OPTS: -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=20 -o LogLevel=ERROR
       FIND_ONLY: '1'
+    defaults:
+      run:
+        # весь вывод — через фильтр личных данных: логи публичного репозитория видит любой (docs/security.md)
+        shell: bash infra/redacted.sh {0}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Проверить ввод
@@ -63,5 +67,5 @@ jobs:
           printf '%s' "{\"action\":\"$ACTION\"}" | curl -sS -m 600 -X POST -H 'Content-Type: application/json' --data-binary @- -w '\nHTTP %{http_code}\n' http://127.0.0.1:8080/internal/premiere
           SH
           body=$(head -1 /tmp/out.txt)
-          { echo "### premiere-draw: $ACTION"; echo; echo '```json'; echo "$body" | python3 -m json.tool 2>/dev/null || echo "$body"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "### premiere-draw: $ACTION"; echo; echo '```json'; body=$(echo "$body" | python3 infra/redact.py); echo "$body" | python3 -m json.tool 2>/dev/null || echo "$body"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           grep -q '^HTTP 200' /tmp/out.txt || { echo "::error::шаг не прошёл: $(echo "$body" | head -c 300)"; exit 1; }

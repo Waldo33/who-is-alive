@@ -52,6 +52,7 @@ jobs:
       # правила безопасности workflows: actions по SHA, секреты только в окружении production (docs/security.md)
       - run: python3 infra/test/workflows-check.py
       - run: python3 infra/test/keys-test.py
+      - run: python3 infra/test/redact-test.py
       - name: Caddy
         env:
           GH_TOKEN: ${{ github.token }}

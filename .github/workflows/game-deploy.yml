@@ -518,7 +518,7 @@ jobs:
         env:
           IP: ${{ steps.srv.outputs.ip }}
         run: |
-          ssh $SSH_OPTS root@$IP 'journalctl -u 'massovka-game*' -u caddy -u massovka-tunnel-eu -n 60 --no-pager -o cat' | grep -v -E '"(remote_ip|client_ip)"' | cut -c1-300 || true
+          ssh $SSH_OPTS root@$IP 'journalctl -u 'massovka-game*' -u caddy -u massovka-tunnel-eu -n 60 --no-pager -o cat' | grep -v -E '"(remote_ip|client_ip)"' | cut -c1-300 | python3 infra/redact.py || true
 
       - name: Итог
         if: success()

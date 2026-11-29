@@ -7,12 +7,19 @@
 3. Задача с секретами не запускается на pull_request и на push в другие ветки.
 4. Каждый вызов infra/game/provision.py называет сервер (SERVER_NAME), а выведенный из работы
    massovka-game — только ищет (FIND_ONLY): 26.11.2026 проверка сети без имени создала его заново.
+5. Репозиторий публичный — логи и итоги запусков видит любой. Workflow, который читает с серверов журналы, базу или
+   /internal (там Telegram id, имена, подписи игроков), идёт целиком через фильтр: `shell: bash infra/redacted.sh {0}`
+   в каждой задаче; у выкладок (DEPLOY) — каждая строка с journalctl через `| python3 infra/redact.py`.
+   Telegram id из полей запуска (inputs.who) — не через env шага: env печатается в лог открыто.
 """
 import glob
 import re
 import sys
 
 RETIRED = ('massovka-game',)
+# выкладки: фильтр на всю задачу не ставим (длинные шаги сборки), только на строки с журналами
+DEPLOY = ('.github/workflows/game-deploy.yml', '.github/workflows/web-deploy.yml')
+SERVER_DATA = re.compile(r'journalctl|psql|/internal/')
 
 bad = []
 for f in sorted(glob.glob('.github/workflows/*.yml')):
@@ -30,6 +37,17 @@ for f in sorted(glob.glob('.github/workflows/*.yml')):
             for r in RETIRED:
                 if r in step and not re.search(r"FIND_ONLY:\s*'1'", ctx):
                     bad.append(f'{f}: задача {name} может создать выведенный {r} (нет FIND_ONLY)')
+    if SERVER_DATA.search(s):
+        if f in DEPLOY:
+            for ln in s.splitlines():
+                if 'journalctl' in ln and not ln.lstrip().startswith('#') and 'redact.py' not in ln:
+                    bad.append(f'{f}: журнал сервера без фильтра личных данных: {ln.strip()[:80]}')
+        else:
+            for jm in re.finditer(r'(?ms)^  ([A-Za-z0-9_-]+):\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)', jobs_txt):
+                if not re.search(r'(?m)^      run:\n(?:\s+#.*\n)*\s+shell: bash infra/redacted\.sh \{0\}$', jm.group(2)):
+                    bad.append(f'{f}: задача {jm.group(1)} читает журналы/базу сервера без shell: bash infra/redacted.sh {{0}}')
+    if re.search(r'(?m)^\s+[A-Z_]+:\s*\$\{\{\s*inputs\.who\s*\}\}', s):
+        bad.append(f'{f}: inputs.who в env шага — значение печатается в лог; читать из $GITHUB_EVENT_PATH и ::add-mask::')
     for m in re.finditer(r'(?m)^\s*-?\s*uses:\s*([^\s#]+)', s):
         ref = m.group(1)
         if ref.startswith('./'):
@@ -56,4 +74,5 @@ for f in sorted(glob.glob('.github/workflows/*.yml')):
 if bad:
     print('\n'.join(bad))
     sys.exit(1)
-print('workflows: actions закреплены, секреты только в production и только для main, provision.py — с именем сервера')
+print('workflows: actions закреплены, секреты только в production и только для main, provision.py — с именем сервера, '
+      'журналы и база серверов — через фильтр личных данных')

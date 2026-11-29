@@ -51,13 +51,19 @@ jobs:
       TWC_TOKEN: ${{ secrets.TWC_TOKEN }}
       SSH_OPTS: -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=20 -o LogLevel=ERROR
       FIND_ONLY: '1'
+    defaults:
+      run:
+        # весь вывод — через фильтр личных данных: логи публичного репозитория видит любой (docs/security.md)
+        shell: bash infra/redacted.sh {0}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Проверить ввод
         env:
-          WHO: ${{ inputs.who }}
           ITEM: ${{ inputs.item }}
         run: |
+          # Telegram id игрока — личное: прячем его во всём логе запуска (дальше вместо него — ***)
+          WHO=$(jq -r '.inputs.who // ""' "$GITHUB_EVENT_PATH")  # не через env: env шага печатается в лог открыто
+          [ -z "$WHO" ] || echo "::add-mask::$WHO"
           # только цифры и имя вещи — ничего лишнего в команду на сервере
           echo "$WHO" | grep -Eq '^[0-9]{1,16}$' || { echo "::error::нужен Telegram id игрока — только цифры"; exit 1; }
           id="${ITEM%% *}"
@@ -75,17 +81,19 @@ jobs:
       - name: Подарить
         env:
           IP: ${{ steps.infra.outputs.ip }}
-          WHO: ${{ inputs.who }}
         run: |
+          WHO=$(jq -r '.inputs.who // ""' "$GITHUB_EVENT_PATH")  # не через env: env шага печатается в лог открыто
           # бот — в процессе игрового сервера, вход /internal — только изнутри машины
           ssh $SSH_OPTS root@$IP "WHO='$WHO' ITEM='$GIFT_ITEM' bash -s" <<'SH' | tee /tmp/out.txt
           printf '%s' "{\"userId\":$WHO,\"item\":\"$ITEM\"}" | curl -sS -m 60 -X POST -H 'Content-Type: application/json' --data-binary @- -w '\nHTTP %{http_code}\n' http://127.0.0.1:8080/internal/tg/gift
           SH
-          body=$(head -1 /tmp/out.txt)
+          body=$(head -1 /tmp/out.txt | python3 infra/redact.py)
+          # в итогах запуска — только последние 3 цифры id: итоги тоже публичные
+          who="…${WHO: -3}"
           if grep -q '^HTTP 409' /tmp/out.txt; then
-            echo "У игрока $WHO уже есть «$GIFT_ITEM» — ничего не выдано: $body" >> "$GITHUB_STEP_SUMMARY"
+            echo "У игрока $who уже есть «$GIFT_ITEM» — ничего не выдано: $body" >> "$GITHUB_STEP_SUMMARY"
             echo "::error::у игрока уже есть эта вещь"; exit 1
           fi
           grep -q '^HTTP 200' /tmp/out.txt || { echo "::error::подарок не прошёл: $body"; exit 1; }
-          { echo "🎁 Подарено: «$GIFT_ITEM» игроку $WHO"; echo; echo "Ответ сервера: \`$body\`"
+          { echo "🎁 Подарено: «$GIFT_ITEM» игроку $who"; echo; echo "Ответ сервера: \`$body\`"
             echo; echo '`known: false` — игрок ещё не заходил в гардероб: вещь ждёт его там. Забрать подарок — кнопка shop-refund.'; } >> "$GITHUB_STEP_SUMMARY"
