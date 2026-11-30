@@ -3,6 +3,8 @@ import type { Msg, MsgKey } from './types';
 
 /** Тексты «Хрюны». Одна структура для ru и en (тип HDict). Подстановки — {nick}, {b}, {n}. */
 
+export type TipId = 'attack' | 'move' | 'back' | 'stop' | 'ret' | 'army' | 'build' | 'loop' | 'untrain' | 'unbuild' | 'fix' | 'place';
+
 export interface HDict {
   title: string;
   clans: { name: string; tag: string; desc: string }[];
@@ -10,6 +12,10 @@ export interface HDict {
   units: Record<UnitKind, { name: string; desc: string }>;
   blds: Record<BldKind, { name: string; desc: string }>;
   tiers: string[];
+  /** Что даёт улучшение дома до уровня i. */
+  tierDesc: string[];
+  /** Подсказки к кнопкам приказов. */
+  tips: Record<TipId, { name: string; desc: string }>;
   msg: Record<MsgKey, string>;
   ui: {
     build: string;
@@ -34,8 +40,15 @@ export interface HDict {
     bossSoon: string;
     hint: string;
     needTier: string;
-    needPen: string;
+    needReq: string;
     slotsBusy: string;
+    building: string;
+    readyTap: string;
+    queueFull: string;
+    maxYards: string;
+    upgrading: string;
+    maxTier: string;
+    squad: string;
   };
 }
 
@@ -68,6 +81,21 @@ const ru: HDict = {
     tower: { name: 'Сторожка', desc: 'Обстреливает врагов' },
   },
   tiers: ['', 'Соломенный дом', 'Дом из хвороста', 'Кирпичный дом'],
+  tierDesc: ['', '', 'Мастерская, +10 к войску, дом прочнее', 'Желудомёт, +10 к войску, дом прочнее'],
+  tips: {
+    attack: { name: 'Атака', desc: 'Тап по земле — идут и бьют всех врагов по пути' },
+    move: { name: 'Идти', desc: 'Следующий тап — идут, не отвлекаясь на врагов' },
+    back: { name: 'Домой', desc: 'Отступить к дому' },
+    stop: { name: 'Стоп', desc: 'Встать на месте' },
+    ret: { name: 'На склад', desc: 'Хрюкомбайны везут трюфели на склад' },
+    army: { name: 'Армия', desc: 'Выбрать всё войско' },
+    build: { name: 'Стройка', desc: 'Снять выбор и открыть стройку' },
+    loop: { name: 'Повтор', desc: 'Заказывать отряды без конца' },
+    untrain: { name: 'Отмена', desc: 'Убрать последнего из очереди, трюфели вернутся' },
+    unbuild: { name: 'Отмена', desc: 'Отменить последнюю стройку, трюфели вернутся' },
+    fix: { name: 'Ремонт', desc: 'Чинить за трюфели' },
+    place: { name: 'Куда ставить', desc: 'Тап по траве у базы — сдвинуть, галочка — поставить' },
+  },
   msg: {
     baseAttacked: 'Нашу базу атакуют!',
     harvAttacked: 'Хрюкомбайн под атакой!',
@@ -111,9 +139,16 @@ const ru: HDict = {
     bossRage: 'В ярости',
     bossSoon: 'Скоро',
     hint: 'Тап — выбрать, тап по земле — идти',
-    needTier: 'Нужен дом получше',
-    needPen: 'Сначала свинарник',
-    slotsBusy: 'Все стройки заняты',
+    needTier: 'Нужен: {t}',
+    needReq: 'Сначала: {b}',
+    slotsBusy: 'Все стройки заняты: нужен стройдвор',
+    building: 'Строится: {n}%',
+    readyTap: 'Готово! Тап — выбрать место',
+    queueFull: 'Очередь полна',
+    maxYards: 'Стройдворов уже хватит',
+    upgrading: 'Дом улучшается: {n}%',
+    maxTier: 'Лучше дома не бывает',
+    squad: 'Отряд',
   },
 };
 
@@ -146,6 +181,21 @@ const en: HDict = {
     tower: { name: 'Watchtower', desc: 'Shoots at enemies' },
   },
   tiers: ['', 'Straw house', 'Stick house', 'Brick house'],
+  tierDesc: ['', '', 'Workshop, +10 army, sturdier house', 'Acornpult, +10 army, sturdier house'],
+  tips: {
+    attack: { name: 'Attack', desc: 'Tap ground: go and hit every enemy on the way' },
+    move: { name: 'Move', desc: 'Next tap: go and ignore enemies' },
+    back: { name: 'Retreat', desc: 'Fall back to the house' },
+    stop: { name: 'Stop', desc: 'Hold still' },
+    ret: { name: 'To silo', desc: 'Harvesters haul truffles to a silo' },
+    army: { name: 'Army', desc: 'Select the whole army' },
+    build: { name: 'Build', desc: 'Deselect and open the build menu' },
+    loop: { name: 'Repeat', desc: 'Keep ordering troops' },
+    untrain: { name: 'Cancel', desc: 'Drop the last one from the queue, refund' },
+    unbuild: { name: 'Cancel', desc: 'Cancel the last build, refund' },
+    fix: { name: 'Repair', desc: 'Repair for truffles' },
+    place: { name: 'Where to put it', desc: 'Tap grass near base to move, check mark to place' },
+  },
   msg: {
     baseAttacked: 'Our base is under attack!',
     harvAttacked: 'Harvester under attack!',
@@ -189,9 +239,16 @@ const en: HDict = {
     bossRage: 'Enraged',
     bossSoon: 'Soon',
     hint: 'Tap to select, tap ground to move',
-    needTier: 'Needs a better house',
-    needPen: 'Build a pigpen first',
-    slotsBusy: 'All builders are busy',
+    needTier: 'Needs: {t}',
+    needReq: 'First build: {b}',
+    slotsBusy: 'All builders busy: build a yard',
+    building: 'Building: {n}%',
+    readyTap: 'Ready! Tap to pick a spot',
+    queueFull: 'Queue is full',
+    maxYards: 'Enough builder yards',
+    upgrading: 'Upgrading house: {n}%',
+    maxTier: 'Best house there is',
+    squad: 'Squad',
   },
 };
 

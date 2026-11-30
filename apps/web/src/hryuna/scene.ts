@@ -5,7 +5,9 @@ import {
   GRASS,
   HRY_DICTS,
   MH,
+  MAX_YARDS,
   MW,
+  POP_MAX,
   STRUCTS,
   T,
   TRAIN,
@@ -14,12 +16,13 @@ import {
   advance,
   canPlaceRaw,
   harvCap,
+  hfmt,
   msgText,
   newGame,
   ownBlds,
   tileOf,
 } from '@kto/hryuna-core';
-import type { Bld, BldKind, Cmd, Ent, Game, GameEvent, HDict, Unit, UnitKind } from '@kto/hryuna-core';
+import type { BldKind, Cmd, Ent, Game, GameEvent, HDict, TipId, Unit } from '@kto/hryuna-core';
 import { registerFonts } from '../game/font';
 import {
   BLD_KEY,
@@ -57,6 +60,8 @@ const BTN_W = 24;
 const BTN_H = 22;
 const BTN_X = 3;
 const BTN_Y = PANEL_Y + 14;
+/** Перенос строк подсказки: Phaser считает ширину без letterSpacing(-2), глиф 10 → на деле 8. */
+const TIP_WRAP = Math.floor(((W - 8) * 10) / 8);
 const SLOTS = 10;
 const Z_FOG = 20000;
 const Z_FX = 19000;
@@ -71,9 +76,21 @@ export interface HryInit {
   reveal?: boolean;
 }
 
+/** Подсказка над панелью: имя и цена, что даёт, почему нельзя. */
+interface Tip {
+  h: string;
+  b: string;
+  r?: string;
+}
+
 interface BtnSpec {
   icon: IconId;
   label?: string;
+  /** Цвет подписи: жёлтый — число в очереди. */
+  labelC?: 'white' | 'yellow';
+  tip?: Tip;
+  /** Совет новичку: мигающая точка в углу. */
+  hot?: boolean;
   on?: () => void;
   off?: boolean;
   lit?: boolean;
@@ -142,6 +159,15 @@ export class HryScene extends Phaser.Scene {
   private hudTime!: Phaser.GameObjects.BitmapText;
   private toastT!: Phaser.GameObjects.BitmapText;
   private toasts: { s: string; until: number; tone: string }[] = [];
+  private tipBg!: Phaser.GameObjects.Graphics;
+  private tipH!: Phaser.GameObjects.BitmapText;
+  private tipB!: Phaser.GameObjects.BitmapText;
+  private tipR!: Phaser.GameObjects.BitmapText;
+  private tipUntil = 0;
+  private placeTip = false;
+  private hotG!: Phaser.GameObjects.Graphics;
+  /** Приказ для следующего тапа: am — атака по пути (как обычно), go — просто идти (один раз). */
+  private order: 'am' | 'go' = 'am';
   private bossBar!: Phaser.GameObjects.Graphics;
   private overlay: Phaser.GameObjects.GameObject[] = [];
   private started = false;
@@ -797,6 +823,7 @@ export class HryScene extends Phaser.Scene {
   }
 
   private clearSel(): void {
+    this.order = 'am';
     this.sel.clear();
     this.selB = 0;
     this.selE = 0;
@@ -832,9 +859,10 @@ export class HryScene extends Phaser.Scene {
     const ti = tileOf(sx, sy);
     if (harv.length && this.G.map.tru[ti] >= 1) {
       this.send({ t: 'harvest', ids: harv.map((u) => u.id), tx: ti % MW, ty: (ti / MW) | 0 });
-      if (rest.length) this.send({ t: 'move', ids: rest.map((u) => u.id), x: sx, y: sy, am: true });
-    } else this.send({ t: 'move', ids, x: sx, y: sy, am: true });
-    this.marker(wx, wy);
+      if (rest.length) this.send({ t: 'move', ids: rest.map((u) => u.id), x: sx, y: sy, am: this.order === 'am' });
+    } else this.send({ t: 'move', ids, x: sx, y: sy, am: this.order === 'am' });
+    this.marker(wx, wy, this.order === 'go' ? PAL.green : undefined);
+    this.order = 'am';
     return true;
   }
 
@@ -915,12 +943,13 @@ export class HryScene extends Phaser.Scene {
     if (!this.sel.size) this.toast(this.d.ui.noArmy, 'info');
   }
 
-  private quickHome(): void {
+  /** Отход: выбранные идут к дому, не ввязываясь в бой. */
+  private retreat(ids: number[]): void {
     const home = ownBlds(this.G, this.slot).find((b) => b.kind === 'home');
     if (!home) return;
-    this.clearSel();
-    this.selB = home.id;
-    this.centerOn(home.x * SCALE, home.y * SCALE);
+    const y = home.y + (home.h / 2 + 1) * T;
+    this.send({ t: 'move', ids, x: home.x, y, am: false });
+    this.marker(home.x * SCALE, y * SCALE, PAL.green);
   }
 
   private ghostOk(): boolean {
@@ -930,6 +959,7 @@ export class HryScene extends Phaser.Scene {
   }
 
   private startPlacing(k: BldKind): void {
+    this.showTip(null);
     const own = ownBlds(this.G, this.slot);
     const home = own.find((b) => b.kind === 'home');
     this.clearSel();
@@ -987,6 +1017,12 @@ export class HryScene extends Phaser.Scene {
     this.bossBar = this.add.graphics().setScrollFactor(0).setDepth(Z_UI + 1);
     this.toastT = this.text(W / 2, TOP + 6, '', 'sand').setOrigin(0.5, 0).setMaxWidth(W - 8).setCenterAlign();
     this.title = this.text(3, PANEL_Y + 3, '', 'sand');
+    this.tipBg = this.add.graphics().setScrollFactor(0).setDepth(Z_UI + 4);
+    this.tipH = this.text(4, 0, '', 'yellow').setDepth(Z_UI + 5);
+    this.tipB = this.text(4, 0, '', 'sand').setDepth(Z_UI + 5).setMaxWidth(TIP_WRAP);
+    this.tipR = this.text(4, 0, '', 'coral').setDepth(Z_UI + 5).setMaxWidth(TIP_WRAP);
+    this.hotG = this.add.graphics().setScrollFactor(0).setDepth(Z_UI + 4);
+    this.showTip(null);
     for (let i = 0; i < SLOTS; i++) {
       const x = BTN_X + (i % 5) * (BTN_W + 1);
       const y = BTN_Y + Math.floor(i / 5) * (BTN_H + 2);
@@ -1001,7 +1037,13 @@ export class HryScene extends Phaser.Scene {
       const bar = this.add.rectangle(x + 1, y + BTN_H - 2, 0, 1, this.col(PAL.cyan)).setOrigin(0).setScrollFactor(0).setDepth(Z_UI + 3);
       const slot: BtnSlot = { bg, icon, txt, bar, spec: null };
       bg.on('pointerup', () => {
-        if (slot.spec && !slot.spec.off && slot.spec.on) slot.spec.on();
+        const sp = slot.spec;
+        if (!sp) return;
+        if (sp.tip) {
+          this.placeTip = false;
+          this.showTip(sp.tip);
+        }
+        if (!sp.off && sp.on) sp.on();
         this.updatePanel();
       });
       this.slots.push(slot);
@@ -1010,7 +1052,35 @@ export class HryScene extends Phaser.Scene {
     this.bindInput();
   }
 
-  private setButtons(specs: BtnSpec[]): void {
+  /** Подсказка над панелью (null — убрать). Держится 3,5 с, при установке постройки — всё время. */
+  private showTip(t: Tip | null, ms = 3500): void {
+    const g = this.tipBg.clear();
+    const on = !!t;
+    this.tipH.setVisible(on);
+    this.tipB.setVisible(on);
+    this.tipR.setVisible(on && !!t?.r);
+    if (!t) {
+      this.tipUntil = 0;
+      return;
+    }
+    this.tipUntil = this.time.now + ms;
+    this.tipH.setText(t.h);
+    this.tipB.setText(t.b);
+    this.tipR.setText(t.r ?? '');
+    const hb = Math.round(this.tipB.height);
+    const hr = t.r ? Math.round(this.tipR.height) : 0;
+    const h = 3 + 9 + hb + (hr ? hr + 1 : 0) + 3;
+    const y0 = PANEL_Y - h;
+    g.fillStyle(this.col(PAL.ink), 0.92).fillRect(0, y0, W, h);
+    g.fillStyle(this.col(PAL.dusk), 1).fillRect(0, y0, W, 1);
+    this.tipH.setY(y0 + 2);
+    this.tipB.setY(y0 + 11);
+    this.tipR.setY(y0 + 11 + hb + 1);
+  }
+
+  private setButtons(specs: (BtnSpec | null)[]): void {
+    const hot = this.hotG.clear();
+    const blink = (this.time.now / 350) % 2 < 1;
     this.slots.forEach((s, i) => {
       const sp = specs[i] ?? null;
       s.spec = sp;
@@ -1023,8 +1093,9 @@ export class HryScene extends Phaser.Scene {
       s.bg.setFillStyle(this.col(sp.off ? PAL.ink : sp.lit ? PAL.grape : PAL.dusk));
       s.bg.setStrokeStyle(1, this.col(sp.lit ? PAL.amber : PAL.ink));
       s.icon.setTexture(ICON_KEY(sp.icon)).setAlpha(sp.off ? 0.4 : 1);
-      s.txt.setText(sp.label ?? '').setFont(sp.off ? 'tiny-red' : 'tiny-white');
+      s.txt.setText(sp.label ?? '').setFont(sp.off ? 'tiny-red' : 'tiny-' + (sp.labelC ?? 'white'));
       if (sp.prog != null) s.bar.setSize(Math.round((BTN_W - 2) * Math.min(1, sp.prog)), 1);
+      if (sp.hot && blink) hot.fillStyle(this.col(PAL.amber), 1).fillRect(s.bg.x + BTN_W - 4, s.bg.y + 1, 3, 3);
     });
   }
 
@@ -1038,6 +1109,7 @@ export class HryScene extends Phaser.Scene {
     this.toasts = this.toasts.filter((t) => t.until > tn);
     const last = this.toasts[this.toasts.length - 1];
     this.toastT.setText(last ? last.s : '').setFont(last?.tone === 'bad' ? 'px-coral' : last?.tone === 'good' ? 'px-green' : 'px-sand');
+    if (this.tipUntil && tn > this.tipUntil && !this.placing) this.showTip(null);
     // полоса Матёрого Волка
     const bg = this.bossBar.clear();
     const boss = this.G.boss ? this.G.ents.get(this.G.boss) : null;
@@ -1054,80 +1126,169 @@ export class HryScene extends Phaser.Scene {
     if (this.toasts.length > 4) this.toasts.shift();
   }
 
+  /** Что построить дальше — мигающая точка для новичка. */
+  private advice(): BldKind | 'up' | null {
+    const G = this.G;
+    const p = G.players[this.slot];
+    if (p.bqs.length >= p.slots || p.bqs.some((q) => q.ready)) return null;
+    const own = ownBlds(G, this.slot);
+    const n = (k: BldKind) => own.filter((b) => b.kind === k).length + p.bqs.filter((q) => q.k === k).length;
+    if (!n('pen')) return 'pen';
+    if (p.popCap - p.popUsed < 4 && p.popCap < POP_MAX && !p.bqs.some((q) => q.k === 'trough')) return 'trough';
+    if (n('silo') < 2 && G.time > 150) return 'silo';
+    if (p.tier === 1 && !p.upg) return 'up';
+    if (p.tier >= 2 && !n('shop')) return 'shop';
+    if (!n('tower')) return 'tower';
+    return null;
+  }
+
+  /** Стройка дома — как боковая панель Дюны: заказ, полоса, «готово» — тап и место. */
+  private homeMenu(specs: (BtnSpec | null)[]): void {
+    const G = this.G;
+    const p = G.players[this.slot];
+    const d = this.d;
+    const own = ownBlds(G, this.slot);
+    const adv = this.advice();
+    for (const k of STRUCTS) {
+      const bd = B[k];
+      const name = d.blds[k].name;
+      const qs = p.bqs.filter((q) => q.k === k);
+      const ready = qs.find((q) => q.ready);
+      const going = qs.find((q) => !q.ready);
+      if (ready) {
+        specs.push({ icon: k, lit: true, label: '+', tip: { h: name, b: d.ui.readyTap }, on: () => this.startPlacing(k) });
+        continue;
+      }
+      if (going) {
+        specs.push({
+          icon: k,
+          prog: going.prog,
+          label: qs.length > 1 ? String(qs.length) : '',
+          labelC: 'yellow',
+          tip: { h: name, b: hfmt(d.ui.building, { n: Math.floor(going.prog * 100) }) },
+        });
+        continue;
+      }
+      let why = '';
+      if (bd.tier && p.tier < bd.tier) why = hfmt(d.ui.needTier, { t: d.tiers[bd.tier] });
+      else if (bd.req && !own.some((x) => x.kind === bd.req)) why = hfmt(d.ui.needReq, { b: d.blds[bd.req].name });
+      else if (k === 'yard' && own.filter((x) => x.kind === 'yard').length >= MAX_YARDS) why = d.ui.maxYards;
+      else if (p.bqs.length >= p.slots) why = d.ui.slotsBusy;
+      else if (p.credits < bd.cost) why = d.ui.noMoney;
+      specs.push({
+        icon: k,
+        label: String(bd.cost),
+        off: !!why,
+        hot: adv === k,
+        tip: { h: `${name} · ${bd.cost}`, b: d.blds[k].desc, r: why || undefined },
+        on: () => this.send({ t: 'build', k }),
+      });
+    }
+    if (p.tier >= 3) specs.push({ icon: 'up', off: true, tip: { h: d.tiers[3], b: d.ui.maxTier } });
+    else {
+      const nt = (p.tier + 1) as 2 | 3;
+      const up = UPG[nt];
+      const poor = p.credits < up.cost;
+      specs.push(
+        p.upg
+          ? { icon: 'up', prog: p.upg.prog, lit: true, tip: { h: d.tiers[nt], b: hfmt(d.ui.upgrading, { n: Math.floor(p.upg.prog * 100) }) } }
+          : {
+              icon: 'up',
+              label: String(up.cost),
+              off: poor,
+              hot: adv === 'up',
+              tip: { h: `${d.tiers[nt]} · ${up.cost}`, b: d.tierDesc[nt], r: poor ? d.ui.noMoney : undefined },
+              on: () => this.send({ t: 'upgrade' }),
+            },
+      );
+    }
+    if (p.bqs.some((q) => !q.ready)) specs.push({ icon: 'cancel', tip: this.tipOf('unbuild'), on: () => this.send({ t: 'cancelBuild' }) });
+  }
+
+  private tipOf(id: TipId): Tip {
+    const t = this.d.tips[id];
+    return { h: t.name, b: t.desc };
+  }
+
+  /**
+   * Панель как в Дюне: ничего не выбрано или выбран дом — стройка; выбраны свиньи — приказы
+   * (Атака, Идти, Домой, Стоп); выбрана казарма — заказ отрядов. Тап по любой кнопке — подсказка над панелью.
+   */
   private updatePanel(): void {
     if (!this.started) return;
     const G = this.G;
     const p = G.players[this.slot];
     const d = this.d;
-    const specs: BtnSpec[] = [];
+    const specs: (BtnSpec | null)[] = [];
     let title = '';
+    const tail = () => {
+      while (specs.length % 5) specs.push(null);
+      specs.push({ icon: 'build', tip: this.tipOf('build'), on: () => this.clearSel() });
+      specs.push({ icon: 'army', tip: this.tipOf('army'), on: () => this.quickArmy() });
+    };
+    const units = this.placing ? [] : this.myUnits();
+    if (!this.placing && this.placeTip) {
+      this.placeTip = false;
+      this.showTip(null);
+    }
+    const selB = this.selB ? G.ents.get(this.selB) : undefined;
     if (this.placing) {
       title = d.blds[this.placing.k].name;
       const ok = this.ghostOk();
-      specs.push({ icon: 'ok', on: () => this.confirmPlace(), off: !ok, lit: ok });
+      specs.push({ icon: 'ok', on: () => this.confirmPlace(), off: !ok, lit: ok, tip: ok ? undefined : { h: title, b: d.ui.noPlace } });
       specs.push({ icon: 'cancel', on: () => (this.placing = null) });
-    } else if (this.selB && G.ents.get(this.selB)?.cat === 'b') {
-      const b = G.ents.get(this.selB) as Bld;
-      title = `${d.blds[b.kind].name}`;
-      if (b.kind === 'home') {
-        for (const k of STRUCTS) {
-          const bd = B[k];
-          const need = (bd.tier && p.tier < bd.tier) || (bd.req && !ownBlds(G, this.slot).some((x) => x.kind === bd.req));
+      if (!this.placeTip && this.time.now > this.tipUntil) {
+        this.showTip(this.tipOf('place'), 600000);
+        this.placeTip = true;
+      }
+    } else if (units.length) {
+      const ids = units.map((u) => u.id);
+      const kinds = new Set(units.map((u) => u.kind));
+      const one = kinds.size === 1 ? d.units[units[0].kind].name : d.ui.squad;
+      title = units.length > 1 ? `${one} ${units.length}` : one;
+      specs.push({ icon: 'attack', lit: this.order === 'am', tip: this.tipOf('attack'), on: () => (this.order = 'am') });
+      specs.push({ icon: 'move', lit: this.order === 'go', tip: this.tipOf('move'), on: () => (this.order = 'go') });
+      specs.push({ icon: 'house', tip: this.tipOf('back'), on: () => this.retreat(ids) });
+      specs.push({ icon: 'stop', tip: this.tipOf('stop'), on: () => this.send({ t: 'stop', ids }) });
+      const harv = units.filter((u) => u.kind === 'harv').map((u) => u.id);
+      if (harv.length) specs.push({ icon: 'silo', tip: this.tipOf('ret'), on: () => this.send({ t: 'return', ids: harv }) });
+      tail();
+    } else if (selB && selB.cat === 'b' && selB.owner === this.slot && selB.kind !== 'home') {
+      const b = selB;
+      title = d.blds[b.kind].name;
+      const list = TRAIN[b.kind];
+      if (list)
+        for (const k of list) {
+          const ud = U[k];
+          const n = b.q.filter((x) => x === k).length;
+          let why = '';
+          if (ud.tier != null && p.tier < ud.tier) why = hfmt(d.ui.needTier, { t: d.tiers[ud.tier] });
+          else if (b.q.length >= 5) why = d.ui.queueFull;
+          else if (p.credits < ud.cost) why = d.ui.noMoney;
           specs.push({
             icon: k,
-            label: String(bd.cost),
-            off: !!need || p.credits < bd.cost || p.bqs.length >= p.slots,
-            on: () => this.send({ t: 'build', k }),
+            label: n ? String(n) : String(ud.cost),
+            labelC: n ? 'yellow' : 'white',
+            off: !!why,
+            lit: b.q[0] === k,
+            prog: b.q[0] === k ? b.prog : undefined,
+            tip: { h: `${d.units[k].name} · ${ud.cost}`, b: d.units[k].desc, r: why || undefined },
+            on: () => this.send({ t: 'train', bid: b.id, k }),
           });
         }
-        if (p.tier < 3) {
-          const up = UPG[(p.tier + 1) as 2 | 3];
-          specs.push(
-            p.upg
-              ? { icon: 'up', prog: p.upg.prog, lit: true }
-              : { icon: 'up', label: String(up.cost), off: p.credits < up.cost, on: () => this.send({ t: 'upgrade' }) },
-          );
-        } else specs.push({ icon: 'up', off: true });
-        p.bqs.forEach((q) =>
-          specs.push(
-            q.ready
-              ? { icon: q.k, lit: true, label: '+', on: () => this.startPlacing(q.k) }
-              : { icon: q.k, prog: q.prog, on: () => this.send({ t: 'cancelBuild', k: q.k }) },
-          ),
-        );
-      } else {
-        const list = TRAIN[b.kind];
-        if (list)
-          for (const k of list) {
-            const ud = U[k];
-            const n = b.q.filter((x) => x === k).length;
-            specs.push({
-              icon: k,
-              label: n ? `x${n}` : String(ud.cost),
-              off: (ud.tier != null && p.tier < ud.tier) || p.credits < ud.cost || b.q.length >= 5,
-              lit: b.q[0] === k,
-              prog: b.q[0] === k ? b.prog : undefined,
-              on: () => this.send({ t: 'train', bid: b.id, k }),
-            });
-          }
-        if (list) specs.push({ icon: 'loop', lit: b.loop, on: () => this.send({ t: 'loop', bid: b.id }) });
-        if (b.q.length) specs.push({ icon: 'cancel', on: () => this.send({ t: 'untrain', bid: b.id }) });
-      }
-      if (b.hp < b.maxHp) specs.push({ icon: 'fix', lit: b.rep, on: () => this.send({ t: 'repair', bid: b.id }) });
+      if (list) specs.push({ icon: 'loop', lit: b.loop, tip: this.tipOf('loop'), on: () => this.send({ t: 'loop', bid: b.id }) });
+      if (b.q.length) specs.push({ icon: 'cancel', tip: this.tipOf('untrain'), on: () => this.send({ t: 'untrain', bid: b.id }) });
+      if (b.hp < b.maxHp) specs.push({ icon: 'fix', lit: b.rep, tip: this.tipOf('fix'), on: () => this.send({ t: 'repair', bid: b.id }) });
+      tail();
     } else {
-      const units = this.myUnits();
-      if (units.length) {
-        const kinds = new Set(units.map((u) => u.kind));
-        const one = kinds.size === 1 ? d.units[units[0].kind].name : this.init0.lang === 'ru' ? 'Отряд' : 'Squad';
-        title = units.length > 1 ? `${one} ${units.length}` : one;
-        specs.push({ icon: 'stop', on: () => this.send({ t: 'stop', ids: units.map((u) => u.id) }) });
-      } else if (this.selE && G.ents.get(this.selE)) {
-        const e = G.ents.get(this.selE)!;
-        title = e.cat === 'u' ? d.units[e.kind as UnitKind].name : d.blds[e.kind as BldKind].name;
-      } else title = d.tiers[p.tier];
-      specs.push({ icon: 'build', on: () => this.quickHome(), lit: p.bqs.some((q) => q.ready) });
-      specs.push({ icon: 'army', on: () => this.quickArmy() });
-      specs.push({ icon: 'house', on: () => this.quickHome() });
+      // ничего не выбрано или выбран дом — стройка всегда под рукой
+      title = d.tiers[p.tier];
+      const e = this.selE ? G.ents.get(this.selE) : undefined;
+      if (e) title = e.cat === 'u' ? d.units[e.kind].name : d.blds[e.kind].name;
+      this.homeMenu(specs);
+      const home = selB && selB.cat === 'b' && selB.kind === 'home' && selB.owner === this.slot ? selB : null;
+      if (home && home.hp < home.maxHp) specs.push({ icon: 'fix', lit: home.rep, tip: this.tipOf('fix'), on: () => this.send({ t: 'repair', bid: home.id }) });
+      specs.push({ icon: 'army', tip: this.tipOf('army'), on: () => this.quickArmy() });
     }
     this.title.setText(title.length > 15 ? title.slice(0, 14) + '…' : title);
     this.setButtons(specs);
