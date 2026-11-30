@@ -184,6 +184,8 @@ export interface GameSettings {
   fog: boolean;
   /** Волки и Матёрый Волк. */
   wolf: boolean;
+  /** Передышка: столько секунд боты не ходят волной на живых игроков (песочница для новичка). */
+  peace?: number;
 }
 
 export interface GameConfig {

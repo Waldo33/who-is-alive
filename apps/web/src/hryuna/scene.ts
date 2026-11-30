@@ -1,0 +1,1135 @@
+import * as Phaser from 'phaser';
+import { PAL } from '@kto/assets';
+import {
+  B,
+  GRASS,
+  HRY_DICTS,
+  MH,
+  MW,
+  STRUCTS,
+  T,
+  TRAIN,
+  U,
+  UPG,
+  advance,
+  canPlaceRaw,
+  harvCap,
+  msgText,
+  newGame,
+  ownBlds,
+  tileOf,
+} from '@kto/hryuna-core';
+import type { Bld, BldKind, Cmd, Ent, Game, GameEvent, HDict, Unit, UnitKind } from '@kto/hryuna-core';
+import { registerFonts } from '../game/font';
+import {
+  BLD_KEY,
+  BLD_RISE,
+  ICON_KEY,
+  SCALE,
+  TILE,
+  TINY_CHARS,
+  UNIT_KEY,
+  buildArt,
+  drawTile,
+  drawTruffles,
+  teamColor,
+  tinyFontSheet,
+  truffleStage,
+} from './art';
+import type { IconId } from './art';
+
+/**
+ * Сцена «Хрюны»: песочница против трёх ботов без сервера. Экран 180×320 (как у Массовки):
+ * сверху ресурсы, посередине карта, снизу панель команд и мини-карта.
+ */
+
+export const W = 180;
+export const H = 320;
+const TOP = 12;
+const PANEL_Y = 256;
+const MAP_PX = MW * TILE;
+const CHUNK = 16; // клеток в куске земли
+const CHUNKS = MW / CHUNK;
+const MINI = 48;
+const MINI_X = W - MINI - 3;
+const MINI_Y = PANEL_Y + 6;
+const BTN_W = 24;
+const BTN_H = 22;
+const BTN_X = 3;
+const BTN_Y = PANEL_Y + 14;
+const SLOTS = 10;
+const Z_FOG = 20000;
+const Z_FX = 19000;
+const Z_UI = 30000;
+
+export interface HryInit {
+  fontFamily: string;
+  lang: 'ru' | 'en';
+  /** Ускорение времени для проверок (?dev&speed=8). */
+  speed?: number;
+  /** Без тумана (?dev&reveal) — смотреть бои ботов. */
+  reveal?: boolean;
+}
+
+interface BtnSpec {
+  icon: IconId;
+  label?: string;
+  on?: () => void;
+  off?: boolean;
+  lit?: boolean;
+  /** 0..1 — полоса прогресса снизу. */
+  prog?: number;
+}
+
+interface BtnSlot {
+  bg: Phaser.GameObjects.Rectangle;
+  icon: Phaser.GameObjects.Image;
+  txt: Phaser.GameObjects.BitmapText;
+  bar: Phaser.GameObjects.Rectangle;
+  spec: BtnSpec | null;
+}
+
+interface Fx {
+  k: 'shot' | 'hit' | 'die' | 'dust' | 'ring' | 'mark';
+  x: number;
+  y: number;
+  x2?: number;
+  y2?: number;
+  p?: number;
+  s?: number;
+  t0: number;
+  dur: number;
+  c?: string;
+}
+
+type Gesture = { sx: number; sy: number; lx: number; ly: number; moved: boolean; long: boolean; timer: number; mini: boolean } | null;
+
+export class HryScene extends Phaser.Scene {
+  private init0!: HryInit;
+  private d!: HDict;
+  G!: Game;
+  slot = 0;
+  private speed = 1;
+  private acc = 0;
+  private prev = new Map<number, [number, number]>();
+  private pending: [number, Cmd][] = [];
+  private sprites = new Map<number, Phaser.GameObjects.Image>();
+  private chunkTex: Phaser.Textures.CanvasTexture[] = [];
+  private chunkDirty = new Set<number>();
+  private truStage = new Uint8Array(MW * MH);
+  private vis = new Uint8Array(MW * MH);
+  private explored = new Uint8Array(MW * MH);
+  private fogTex!: Phaser.Textures.CanvasTexture;
+  private miniTex!: Phaser.Textures.CanvasTexture;
+  private miniBase!: ImageData;
+  private under!: Phaser.GameObjects.Graphics;
+  private over!: Phaser.GameObjects.Graphics;
+  private fxG!: Phaser.GameObjects.Graphics;
+  private ui!: Phaser.GameObjects.Graphics;
+  private fx: Fx[] = [];
+  private sel = new Set<number>();
+  private selB = 0;
+  private selE = 0;
+  private placing: { k: BldKind; tx: number; ty: number } | null = null;
+  private ghost: Phaser.GameObjects.Image | null = null;
+  private gest: Gesture = null;
+  private lastTap = { t: 0, kind: '' };
+  private box: [number, number, number, number] | null = null;
+  private slots: BtnSlot[] = [];
+  private title!: Phaser.GameObjects.BitmapText;
+  private hudCred!: Phaser.GameObjects.BitmapText;
+  private hudPop!: Phaser.GameObjects.BitmapText;
+  private hudTime!: Phaser.GameObjects.BitmapText;
+  private toastT!: Phaser.GameObjects.BitmapText;
+  private toasts: { s: string; until: number; tone: string }[] = [];
+  private bossBar!: Phaser.GameObjects.Graphics;
+  private overlay: Phaser.GameObjects.GameObject[] = [];
+  private started = false;
+  private ended = false;
+  private clan = 0;
+
+  constructor() {
+    super('hryuna');
+  }
+
+  init(data: HryInit): void {
+    this.init0 = data;
+    this.d = HRY_DICTS[data.lang];
+    this.speed = data.speed || 1;
+  }
+
+  create(): void {
+    registerFonts(this, this.init0.fontFamily);
+    if (!this.textures.exists(ICON_KEY('ok'))) {
+      buildArt({ add: (k, c) => this.textures.addCanvas(k, c) });
+      for (const [name, col] of [
+        ['white', PAL.white],
+        ['yellow', PAL.yellow],
+        ['red', PAL.red],
+        ['mist', PAL.mist],
+      ] as const) {
+        const key = 'tiny-' + name;
+        this.textures.addCanvas(key, tinyFontSheet(col));
+        const data = Phaser.GameObjects.RetroFont.Parse(this, {
+          image: key,
+          width: 5,
+          height: 7,
+          chars: TINY_CHARS,
+          charsPerRow: TINY_CHARS.length,
+          'spacing.x': 0,
+          'spacing.y': 0,
+          'offset.x': 0,
+          'offset.y': 0,
+          lineSpacing: 0,
+        } as unknown as Phaser.Types.GameObjects.BitmapText.RetroFontConfig);
+        this.cache.bitmapFont.add(key, data);
+      }
+    }
+    this.cameras.main.setBackgroundColor(PAL.ink);
+    this.input.addPointer(1);
+    this.buildUi();
+    this.showStart();
+    (window as unknown as { __hry: HryScene }).__hry = this;
+  }
+
+  /* ---------- Старт и финал ---------- */
+
+  private text(x: number, y: number, s: string, color = 'sand'): Phaser.GameObjects.BitmapText {
+    return this.add.bitmapText(x, y, 'px-' + color, s).setLetterSpacing(-2).setScrollFactor(0).setDepth(Z_UI + 2);
+  }
+
+  private tiny(x: number, y: number, s: string, color = 'white'): Phaser.GameObjects.BitmapText {
+    return this.add.bitmapText(x, y, 'tiny-' + color, s).setLetterSpacing(-1).setScrollFactor(0).setDepth(Z_UI + 3);
+  }
+
+  private clearOverlay(): void {
+    for (const o of this.overlay) o.destroy();
+    this.overlay = [];
+  }
+
+  private showStart(): void {
+    const g = this.add.graphics().setScrollFactor(0).setDepth(Z_UI + 10);
+    g.fillStyle(Phaser.Display.Color.HexStringToColor(PAL.ink).color, 1).fillRect(0, 0, W, H);
+    this.overlay.push(g);
+    const t = this.text(W / 2, 22, this.d.title, 'yellow').setOrigin(0.5, 0).setScale(2).setDepth(Z_UI + 11);
+    this.overlay.push(t);
+    const sub = this.text(W / 2, 48, this.init0.lang === 'ru' ? 'Выберите клан' : 'Pick a clan', 'mist').setOrigin(0.5, 0).setDepth(Z_UI + 11);
+    this.overlay.push(sub);
+    this.d.clans.forEach((c, i) => {
+      const y = 68 + i * 54;
+      const bg = this.add
+        .rectangle(8, y, W - 16, 48, Phaser.Display.Color.HexStringToColor(PAL.night).color)
+        .setOrigin(0)
+        .setStrokeStyle(2, Phaser.Display.Color.HexStringToColor(teamColor(i)).color)
+        .setScrollFactor(0)
+        .setDepth(Z_UI + 11)
+        .setInteractive();
+      bg.on('pointerup', () => this.startMatch(i));
+      const pig = this.add.image(26, y + 26, UNIT_KEY('fork', i, 0)).setScale(2).setScrollFactor(0).setDepth(Z_UI + 12);
+      const n = this.text(46, y + 6, c.name, 'yellow').setDepth(Z_UI + 12);
+      const tg = this.text(46, y + 18, c.tag, 'sand').setDepth(Z_UI + 12);
+      this.overlay.push(bg, pig, n, tg);
+    });
+  }
+
+  private startMatch(clan: number): void {
+    this.clan = clan;
+    this.clearOverlay();
+    // свой угол случайный: зерно и место — вне ядра, ядро детерминировано
+    const seed = (Math.random() * 1e9) | 0;
+    this.slot = (Math.random() * 4) | 0;
+    const others = [0, 1, 2, 3].filter((c) => c !== clan);
+    const players = [0, 1, 2, 3].map((s) =>
+      s === this.slot
+        ? { id: 'me', nick: this.init0.lang === 'ru' ? 'Вы' : 'You', clan }
+        : { id: 'b' + s, nick: this.d.clans[others[(s + (s > this.slot ? -1 : 0)) % 3]].name, clan: others[(s + (s > this.slot ? -1 : 0)) % 3], bot: true },
+    );
+    // новичку — 5 минут передышки: боты сначала дерутся между собой
+    this.G = newGame(seed, players, { peace: 300 });
+    this.buildWorld();
+    const home = ownBlds(this.G, this.slot).find((b) => b.kind === 'home')!;
+    this.centerOn(home.x * SCALE, home.y * SCALE);
+    this.started = true;
+    this.toast(this.d.ui.hint, 'info', 5000);
+  }
+
+  private showEnd(win: boolean): void {
+    if (this.ended) return;
+    this.ended = true;
+    const g = this.add.graphics().setScrollFactor(0).setDepth(Z_UI + 10);
+    g.fillStyle(Phaser.Display.Color.HexStringToColor(PAL.ink).color, 0.85).fillRect(10, 96, W - 20, 96);
+    g.lineStyle(2, Phaser.Display.Color.HexStringToColor(win ? PAL.amber : PAL.red).color).strokeRect(10, 96, W - 20, 96);
+    const t = this.text(W / 2, 112, win ? this.d.ui.win : this.d.ui.lose, win ? 'yellow' : 'red').setOrigin(0.5, 0).setDepth(Z_UI + 11);
+    const p = this.G.players[this.slot];
+    // итог: сколько разбито и сколько накопано
+    const i1 = this.add.image(46, 136, ICON_KEY('army')).setScrollFactor(0).setDepth(Z_UI + 11);
+    const t1 = this.tiny(56, 133, String(p.st.killed), 'white').setDepth(Z_UI + 11);
+    const i2 = this.add.image(98, 136, ICON_KEY('truffle')).setScrollFactor(0).setDepth(Z_UI + 11);
+    const t2 = this.tiny(108, 133, String(Math.floor(p.st.harv)), 'white').setDepth(Z_UI + 11);
+    const st = [i1, t1, i2, t2];
+    const bg = this.add
+      .rectangle(W / 2, 160, 100, 22, Phaser.Display.Color.HexStringToColor(PAL.amber).color)
+      .setScrollFactor(0)
+      .setDepth(Z_UI + 11)
+      .setInteractive();
+    bg.on('pointerup', () => this.scene.restart(this.init0));
+    const a = this.text(W / 2, 155, this.d.ui.again, 'ink').setOrigin(0.5, 0).setDepth(Z_UI + 12);
+    this.overlay.push(g, t, ...st, bg, a);
+  }
+
+  /* ---------- Мир ---------- */
+
+  private buildWorld(): void {
+    const G = this.G;
+    for (let cy = 0; cy < CHUNKS; cy++)
+      for (let cx = 0; cx < CHUNKS; cx++) {
+        const key = `hchunk-${cx}-${cy}`;
+        if (this.textures.exists(key)) this.textures.remove(key);
+        const tex = this.textures.createCanvas(key, CHUNK * TILE, CHUNK * TILE)!;
+        this.chunkTex.push(tex);
+        this.add.image(cx * CHUNK * TILE, cy * CHUNK * TILE, key).setOrigin(0).setDepth(-10);
+        this.chunkDirty.add(cy * CHUNKS + cx);
+      }
+    for (let i = 0; i < MW * MH; i++) this.truStage[i] = truffleStage(G.map.tru[i]);
+    this.redrawChunks();
+    // туман: клетка — пиксель, растянут в 16 раз без сглаживания
+    if (this.textures.exists('hfog')) this.textures.remove('hfog');
+    this.fogTex = this.textures.createCanvas('hfog', MW, MH)!;
+    this.add.image(0, 0, 'hfog').setOrigin(0).setScale(TILE).setDepth(Z_FOG);
+    // мини-карта
+    if (this.textures.exists('hmini')) this.textures.remove('hmini');
+    this.miniTex = this.textures.createCanvas('hmini', MINI, MINI)!;
+    this.add.image(MINI_X, MINI_Y, 'hmini').setOrigin(0).setScrollFactor(0).setDepth(Z_UI + 2);
+    this.miniBase = this.miniTex.context.createImageData(MINI, MINI);
+    this.paintMiniBase();
+    this.under = this.add.graphics().setDepth(-1);
+    this.over = this.add.graphics().setDepth(Z_FX - 1);
+    this.fxG = this.add.graphics().setDepth(Z_FX);
+    this.computeVis();
+  }
+
+  private paintMiniBase(): void {
+    const c = (hex: string) => Phaser.Display.Color.HexStringToColor(hex);
+    const sand = c(PAL.tan);
+    const grass = c(PAL.forest);
+    const rock = c(PAL.steel);
+    const tr = c(PAL.plum);
+    const k = MW / MINI;
+    for (let y = 0; y < MINI; y++)
+      for (let x = 0; x < MINI; x++) {
+        const i = y * k * MW + x * k;
+        const t = this.G.map.terr[i];
+        const col = this.G.map.tru[i] >= 1 ? tr : t === GRASS ? grass : t === 2 ? rock : sand;
+        const o = (y * MINI + x) * 4;
+        this.miniBase.data[o] = col.red;
+        this.miniBase.data[o + 1] = col.green;
+        this.miniBase.data[o + 2] = col.blue;
+        this.miniBase.data[o + 3] = 255;
+      }
+  }
+
+  private redrawChunks(): void {
+    const G = this.G;
+    for (const n of this.chunkDirty) {
+      const cx = n % CHUNKS;
+      const cy = (n / CHUNKS) | 0;
+      const tex = this.chunkTex[n];
+      const g = tex.context;
+      g.imageSmoothingEnabled = false;
+      for (let ty = 0; ty < CHUNK; ty++)
+        for (let tx = 0; tx < CHUNK; tx++) {
+          const x = cx * CHUNK + tx;
+          const y = cy * CHUNK + ty;
+          const i = y * MW + x;
+          const up = y > 0 ? G.map.terr[i - MW] : GRASS;
+          const down = y < MH - 1 ? G.map.terr[i + MW] : GRASS;
+          drawTile(g, tx * TILE, ty * TILE, G.map.terr[i], i, up, down);
+          if (this.truStage[i]) drawTruffles(g, tx * TILE, ty * TILE, i, this.truStage[i]);
+        }
+      tex.refresh();
+    }
+    this.chunkDirty.clear();
+  }
+
+  private markTile(i: number): void {
+    const x = i % MW;
+    const y = (i / MW) | 0;
+    this.chunkDirty.add(((y / CHUNK) | 0) * CHUNKS + ((x / CHUNK) | 0));
+  }
+
+  private computeVis(): void {
+    const G = this.G;
+    this.vis.fill(0);
+    const mark = (x: number, y: number, r: number) => {
+      const cx = (x / T) | 0;
+      const cy = (y / T) | 0;
+      const r2 = r * r;
+      for (let dy = -r; dy <= r; dy++) {
+        const yy = cy + dy;
+        if (yy < 0 || yy >= MH) continue;
+        for (let dx = -r; dx <= r; dx++) {
+          const xx = cx + dx;
+          if (xx < 0 || xx >= MW || dx * dx + dy * dy > r2) continue;
+          this.vis[yy * MW + xx] = 1;
+        }
+      }
+    };
+    const me = G.players[this.slot];
+    const all = !me.alive || G.over || !!this.init0.reveal;
+    for (const e of G.ents.values()) {
+      if (e.owner !== this.slot) continue;
+      if (e.cat === 'u') mark(e.x, e.y, U[e.kind].sight);
+      else mark(e.x, e.y, B[e.kind].sight + 1);
+    }
+    if (all) this.vis.fill(1);
+    for (let i = 0; i < this.vis.length; i++) if (this.vis[i]) this.explored[i] = 1;
+    // туман
+    const g = this.fogTex.context;
+    const img = g.createImageData(MW, MH);
+    const night = Phaser.Display.Color.HexStringToColor(PAL.night);
+    for (let i = 0; i < MW * MH; i++) {
+      const o = i * 4;
+      img.data[o] = night.red;
+      img.data[o + 1] = night.green;
+      img.data[o + 2] = night.blue;
+      img.data[o + 3] = this.vis[i] ? 0 : this.explored[i] ? 110 : 255;
+    }
+    g.putImageData(img, 0, 0);
+    this.fogTex.refresh();
+  }
+
+  private seen(e: Ent): boolean {
+    if (e.owner === this.slot) return true;
+    const i = tileOf(e.x, e.y);
+    return e.cat === 'b' ? !!this.explored[i] : !!this.vis[i];
+  }
+
+  /* ---------- Цикл ---------- */
+
+  update(_t: number, delta: number): void {
+    if (!this.started) return;
+    const G = this.G;
+    this.acc += Math.min(250, delta) * this.speed;
+    let stepped = 0;
+    while (this.acc >= 50 && stepped < 40) {
+      this.acc -= 50;
+      stepped++;
+      this.prev.clear();
+      for (const e of G.ents.values()) if (e.cat === 'u') this.prev.set(e.id, [e.x, e.y]);
+      advance(G, this.pending);
+      this.pending = [];
+      for (const ev of G.events) this.onEvent(ev);
+      G.events.length = 0;
+      for (const i of G.truDirty) {
+        const s = truffleStage(G.map.tru[i]);
+        if (s !== this.truStage[i]) {
+          this.truStage[i] = s;
+          this.markTile(i);
+        }
+      }
+      G.truDirty.clear();
+      if (G.tick % 4 === 0) this.computeVis();
+    }
+    if (stepped && G.tick % 10 < stepped) this.redrawChunks();
+    const alpha = Math.min(1, this.acc / 50);
+    this.drawEnts(alpha);
+    this.drawFx();
+    if (stepped) {
+      this.drawMini();
+      this.updateHud();
+      this.updatePanel();
+    }
+    const me = G.players[this.slot];
+    if (!this.ended && (G.over || !me.alive)) this.showEnd(me.alive && G.winner === this.slot);
+  }
+
+  private onEvent(ev: GameEvent): void {
+    const tn = this.time.now;
+    const s = SCALE;
+    switch (ev.e) {
+      case 'm':
+        if (ev.to === -1 || ev.to === this.slot) this.toast(msgText(this.d, ev), ev.tone);
+        break;
+      case 's':
+        this.fx.push({ k: 'shot', x: ev.x1 * s, y: ev.y1 * s, x2: ev.x2 * s, y2: ev.y2 * s, p: ev.p, t0: tn, dur: ev.p === 1 ? 450 : 220 });
+        break;
+      case 'h':
+        this.fx.push({ k: 'hit', x: ev.x * s, y: ev.y * s, t0: tn, dur: 160 });
+        break;
+      case 'd':
+        this.fx.push({ k: 'die', x: ev.x * s, y: ev.y * s, s: ev.s, t0: tn, dur: 500 + ev.s * 150, c: teamColor(ev.o) });
+        break;
+      case 'b':
+        this.fx.push({ k: 'dust', x: ev.x * s, y: ev.y * s, s: ev.w, t0: tn, dur: 500 });
+        break;
+      case 'g':
+        for (const i of ev.tiles) this.markTile(i);
+        break;
+      case 'w':
+        this.fx.push({ k: 'ring', x: ev.x * s, y: ev.y * s, t0: tn, dur: 900, c: PAL.red });
+        break;
+      case 'q':
+        this.fx.push({ k: 'ring', x: ev.x * s, y: ev.y * s, t0: tn, dur: 300, c: PAL.amber, s: 0.5 });
+        break;
+    }
+  }
+
+  private frameOf(u: Unit): number {
+    const t = this.time.now;
+    if (u.st === 1) return ((t / 140) | 0) % 2 ? 1 : 2;
+    if (u.st === 2) {
+      const cd = U[u.kind].cd || 1;
+      return u.cd > cd - 0.18 ? 3 : 0;
+    }
+    if (u.st === 3) return ((t / 260) | 0) % 2 ? 3 : 0;
+    return 0;
+  }
+
+  private drawEnts(alpha: number): void {
+    const G = this.G;
+    const live = new Set<number>();
+    const u = this.under.clear();
+    const o = this.over.clear();
+    const cam = this.cameras.main;
+    const vx0 = cam.scrollX - 40;
+    const vx1 = cam.scrollX + W + 40;
+    const vy0 = cam.scrollY - 40;
+    const vy1 = cam.scrollY + H + 60;
+    for (const e of G.ents.values()) {
+      if (!this.seen(e)) continue;
+      let x = e.x;
+      let y = e.y;
+      if (e.cat === 'u') {
+        const p = this.prev.get(e.id);
+        if (p) {
+          x = p[0] + (e.x - p[0]) * alpha;
+          y = p[1] + (e.y - p[1]) * alpha;
+        }
+      }
+      const sx = Math.round(x * SCALE);
+      const sy = Math.round(y * SCALE);
+      if (sx < vx0 || sx > vx1 || sy < vy0 || sy > vy1) continue;
+      live.add(e.id);
+      let img = this.sprites.get(e.id);
+      if (e.cat === 'u') {
+        const key = UNIT_KEY(e.kind, e.owner < 0 ? -1 : e.owner, this.frameOf(e));
+        if (!img) {
+          img = this.add.image(sx, sy, key);
+          this.sprites.set(e.id, img);
+        }
+        const foot = Math.round(e.r * SCALE * 0.6);
+        img.setTexture(key).setOrigin(0.5, 1).setPosition(sx, sy + foot).setFlipX(e.face < 0).setDepth(sy);
+        // пятно цвета команды под ногами
+        const rx = Math.max(3, Math.round(e.r * SCALE * 0.8));
+        u.fillStyle(this.col(e.owner >= 0 ? teamColor(e.owner) : PAL.ink), e.owner >= 0 ? 0.75 : 0.4).fillEllipse(sx, sy + foot, rx * 2, 3);
+        if (this.sel.has(e.id) || this.selE === e.id) this.bracket(u, sx, sy + foot, rx + 1, this.sel.has(e.id) ? PAL.white : PAL.red);
+        if (e.hp < e.maxHp || this.sel.has(e.id)) this.hpBar(o, sx - rx, sy - foot - 9 - (e.kind === 'boss' ? 6 : 0), rx * 2, e.hp / e.maxHp);
+        if (e.kind === 'harv' && e.load > 0 && this.sel.has(e.id)) this.bar(o, sx - rx, sy - foot - 7, rx * 2, e.load / harvCap(G.players[e.owner].clan), PAL.amber);
+      } else {
+        const tier = e.kind === 'home' ? G.players[e.owner].tier : 1;
+        const key = BLD_KEY(e.kind, e.owner, tier);
+        const bx = e.tx * TILE;
+        const by = (e.ty + e.h) * TILE;
+        if (!img) {
+          img = this.add.image(bx, by, key);
+          this.sprites.set(e.id, img);
+        }
+        img.setTexture(key).setOrigin(0, 1).setPosition(bx, by).setDepth(by - 2);
+        const wpx = e.w * TILE;
+        if (this.selB === e.id || this.selE === e.id) {
+          u.lineStyle(1, this.col(this.selB === e.id ? PAL.white : PAL.red), 1).strokeRect(bx - 1, e.ty * TILE - 1, wpx + 2, e.h * TILE + 2);
+        }
+        if (e.hp < e.maxHp || this.selB === e.id) this.hpBar(o, bx + 2, by - e.h * TILE - BLD_RISE[e.kind] - 4, wpx - 4, e.hp / e.maxHp);
+        if (e.q.length && e.owner === this.slot) this.bar(o, bx + 2, by - 3, wpx - 4, e.prog, e.stall ? PAL.red : PAL.cyan);
+        if (e.rep && e.owner === this.slot) o.fillStyle(this.col(PAL.yellow)).fillRect(bx + wpx - 5, by - e.h * TILE - BLD_RISE[e.kind], 3, 3);
+      }
+    }
+    for (const [id, img] of this.sprites)
+      if (!live.has(id)) {
+        img.destroy();
+        this.sprites.delete(id);
+      }
+    // призрак постройки
+    if (!this.placing && this.ghost) {
+      this.ghost.destroy();
+      this.ghost = null;
+    }
+    if (this.placing) {
+      const pl = this.placing;
+      const d = B[pl.k];
+      const ok = this.ghostOk();
+      const gk = BLD_KEY(pl.k, this.slot, 1);
+      if (!this.ghost) this.ghost = this.add.image(0, 0, gk).setOrigin(0, 1).setAlpha(0.6);
+      this.ghost.setTexture(gk).setPosition(pl.tx * TILE, (pl.ty + d.h) * TILE).setDepth(Z_FX - 2);
+      o.fillStyle(this.col(ok ? PAL.green : PAL.red), 0.45).fillRect(pl.tx * TILE, pl.ty * TILE, d.w * TILE, d.h * TILE);
+      o.lineStyle(1, this.col(ok ? PAL.white : PAL.red), 1).strokeRect(pl.tx * TILE, pl.ty * TILE, d.w * TILE, d.h * TILE);
+    }
+    if (this.box) {
+      const [x1, y1, x2, y2] = this.box;
+      o.lineStyle(1, this.col(PAL.white), 1).strokeRect(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1));
+    }
+  }
+
+  private col(hex: string): number {
+    return Phaser.Display.Color.HexStringToColor(hex).color;
+  }
+
+  private bracket(g: Phaser.GameObjects.Graphics, x: number, y: number, r: number, c: string): void {
+    g.fillStyle(this.col(c), 1);
+    g.fillRect(x - r, y - 2, 2, 1).fillRect(x - r, y - 2, 1, 2);
+    g.fillRect(x + r - 1, y - 2, 2, 1).fillRect(x + r, y - 2, 1, 2);
+    g.fillRect(x - r, y + 2, 2, 1).fillRect(x - r, y + 1, 1, 2);
+    g.fillRect(x + r - 1, y + 2, 2, 1).fillRect(x + r, y + 1, 1, 2);
+  }
+
+  private bar(g: Phaser.GameObjects.Graphics, x: number, y: number, w: number, v: number, c: string): void {
+    g.fillStyle(this.col(PAL.ink), 1).fillRect(Math.round(x) - 1, Math.round(y) - 1, w + 2, 3);
+    g.fillStyle(this.col(c), 1).fillRect(Math.round(x), Math.round(y), Math.max(0, Math.round(w * Math.min(1, v))), 1);
+  }
+
+  private hpBar(g: Phaser.GameObjects.Graphics, x: number, y: number, w: number, v: number): void {
+    this.bar(g, x, y, w, v, v > 0.6 ? PAL.green : v > 0.3 ? PAL.amber : PAL.red);
+  }
+
+  private drawFx(): void {
+    const g = this.fxG.clear();
+    const tn = this.time.now;
+    this.fx = this.fx.filter((f) => tn - f.t0 < f.dur);
+    for (const f of this.fx) {
+      const k = (tn - f.t0) / f.dur;
+      switch (f.k) {
+        case 'shot': {
+          const x = f.x + (f.x2! - f.x) * k;
+          const arc = f.p === 1 ? Math.sin(k * Math.PI) * 14 : 0;
+          const y = f.y + (f.y2! - f.y) * k - 6 - arc;
+          g.fillStyle(this.col(f.p === 1 ? PAL.umber : f.p === 2 ? PAL.amber : PAL.brick), 1).fillRect(Math.round(x), Math.round(y), f.p === 1 ? 3 : 2, f.p === 1 ? 3 : 2);
+          break;
+        }
+        case 'hit': {
+          const r = 1 + Math.round(k * 3);
+          g.fillStyle(this.col(PAL.white), 1);
+          g.fillRect(f.x - r, f.y - 6, 1, 1).fillRect(f.x + r, f.y - 6, 1, 1).fillRect(f.x, f.y - 6 - r, 1, 1).fillRect(f.x, f.y - 6 + r, 1, 1);
+          break;
+        }
+        case 'die': {
+          const r = Math.round((2 + (f.s || 1) * 6) * (0.4 + k));
+          g.fillStyle(this.col(PAL.mist), 0.8 * (1 - k)).fillCircle(f.x, f.y - 2, r);
+          g.fillStyle(this.col(f.c || PAL.rust), 1 - k);
+          for (let n = 0; n < 6; n++) {
+            const a = n * 1.05;
+            g.fillRect(Math.round(f.x + Math.cos(a) * r * 1.2), Math.round(f.y - 2 + Math.sin(a) * r * 0.8 - k * 6), 2, 2);
+          }
+          break;
+        }
+        case 'dust': {
+          const r = Math.round((f.s || 2) * 8 * (0.5 + k));
+          g.fillStyle(this.col(PAL.sand), 0.6 * (1 - k)).fillEllipse(f.x, f.y + 4, r * 2, r);
+          break;
+        }
+        case 'ring': {
+          const r = Math.round(4 + k * 40 * (f.s || 1));
+          g.lineStyle(1, this.col(f.c || PAL.red), 1 - k).strokeCircle(f.x, f.y, r);
+          break;
+        }
+        case 'mark': {
+          const r = Math.round(6 * (1 - k)) + 1;
+          g.lineStyle(1, this.col(f.c || PAL.green), 1).strokeEllipse(f.x, f.y, r * 2, r);
+          break;
+        }
+      }
+    }
+  }
+
+  private miniAt = 0;
+  private drawMini(): void {
+    // по реальному времени, а не по тактам: при ускорении такт может перескочить кратное число
+    if (this.time.now - this.miniAt < 250) return;
+    this.miniAt = this.time.now;
+    const g = this.miniTex.context;
+    g.putImageData(this.miniBase, 0, 0);
+    const k = MINI / MW;
+    for (const e of this.G.ents.values()) {
+      if (!this.seen(e)) continue;
+      g.fillStyle = e.owner >= 0 ? teamColor(e.owner) : PAL.white;
+      if (e.cat === 'b') g.fillRect(Math.floor(e.tx * k), Math.floor(e.ty * k), Math.max(1, Math.round(e.w * k)), Math.max(1, Math.round(e.h * k)));
+      else g.fillRect(Math.floor((e.x / T) * k), Math.floor((e.y / T) * k), 1, 1);
+    }
+    // неисследованное — тёмное
+    g.fillStyle = PAL.night;
+    g.globalAlpha = 0.6;
+    for (let y = 0; y < MINI; y++) for (let x = 0; x < MINI; x++) if (!this.explored[y * 2 * MW + x * 2]) g.fillRect(x, y, 1, 1);
+    g.globalAlpha = 1;
+    const cam = this.cameras.main;
+    g.strokeStyle = PAL.white;
+    g.lineWidth = 1;
+    g.strokeRect(Math.floor((cam.scrollX / TILE) * k) + 0.5, Math.floor(((cam.scrollY + TOP) / TILE) * k) + 0.5, Math.round((W / TILE) * k), Math.round(((PANEL_Y - TOP) / TILE) * k));
+    this.miniTex.refresh();
+  }
+
+  /* ---------- Камера и ввод ---------- */
+
+  private clampCam(): void {
+    const cam = this.cameras.main;
+    cam.scrollX = Phaser.Math.Clamp(cam.scrollX, 0, MAP_PX - W);
+    cam.scrollY = Phaser.Math.Clamp(cam.scrollY, -TOP, MAP_PX - PANEL_Y);
+  }
+
+  private centerOn(x: number, y: number): void {
+    const cam = this.cameras.main;
+    cam.scrollX = Math.round(x - W / 2);
+    cam.scrollY = Math.round(y - (TOP + PANEL_Y) / 2);
+    this.clampCam();
+  }
+
+  private inMini(x: number, y: number): boolean {
+    return x >= MINI_X && x < MINI_X + MINI && y >= MINI_Y && y < MINI_Y + MINI;
+  }
+
+  private miniGo(x: number, y: number): void {
+    this.centerOn(((x - MINI_X) / MINI) * MAP_PX, ((y - MINI_Y) / MINI) * MAP_PX);
+  }
+
+  private bindInput(): void {
+    this.input.on('pointerdown', (p: Phaser.Input.Pointer) => {
+      if (!this.started || this.overlay.length) return;
+      const n = this.input.manager.pointers.filter((q) => q.isDown).length;
+      if (n > 1) {
+        this.cancelGesture();
+        return;
+      }
+      if (this.inMini(p.x, p.y)) {
+        this.gest = { sx: p.x, sy: p.y, lx: p.x, ly: p.y, moved: false, long: false, timer: 0, mini: true };
+        this.miniGo(p.x, p.y);
+        return;
+      }
+      if (p.y < TOP || p.y >= PANEL_Y) return;
+      const g: NonNullable<Gesture> = { sx: p.x, sy: p.y, lx: p.x, ly: p.y, moved: false, long: false, timer: 0, mini: false };
+      g.timer = window.setTimeout(() => {
+        if (this.gest === g && !g.moved && !this.placing) {
+          g.long = true;
+          try {
+            navigator.vibrate?.(12);
+          } catch {
+            /* нет вибрации */
+          }
+        }
+      }, 380);
+      this.gest = g;
+    });
+    this.input.on('pointermove', (p: Phaser.Input.Pointer) => {
+      const g = this.gest;
+      if (!g || !p.isDown) return;
+      if (g.mini) {
+        if (this.inMini(p.x, p.y)) this.miniGo(p.x, p.y);
+        return;
+      }
+      if (!g.moved && Math.hypot(p.x - g.sx, p.y - g.sy) > 4) {
+        g.moved = true;
+        window.clearTimeout(g.timer);
+      }
+      if (g.moved) {
+        if (g.long) {
+          const cam = this.cameras.main;
+          this.box = [g.sx + cam.scrollX, g.sy + cam.scrollY, p.x + cam.scrollX, p.y + cam.scrollY];
+        } else {
+          const cam = this.cameras.main;
+          cam.scrollX -= p.x - g.lx;
+          cam.scrollY -= p.y - g.ly;
+          this.clampCam();
+        }
+      }
+      g.lx = p.x;
+      g.ly = p.y;
+    });
+    const end = (p: Phaser.Input.Pointer) => {
+      const g = this.gest;
+      if (!g) return;
+      window.clearTimeout(g.timer);
+      this.gest = null;
+      if (g.mini) return;
+      const cam = this.cameras.main;
+      if (!g.moved) this.tapAt(g.sx + cam.scrollX, g.sy + cam.scrollY, g.long);
+      else if (g.long && this.box) this.boxSelect();
+      this.box = null;
+      void p;
+    };
+    this.input.on('pointerup', end);
+    this.input.on('pointerupoutside', end);
+  }
+
+  private cancelGesture(): void {
+    if (this.gest) window.clearTimeout(this.gest.timer);
+    this.gest = null;
+    this.box = null;
+  }
+
+  /** Что под пальцем (в пикселях мира). */
+  private pick(wx: number, wy: number): Ent | null {
+    let best: Ent | null = null;
+    let bd = Infinity;
+    for (const e of this.G.ents.values()) {
+      if (e.cat !== 'u' || !this.seen(e)) continue;
+      const d = Math.hypot(e.x * SCALE - wx, e.y * SCALE - 3 - wy);
+      const lim = e.r * SCALE + 6;
+      if (d < lim && d < bd) {
+        bd = d;
+        best = e;
+      }
+    }
+    if (best) return best;
+    for (const e of this.G.ents.values()) {
+      if (e.cat !== 'b' || !this.seen(e)) continue;
+      const x0 = e.tx * TILE;
+      const y0 = e.ty * TILE - BLD_RISE[e.kind];
+      if (wx >= x0 && wx < x0 + e.w * TILE && wy >= y0 && wy < (e.ty + e.h) * TILE) return e;
+    }
+    return null;
+  }
+
+  private myUnits(): Unit[] {
+    const a: Unit[] = [];
+    for (const id of this.sel) {
+      const e = this.G.ents.get(id);
+      if (e && e.cat === 'u' && e.owner === this.slot) a.push(e);
+      else this.sel.delete(id);
+    }
+    return a;
+  }
+
+  private clearSel(): void {
+    this.sel.clear();
+    this.selB = 0;
+    this.selE = 0;
+  }
+
+  private send(c: Cmd): void {
+    this.pending.push([this.slot, c]);
+  }
+
+  private marker(x: number, y: number, c?: string): void {
+    this.fx.push({ k: 'mark', x, y, t0: this.time.now, dur: 500, c });
+  }
+
+  private commandAt(wx: number, wy: number): boolean {
+    const units = this.myUnits();
+    if (!units.length) return false;
+    const ids = units.map((u) => u.id);
+    const hit = this.pick(wx, wy);
+    const sx = wx / SCALE;
+    const sy = wy / SCALE;
+    if (hit && hit.owner !== this.slot) {
+      this.send({ t: 'attack', ids, target: hit.id });
+      this.marker(hit.x * SCALE, hit.y * SCALE, PAL.red);
+      return true;
+    }
+    const harv = units.filter((u) => u.kind === 'harv');
+    const rest = units.filter((u) => u.kind !== 'harv');
+    if (hit && hit.cat === 'b' && hit.kind === 'silo' && harv.length) {
+      this.send({ t: 'return', ids: harv.map((u) => u.id) });
+      this.marker(hit.x * SCALE, hit.y * SCALE);
+      if (!rest.length) return true;
+    }
+    const ti = tileOf(sx, sy);
+    if (harv.length && this.G.map.tru[ti] >= 1) {
+      this.send({ t: 'harvest', ids: harv.map((u) => u.id), tx: ti % MW, ty: (ti / MW) | 0 });
+      if (rest.length) this.send({ t: 'move', ids: rest.map((u) => u.id), x: sx, y: sy, am: true });
+    } else this.send({ t: 'move', ids, x: sx, y: sy, am: true });
+    this.marker(wx, wy);
+    return true;
+  }
+
+  private tapAt(wx: number, wy: number, long: boolean): void {
+    if (this.placing) {
+      const d = B[this.placing.k];
+      this.placing.tx = Math.round(wx / TILE - d.w / 2);
+      this.placing.ty = Math.round(wy / TILE - d.h / 2);
+      return;
+    }
+    const hit = this.pick(wx, wy);
+    const units = this.myUnits();
+    if (hit && hit.owner === this.slot && hit.cat === 'u') {
+      const tn = this.time.now;
+      if (tn - this.lastTap.t < 350 && this.lastTap.kind === hit.kind) {
+        const cam = this.cameras.main;
+        for (const e of this.G.ents.values())
+          if (e.cat === 'u' && e.owner === this.slot && e.kind === hit.kind) {
+            const ex = e.x * SCALE - cam.scrollX;
+            const ey = e.y * SCALE - cam.scrollY;
+            if (ex > 0 && ey > TOP && ex < W && ey < PANEL_Y) this.sel.add(e.id);
+          }
+      } else {
+        if (!long) this.clearSel();
+        if (long && this.sel.has(hit.id)) this.sel.delete(hit.id);
+        else this.sel.add(hit.id);
+      }
+      this.selB = 0;
+      this.selE = 0;
+      this.lastTap = { t: tn, kind: hit.kind };
+      return;
+    }
+    if (hit && hit.owner === this.slot && hit.cat === 'b') {
+      if (units.length && hit.kind === 'silo' && units.some((u) => u.kind === 'harv')) {
+        this.commandAt(wx, wy);
+        return;
+      }
+      this.clearSel();
+      this.selB = hit.id;
+      return;
+    }
+    if (hit) {
+      if (units.length) this.commandAt(wx, wy);
+      else {
+        this.clearSel();
+        this.selE = hit.id;
+      }
+      return;
+    }
+    if (units.length) {
+      this.commandAt(wx, wy);
+      return;
+    }
+    this.clearSel();
+  }
+
+  private boxSelect(): void {
+    const [x1, y1, x2, y2] = this.box!;
+    const ax = Math.min(x1, x2);
+    const bx = Math.max(x1, x2);
+    const ay = Math.min(y1, y2);
+    const by = Math.max(y1, y2);
+    const got: Unit[] = [];
+    for (const e of this.G.ents.values())
+      if (e.cat === 'u' && e.owner === this.slot) {
+        const x = e.x * SCALE;
+        const y = e.y * SCALE;
+        if (x >= ax && x <= bx && y >= ay && y <= by) got.push(e);
+      }
+    const army = got.filter((e) => e.kind !== 'harv');
+    this.clearSel();
+    for (const e of army.length ? army : got) this.sel.add(e.id);
+  }
+
+  private quickArmy(): void {
+    this.clearSel();
+    for (const e of this.G.ents.values()) if (e.cat === 'u' && e.owner === this.slot && e.kind !== 'harv') this.sel.add(e.id);
+    if (!this.sel.size) this.toast(this.d.ui.noArmy, 'info');
+  }
+
+  private quickHome(): void {
+    const home = ownBlds(this.G, this.slot).find((b) => b.kind === 'home');
+    if (!home) return;
+    this.clearSel();
+    this.selB = home.id;
+    this.centerOn(home.x * SCALE, home.y * SCALE);
+  }
+
+  private ghostOk(): boolean {
+    const pl = this.placing;
+    if (!pl) return false;
+    return canPlaceRaw(this.G.map.terr, this.G.occ, ownBlds(this.G, this.slot), pl.k, pl.tx, pl.ty, false);
+  }
+
+  private startPlacing(k: BldKind): void {
+    const own = ownBlds(this.G, this.slot);
+    const home = own.find((b) => b.kind === 'home');
+    this.clearSel();
+    this.placing = { k, tx: 0, ty: 0 };
+    const cam = this.cameras.main;
+    const cx = cam.scrollX + W / 2;
+    const cy = cam.scrollY + (TOP + PANEL_Y) / 2;
+    const d = B[k];
+    let best: [number, number] | null = null;
+    let bd = Infinity;
+    if (home)
+      for (let ty = home.ty - 14; ty <= home.ty + 14; ty++)
+        for (let tx = home.tx - 14; tx <= home.tx + 14; tx++) {
+          if (!canPlaceRaw(this.G.map.terr, this.G.occ, own, k, tx, ty, true)) continue;
+          const dd = Math.hypot((tx + d.w / 2) * TILE - cx, (ty + d.h / 2) * TILE - cy);
+          if (dd < bd) {
+            bd = dd;
+            best = [tx, ty];
+          }
+        }
+    if (best) {
+      this.placing.tx = best[0];
+      this.placing.ty = best[1];
+      this.centerOn((best[0] + d.w / 2) * TILE, (best[1] + d.h / 2) * TILE);
+    } else {
+      this.placing.tx = Math.round(cx / TILE - d.w / 2);
+      this.placing.ty = Math.round(cy / TILE - d.h / 2);
+    }
+  }
+
+  private confirmPlace(): void {
+    if (!this.placing) return;
+    if (!this.ghostOk()) {
+      this.toast(this.d.ui.noPlace, 'bad');
+      return;
+    }
+    this.send({ t: 'place', k: this.placing.k, tx: this.placing.tx, ty: this.placing.ty });
+    this.placing = null;
+  }
+
+  /* ---------- Интерфейс ---------- */
+
+  private buildUi(): void {
+    this.ui = this.add.graphics().setScrollFactor(0).setDepth(Z_UI);
+    const g = this.ui;
+    g.fillStyle(this.col(PAL.ink), 1).fillRect(0, 0, W, TOP);
+    g.fillStyle(this.col(PAL.night), 1).fillRect(0, PANEL_Y, W, H - PANEL_Y);
+    g.fillStyle(this.col(PAL.dusk), 1).fillRect(0, PANEL_Y, W, 1);
+    g.fillStyle(this.col(PAL.ink), 1).fillRect(MINI_X - 1, MINI_Y - 1, MINI + 2, MINI + 2);
+    this.add.image(2, 1, ICON_KEY('truffle')).setOrigin(0).setScrollFactor(0).setDepth(Z_UI + 1).setScale(0.75);
+    this.hudCred = this.tiny(14, 3, '0');
+    this.add.image(70, 1, ICON_KEY('pop')).setOrigin(0).setScrollFactor(0).setDepth(Z_UI + 1).setScale(0.75);
+    this.hudPop = this.tiny(82, 3, '0');
+    this.hudTime = this.tiny(W - 3, 3, '0:00', 'mist').setOrigin(1, 0);
+    this.bossBar = this.add.graphics().setScrollFactor(0).setDepth(Z_UI + 1);
+    this.toastT = this.text(W / 2, TOP + 6, '', 'sand').setOrigin(0.5, 0).setMaxWidth(W - 8).setCenterAlign();
+    this.title = this.text(3, PANEL_Y + 3, '', 'sand');
+    for (let i = 0; i < SLOTS; i++) {
+      const x = BTN_X + (i % 5) * (BTN_W + 1);
+      const y = BTN_Y + Math.floor(i / 5) * (BTN_H + 2);
+      const bg = this.add
+        .rectangle(x, y, BTN_W, BTN_H, this.col(PAL.dusk))
+        .setOrigin(0)
+        .setScrollFactor(0)
+        .setDepth(Z_UI + 1)
+        .setInteractive();
+      const icon = this.add.image(x + BTN_W / 2, y + 1, ICON_KEY('ok')).setOrigin(0.5, 0).setScrollFactor(0).setDepth(Z_UI + 2);
+      const txt = this.tiny(x + BTN_W / 2, y + BTN_H - 7, '').setOrigin(0.5, 0);
+      const bar = this.add.rectangle(x + 1, y + BTN_H - 2, 0, 1, this.col(PAL.cyan)).setOrigin(0).setScrollFactor(0).setDepth(Z_UI + 3);
+      const slot: BtnSlot = { bg, icon, txt, bar, spec: null };
+      bg.on('pointerup', () => {
+        if (slot.spec && !slot.spec.off && slot.spec.on) slot.spec.on();
+        this.updatePanel();
+      });
+      this.slots.push(slot);
+    }
+    this.setButtons([]);
+    this.bindInput();
+  }
+
+  private setButtons(specs: BtnSpec[]): void {
+    this.slots.forEach((s, i) => {
+      const sp = specs[i] ?? null;
+      s.spec = sp;
+      const vis = !!sp;
+      s.bg.setVisible(vis);
+      s.icon.setVisible(vis);
+      s.txt.setVisible(vis);
+      s.bar.setVisible(vis && sp?.prog != null);
+      if (!sp) return;
+      s.bg.setFillStyle(this.col(sp.off ? PAL.ink : sp.lit ? PAL.grape : PAL.dusk));
+      s.bg.setStrokeStyle(1, this.col(sp.lit ? PAL.amber : PAL.ink));
+      s.icon.setTexture(ICON_KEY(sp.icon)).setAlpha(sp.off ? 0.4 : 1);
+      s.txt.setText(sp.label ?? '').setFont(sp.off ? 'tiny-red' : 'tiny-white');
+      if (sp.prog != null) s.bar.setSize(Math.round((BTN_W - 2) * Math.min(1, sp.prog)), 1);
+    });
+  }
+
+  private updateHud(): void {
+    const p = this.G.players[this.slot];
+    this.hudCred.setText(`${Math.floor(p.credits)}/${p.cap}`).setFont(p.credits >= p.cap ? 'tiny-yellow' : 'tiny-white');
+    this.hudPop.setText(`${p.popUsed}/${p.popCap}`).setFont(p.popUsed >= p.popCap ? 'tiny-red' : 'tiny-white');
+    const s = Math.floor(this.G.time);
+    this.hudTime.setText(`${(s / 60) | 0}:${String(s % 60).padStart(2, '0')}`);
+    const tn = this.time.now;
+    this.toasts = this.toasts.filter((t) => t.until > tn);
+    const last = this.toasts[this.toasts.length - 1];
+    this.toastT.setText(last ? last.s : '').setFont(last?.tone === 'bad' ? 'px-coral' : last?.tone === 'good' ? 'px-green' : 'px-sand');
+    // полоса Матёрого Волка
+    const bg = this.bossBar.clear();
+    const boss = this.G.boss ? this.G.ents.get(this.G.boss) : null;
+    if (boss && boss.cat === 'u') {
+      bg.fillStyle(this.col(PAL.ink), 1).fillRect(40, TOP, 100, 4);
+      bg.fillStyle(this.col(boss.rage ? PAL.magenta : PAL.red), 1).fillRect(41, TOP + 1, Math.round((98 * boss.hp) / boss.maxHp), 2);
+    } else if (this.G.bossSpot) {
+      bg.fillStyle(this.col(PAL.red), (tn / 300) % 2 < 1 ? 1 : 0.3).fillRect(40, TOP, 100, 2);
+    }
+  }
+
+  private toast(s: string, tone: string, ms = 3200): void {
+    this.toasts.push({ s, tone, until: this.time.now + ms });
+    if (this.toasts.length > 4) this.toasts.shift();
+  }
+
+  private updatePanel(): void {
+    if (!this.started) return;
+    const G = this.G;
+    const p = G.players[this.slot];
+    const d = this.d;
+    const specs: BtnSpec[] = [];
+    let title = '';
+    if (this.placing) {
+      title = d.blds[this.placing.k].name;
+      const ok = this.ghostOk();
+      specs.push({ icon: 'ok', on: () => this.confirmPlace(), off: !ok, lit: ok });
+      specs.push({ icon: 'cancel', on: () => (this.placing = null) });
+    } else if (this.selB && G.ents.get(this.selB)?.cat === 'b') {
+      const b = G.ents.get(this.selB) as Bld;
+      title = `${d.blds[b.kind].name}`;
+      if (b.kind === 'home') {
+        for (const k of STRUCTS) {
+          const bd = B[k];
+          const need = (bd.tier && p.tier < bd.tier) || (bd.req && !ownBlds(G, this.slot).some((x) => x.kind === bd.req));
+          specs.push({
+            icon: k,
+            label: String(bd.cost),
+            off: !!need || p.credits < bd.cost || p.bqs.length >= p.slots,
+            on: () => this.send({ t: 'build', k }),
+          });
+        }
+        if (p.tier < 3) {
+          const up = UPG[(p.tier + 1) as 2 | 3];
+          specs.push(
+            p.upg
+              ? { icon: 'up', prog: p.upg.prog, lit: true }
+              : { icon: 'up', label: String(up.cost), off: p.credits < up.cost, on: () => this.send({ t: 'upgrade' }) },
+          );
+        } else specs.push({ icon: 'up', off: true });
+        p.bqs.forEach((q) =>
+          specs.push(
+            q.ready
+              ? { icon: q.k, lit: true, label: '+', on: () => this.startPlacing(q.k) }
+              : { icon: q.k, prog: q.prog, on: () => this.send({ t: 'cancelBuild', k: q.k }) },
+          ),
+        );
+      } else {
+        const list = TRAIN[b.kind];
+        if (list)
+          for (const k of list) {
+            const ud = U[k];
+            const n = b.q.filter((x) => x === k).length;
+            specs.push({
+              icon: k,
+              label: n ? `x${n}` : String(ud.cost),
+              off: (ud.tier != null && p.tier < ud.tier) || p.credits < ud.cost || b.q.length >= 5,
+              lit: b.q[0] === k,
+              prog: b.q[0] === k ? b.prog : undefined,
+              on: () => this.send({ t: 'train', bid: b.id, k }),
+            });
+          }
+        if (list) specs.push({ icon: 'loop', lit: b.loop, on: () => this.send({ t: 'loop', bid: b.id }) });
+        if (b.q.length) specs.push({ icon: 'cancel', on: () => this.send({ t: 'untrain', bid: b.id }) });
+      }
+      if (b.hp < b.maxHp) specs.push({ icon: 'fix', lit: b.rep, on: () => this.send({ t: 'repair', bid: b.id }) });
+    } else {
+      const units = this.myUnits();
+      if (units.length) {
+        const kinds = new Set(units.map((u) => u.kind));
+        const one = kinds.size === 1 ? d.units[units[0].kind].name : this.init0.lang === 'ru' ? 'Отряд' : 'Squad';
+        title = units.length > 1 ? `${one} ${units.length}` : one;
+        specs.push({ icon: 'stop', on: () => this.send({ t: 'stop', ids: units.map((u) => u.id) }) });
+      } else if (this.selE && G.ents.get(this.selE)) {
+        const e = G.ents.get(this.selE)!;
+        title = e.cat === 'u' ? d.units[e.kind as UnitKind].name : d.blds[e.kind as BldKind].name;
+      } else title = d.tiers[p.tier];
+      specs.push({ icon: 'build', on: () => this.quickHome(), lit: p.bqs.some((q) => q.ready) });
+      specs.push({ icon: 'army', on: () => this.quickArmy() });
+      specs.push({ icon: 'house', on: () => this.quickHome() });
+    }
+    this.title.setText(title.length > 15 ? title.slice(0, 14) + '…' : title);
+    this.setButtons(specs);
+  }
+}

@@ -347,6 +347,7 @@ function nearestEnemy(G: Game, src: Ent, range: number, unitsOnly: boolean, minR
   }
   for (const e of list) {
     if (e.owner === src.owner || e.hp <= 0) continue;
+    if (truce(G, src.owner, e.owner)) continue;
     if (unitsOnly && e.cat === 'b') continue;
     const d = edgeDist(src, e);
     if (d > range || (minR && d < minR)) continue;
@@ -357,6 +358,15 @@ function nearestEnemy(G: Game, src: Ent, range: number, unitsOnly: boolean, minR
     }
   }
   return best;
+}
+
+/**
+ * Передышка новичка (settings.peace): пока она идёт, боты и живые игроки сами друг на друга не кидаются —
+ * ни волной, ни мимоходом. Прямой приказ «атаковать» работает: кто начал, тому и ответят.
+ */
+export function truce(G: Game, a: number, b: number): boolean {
+  if (a < 0 || b < 0 || G.time >= (G.cfg.settings.peace ?? 0)) return false;
+  return G.players[a].bot !== G.players[b].bot;
 }
 
 function damage(G: Game, src: Ent, tgt: Ent, amt: number): void {

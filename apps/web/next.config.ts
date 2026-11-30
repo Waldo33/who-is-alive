@@ -2,7 +2,7 @@ import type { NextConfig } from 'next';
 
 const config: NextConfig = {
   reactStrictMode: true,
-  transpilePackages: ['@kto/game-core', '@kto/net', '@kto/assets'],
+  transpilePackages: ['@kto/game-core', '@kto/hryuna-core', '@kto/net', '@kto/assets'],
   poweredByHeader: false,
   // карты исходников для трекера ошибок (apps/server/src/errors.ts): web-deploy уносит их из статики
   // на сервер в закрытую папку — наружу не отдаются, а стек с телефона разворачивается до строки в .ts

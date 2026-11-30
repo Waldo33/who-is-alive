@@ -87,6 +87,9 @@ importers:
       '@kto/game-core':
         specifier: workspace:*
         version: link:../../packages/game-core
+      '@kto/hryuna-core':
+        specifier: workspace:*
+        version: link:../../packages/hryuna-core
       '@kto/net':
         specifier: workspace:*
         version: link:../../packages/net

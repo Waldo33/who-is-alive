@@ -1,6 +1,6 @@
 import { B, MH, MW, POP_MAX, T, U, UPG } from './rules';
 import type { BldKind, UnitKind } from './rules';
-import { applyCmd, canPlaceRaw, ownBlds } from './sim';
+import { applyCmd, canPlaceRaw, ownBlds, truce } from './sim';
 import type { Bld, Game, Player, Unit } from './types';
 
 /** ИИ ботов: строит базу по списку, копает, собирает волны и идёт на ближайший дом. Перенос прототипа. */
@@ -114,7 +114,7 @@ export function botThink(G: Game, p: Player): void {
     let tgt: Bld | null = null;
     let bd = Infinity;
     for (const e of G.ents.values())
-      if (e.cat === 'b' && e.kind === 'home' && e.owner !== s) {
+      if (e.cat === 'b' && e.kind === 'home' && e.owner !== s && !truce(G, s, e.owner)) {
         const d = Math.hypot(e.x - h.x, e.y - h.y) * (0.6 + G.R() * 0.8) * (e.owner === ai.foe ? 0.7 : 1);
         if (d < bd) {
           bd = d;

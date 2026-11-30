@@ -75,4 +75,20 @@ describe('матч', () => {
     expect(() => advance(G, junk.map((c) => [0, c as any] as const))).not.toThrow();
     expect(G.players[0].credits).toBeCloseTo(1500.075, 3); // только доход дома за шаг
   });
+
+  it('передышка: боты не идут волной на игрока, пока она идёт', () => {
+    const G = newGame(777, [{ id: 'me', nick: 'Я', clan: 0 }, ...bots(3)], { peace: 300 });
+    let hits = 0;
+    const home0 = [...G.ents.values()].find((e) => e.cat === 'b' && e.kind === 'home' && e.owner === 0)!;
+    for (let i = 0; i < 20 * 290; i++) {
+      advance(G);
+      for (const e of G.events) if (e.e === 'm' && e.k === 'baseAttacked' && e.to === 0) hits++;
+      G.events.length = 0;
+    }
+    expect(hits).toBe(0);
+    expect(home0.hp).toBe(home0.maxHp);
+    expect(G.players[0].alive).toBe(true);
+    const home = [...G.ents.values()].find((e) => e.cat === 'b' && e.kind === 'home' && e.owner === 0)!;
+    expect(home.hp).toBe(home.maxHp);
+  });
 });
