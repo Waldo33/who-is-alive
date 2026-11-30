@@ -731,3 +731,7 @@ button.summary { color: var(--sand); cursor: pointer; }
 .career-pose.pose-bravo img { width: 20px; height: 36px; bottom: 26px; left: 30px; }
 @keyframes pose-float { from { transform: translateY(8px); opacity: 1; } to { transform: translateY(-16px); opacity: 0.2; } }
 .haul-pic.career > .rank-pill { font-size: 14px; padding: 10px 14px; animation: haul-rise 0.45s cubic-bezier(0.3, 1.8, 0.5, 1); }
+/* «Снимаешь только с ИИ-актёрами?» — перед матчем одного с ИИ: две кнопки во всю ширину */
+.lobby-sheet-box.solo-ask .btn { align-self: stretch; }
+.solo-ask-title { margin: 0; font-size: 12px; line-height: 1.5; }
+.solo-ask .muted { margin: 0; line-height: 1.6; }

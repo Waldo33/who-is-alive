@@ -453,6 +453,11 @@ export function Lobby({
   // главная внизу: пока звать некого, кроме себя, — «Позвать в массовку»; потом «Мотор!», а «Позвать» — в шапку
   const inviteFirst = isHost && !enough;
   const [sheet, setSheet] = useState(false);
+  const [soloAsk, setSoloAsk] = useState(false);
+  const start = () => {
+    track('lobby_start', { members: state.members.length, online: online.length, level: levelOf(st), kids: !!st.kidsMode, strict: !!st.strictCrowd, aiFill: !!st.aiFill });
+    void room.startMatch();
+  };
   const orchFlag = useMemo(() => featureOn('orchestra'), []);
   const [bigQr, setBigQr] = useState(false);
   const st = state.settings;
@@ -581,8 +586,14 @@ export function Lobby({
             <button className="btn" disabled={!canStart} onClick={() => {
                 if (!canStart) return;
                 onGesture();
-                track('lobby_start', { members: state.members.length, online: online.length, level: levelOf(st), kids: !!st.kidsMode, strict: !!st.strictCrowd, aiFill: !!st.aiFill });
-                void room.startMatch();
+                // один с ИИ-актёрами: первые разы — напомнить, что часть наград дают только за матч с друзьями
+                if (online.length === 1 && st.aiFill && askSolo()) {
+                  setTip(false);
+                  setSoloAsk(true);
+                  track('solo_ask', { shown: 1 });
+                  return;
+                }
+                start();
               }}>
               {t.lobby.start}
             </button>
@@ -612,6 +623,30 @@ export function Lobby({
             <Settings t={t} settings={st} onChange={(s2) => void room.updateSettings(s2)} orchestra={orchFlag} />
             <button className="btn small" onClick={() => setSheet(false)}>
               {t.lobby.done}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {soloAsk && (
+        <div className="lobby-sheet" role="dialog" aria-label={t.lobby.soloAskTitle} onClick={(e) => e.target === e.currentTarget && setSoloAsk(false)}>
+          <div className="lobby-sheet-box solo-ask">
+            <p className="solo-ask-title">{t.lobby.soloAskTitle}</p>
+            <p className="muted">{premiere ? t.lobby.soloAskTextPremiere : t.lobby.soloAskText}</p>
+            <button className="btn" onClick={() => {
+                setSoloAsk(false);
+                track('solo_ask', { choice: 'invite' });
+                void invite();
+              }}>
+              {t.lobby.invite}
+            </button>
+            <button className="btn alt" onClick={() => {
+                setSoloAsk(false);
+                track('solo_ask', { choice: 'ai' });
+                onGesture();
+                start();
+              }}>
+              {t.lobby.soloAskGo}
             </button>
           </div>
         </div>
@@ -754,4 +789,16 @@ function Settings({ t, settings, onChange, orchestra = false }: { t: Dict; setti
       )}
     </section>
   );
+}
+
+/** Напоминание «награды — с друзьями» перед матчем одного с ИИ-актёрами: первые 3 раза на устройстве. */
+function askSolo(): boolean {
+  try {
+    const shown = Number(localStorage.getItem('kto:solo-ask')) || 0;
+    if (shown >= 3) return false;
+    localStorage.setItem('kto:solo-ask', String(shown + 1));
+    return true;
+  } catch {
+    return false;
+  }
 }

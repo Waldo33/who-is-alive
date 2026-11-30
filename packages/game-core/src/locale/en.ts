@@ -347,6 +347,10 @@ export const en: Dict = {
     aiSlot: 'AI actor',
     /** The director is alone in a lobby with AI actors: can start without waiting for friends. */
     soloHint: 'Alone? Tap «Action!» — AI actors fill the seats',
+    soloAskTitle: 'Shooting with AI actors only?',
+    soloAskText: 'You can. But some rewards come only from a match with friends — like the «Director» badge. And catching each other is more fun.',
+    soloAskTextPremiere: 'You can. But premiere tickets and the «Director» badge come only from a match with friends. And catching each other is more fun.',
+    soloAskGo: 'Action with AI',
     invitePerk: 'Play together — stickers for all',
     inviteTip: 'Invite friends! After your first match together, everyone gets a sticker pack',
     invitePerkPremiere: 'Play together — tickets for all',
