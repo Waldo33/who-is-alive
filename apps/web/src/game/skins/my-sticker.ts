@@ -123,7 +123,7 @@ function figure(fig: MyFig, pose: MyPose, t: number): { fr: HTMLCanvasElement; k
   const p = poseFrame(pose, t);
   if (fig === 'actor') return { fr: actorFrame(p.frame), k: 3, dx: p.dx * 3, dy: p.dy * 3, flip: false };
   if (fig === 'kotBanan') return { fr: kotBananFrame(p.frame, 'D'), k: 2, dx: p.dx * 2, dy: p.dy * 2, flip: false };
-  if (fig === 'extinguisher') return { fr: extinguisherFrame(p.frame), k: 2, dx: p.dx * 2, dy: p.dy * 2, flip: false };
+  if (fig === 'extinguisher') return { fr: extinguisherFrame(p.frame, { steam: false }), k: 2, dx: p.dx * 2, dy: p.dy * 2, flip: false };
   if (isCritter(fig)) return { fr: critterFrame(fig, p.frame), k: 2, dx: p.dx * 2, dy: p.dy * 2, flip: false };
   const def = MY_FIGS.find((f) => f.id === fig);
   const theme = def && 'theme' in def ? THEME_RULES.findIndex((r) => r.id === def.theme) : -1;
@@ -170,7 +170,8 @@ export function drawMy(g: Ctx, s: MyLook, t: number): void {
   if (s.pose === 'jump') jumpDust(g, jumpAt(t).ph, x, w, ground + h, y + h);
   if (s.pose === 'freeze') iceFrost(g, t, { x, y, w, h: fr.height * k, k }, col);
   // украшение позы цветом подписи
-  if (s.pose === 'stun') orbit(g, MID, top + 2, t);
+  // у Огнетушки голова — вентиль ниже края кадра (сетка с 9-й строки): звёзды кружат прямо над ним
+  if (s.pose === 'stun') orbit(g, MID, s.fig === 'extinguisher' ? y + 14 : top + 2, t);
   // «!» и «?» над головой; под верхней строкой — чуть ниже, чтобы не налезали на неё
   const mark = head ? top + 2 : top - 4;
   if (s.pose === 'startle' && Math.floor(t / 5) % 2 === 0) say(g, '!', 82, mark, col, 2);

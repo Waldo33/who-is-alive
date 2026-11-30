@@ -454,8 +454,10 @@ function build(): void {
     const out = t >= 12;
     ink.drawImage(exo(out ? F.D : F.D, { hose: 'aim', jet: out ? 0 : 1, face: out ? 'happy' : 'normal' }), FX - 6, FY);
     if (!out) {
-      // струя пены от наконечника к огню
-      for (let x = FX + 7; x < 36; x += 2) P(fx, x, FY + 15 + Math.round((x - FX - 7) / 5) + ((x + t) % 4 === 0 ? 1 : 0), PAL.white, 2, 1);
+      // струя пены из наконечника (кадр сдвинут на FX - 6, наконечник — клетка (13, 10) сетки с (3, 9)) к огню
+      const jx = FX - 6 + 3 + 15;
+      const jy = FY + 9 + 10;
+      for (let x = jx; x < 36; x += 2) P(fx, x, jy + Math.round((x - jx) / 3) + ((x + t) % 4 === 0 ? 1 : 0), PAL.white, 2, 1);
       fire(fx, 34, 34, t < 6 ? 'big' : 'small', t);
       // пена ложится на огонь
       for (let i = 0; i < Math.min(6, t); i++) P(fx, 33 + ((i * 5) % 9), 30 - ((i * 3) % 6), PAL.white, 2, 2);

@@ -186,6 +186,8 @@ export interface ExOpts {
   spin?: number;
   /** Пшик из наконечника (удар в бое с тенью): 1 — есть, 0 — нет. */
   jet?: number;
+  /** Облачко над вентилем у оглушённого (по умолчанию есть; стикер «Оглушён» рисует вместо него звёзды). */
+  steam?: boolean;
 }
 
 /** Кадр Огнетушки для кадра человечка `frame` (F.*): 18×30, чёрный контур — в самой сетке. */
@@ -219,12 +221,8 @@ export function extinguisherFrame(frame: number, o: ExOpts = {}): HTMLCanvasElem
       set(6, 10, 'o');
       set(7, 10, 'o');
     } else if (face === 'dizzy') {
-      // глаза вразнобой, рот волной
-      set(8, 8, 'k');
-      set(8, 9, 'o');
-      set(5, 7, 'o');
-      set(5, 8, 'k');
-      for (const [x, y] of [[5, 10], [6, 10], [7, 10], [8, 10]] as const) set(x, y, x % 2 ? 'o' : 'k');
+      // глаза-щёлочки наискосок «\ /», как у человечка, и приоткрытый рот
+      for (const [x, y] of [[4, 7], [5, 8], [9, 7], [8, 8], [6, 10], [7, 10]] as const) set(x, y, 'o');
     } else if (face === 'happy') {
       // глаза открыты, рот до ушей
       for (const [x, y] of [[5, 9], [8, 9], [6, 10], [7, 10]] as const) set(x, y, 'o');
@@ -291,7 +289,7 @@ export function extinguisherFrame(frame: number, o: ExOpts = {}): HTMLCanvasElem
     for (const [dx, dy] of DROPS[ph]) foam.push([tx + dx, ty + dy, dy > -2 ? 'w' : 'm']);
   }
   if (jet && hose === 'aim') for (const [x, y, ch] of [[14, 10, 'w'], [14, 9, 'm'], [14, 11, 'm']] as const) foam.push([x, y, ch]);
-  if (face === 'dizzy' && view === 'D') for (const [x, y, ch] of [[6, -1, 'm'], [7, -2, 'w'], [8, -1, 'm'], [5, -2, 'm'], [9, -3, 'm'], [7, -3, 'm']] as const) foam.push([x + shift, y, ch]);
+  if (face === 'dizzy' && view === 'D' && o.steam !== false) for (const [x, y, ch] of [[6, -1, 'm'], [7, -2, 'w'], [8, -1, 'm'], [5, -2, 'm'], [9, -3, 'm'], [7, -3, 'm']] as const) foam.push([x + shift, y, ch]);
   // след от вращения: дуга позади наконечника — ближе светлее, дальше тусклее
   if (o.spin !== undefined)
     for (let back = 0.3; back <= 1.6; back += 0.1) {
