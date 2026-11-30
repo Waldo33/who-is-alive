@@ -1,6 +1,6 @@
 import { Music } from './music';
 import { themePack } from './themes';
-import type { MusicMode, Orchestra } from './music';
+import type { Flavor, MusicMode, Orchestra, Song } from './music';
 import { P1, P2, Synth } from './sfx';
 import type { Sfx } from './sfx';
 import { clipMix, makeNoise } from './clip-audio';
@@ -83,6 +83,8 @@ export class Audio {
   /** Музыка дубля на этом телефоне (комната); в песочнице — full. */
   private round: RoundMusic = 'full';
   private orch: Orchestra | null = null;
+  /** Своя музыка режима (Хрюна): вместо песни темы. */
+  private custom: { flavor: Flavor; song?: Song } | null = null;
   private roundGain: GainNode | null = null;
   /** Что сейчас задано музыке: после пересоздания контекста вернуть как было. */
   private mood = { hush: false, dread: -1, intensity: 0 };
@@ -333,9 +335,15 @@ export class Audio {
       return;
     }
     if (force || m.mode !== mode || (!m.running && !m.paused)) {
-      m.start(mode, themePack(theme).music, false, mode === 'menu' ? this.orch : null);
+      m.start(mode, this.custom ?? themePack(theme).music, false, mode === 'menu' ? this.orch : null);
       m.setTwist(this.twist);
     }
+  }
+
+  /** Своя песня другого режима (Хрюна) вместо песен тем; null — как обычно. */
+  setCustomMusic(style: { flavor: Flavor; song?: Song } | null): void {
+    this.custom = style;
+    this.apply(true);
   }
 
   /** Изнанка темы (офис → подвал): песня темы меняет подачу. */

@@ -7,21 +7,23 @@ export type Sfx =
   | 'click' | 'ready' | 'accuseRight' | 'accuseWrong' | 'fanfare' | 'sad' | 'hedge' | 'pigeon' | 'drum' | 'denied' | 'count' | 'swing' | 'flicker' | 'dusk' | 'siren' | 'whack' | 'clang' | 'stab' | 'knockedOut'
   | 'hitOther' | 'cut' | 'clap' | 'logo' | 'wrap' | 'unmask' | 'rewind' | 'leshyStep' | 'leshyBreath' | 'leshyStinger' | 'leshyTake' | 'leshyCall' | 'snap' | 'whisper' | 'scream' | 'fern'
   | 'bossAhem' | 'bossStamp'
-  | 'slotLever' | 'slotSpin' | 'slotStop' | 'slotJackpot' | 'slotCoins' | 'slotTease' | 'slotSkull' | 'slotTick' | 'slotBell';
+  | 'slotLever' | 'slotSpin' | 'slotStop' | 'slotJackpot' | 'slotCoins' | 'slotTease' | 'slotSkull' | 'slotTick' | 'slotBell'
+  // «Хрюна» (apps/web/src/hryuna): бой, стройка, тревога, волк
+  | 'hShot' | 'hBoom' | 'hHit' | 'hOink' | 'hCrash' | 'hBuild' | 'hReady' | 'hAlarm' | 'hHowl' | 'hTrain';
 
 /**
  * Приоритет эффекта (звуковой гайд, план звука): P1 — меняет решение игрока, обязан пробиться
  * через музыку (на динамике телефона −30…−33 дБ, музыку глушит на 9 дБ на 0,6 с); P2 — событие
  * на поле (−35…−39 дБ, глушит на 4 дБ); остальное — фон. Уровни проверяет `pnpm --filter web sound-check`.
  */
-export const P1: ReadonlySet<Sfx> = new Set<Sfx>(['hitPlayer', 'hitBot', 'starTake', 'crowd', 'ready', 'knockedOut', 'cut', 'drum', 'accuseRight', 'accuseWrong', 'unmask', 'wrap', 'logo', 'leshyStinger', 'leshyTake', 'scream', 'fern', 'bossAhem', 'slotJackpot', 'slotSkull', 'slotBell']);
-export const P2: ReadonlySet<Sfx> = new Set<Sfx>(['hitOther', 'whack', 'clang', 'stab', 'starSpawn', 'flicker', 'dusk', 'leshyBreath', 'bossStamp', 'slotLever', 'slotStop', 'slotCoins', 'slotTease']);
+export const P1: ReadonlySet<Sfx> = new Set<Sfx>(['hitPlayer', 'hitBot', 'starTake', 'crowd', 'ready', 'knockedOut', 'cut', 'drum', 'accuseRight', 'accuseWrong', 'unmask', 'wrap', 'logo', 'leshyStinger', 'leshyTake', 'scream', 'fern', 'bossAhem', 'slotJackpot', 'slotSkull', 'slotBell', 'hAlarm']);
+export const P2: ReadonlySet<Sfx> = new Set<Sfx>(['hitOther', 'whack', 'clang', 'stab', 'starSpawn', 'flicker', 'dusk', 'leshyBreath', 'bossStamp', 'slotLever', 'slotStop', 'slotCoins', 'slotTease', 'hReady', 'hHowl', 'hCrash', 'hBuild']);
 
 /**
  * Частые звуки: каждый раз чуть другие (±30 центов, ±1,5 дБ), чтобы за три матча не стать
  * «пулемётом». Сигналы (команда, старт, логотип) не меняются — их узнают по звуку.
  */
-const VARY: ReadonlySet<Sfx> = new Set<Sfx>(['step', 'hitPlayer', 'hitOther', 'hitBot', 'poof', 'starSpawn', 'tick', 'click', 'hedge', 'pigeon', 'whack', 'clang', 'stab', 'swing', 'unmask', 'slotLever', 'slotStop', 'slotCoins', 'slotTick']);
+const VARY: ReadonlySet<Sfx> = new Set<Sfx>(['step', 'hitPlayer', 'hitOther', 'hitBot', 'poof', 'starSpawn', 'tick', 'click', 'hedge', 'pigeon', 'whack', 'clang', 'stab', 'swing', 'unmask', 'slotLever', 'slotStop', 'slotCoins', 'slotTick', 'hShot', 'hBoom', 'hHit', 'hOink', 'hBuild', 'hTrain']);
 
 /** Детский режим: без оружия, звона в ушах и пилы — удары «поф» и бумажный хлопок. */
 const KIDS: Partial<Record<Sfx, Sfx>> = { whack: 'hitOther', clang: 'hitOther', stab: 'hitOther', knockedOut: 'cut', siren: 'starSpawn', scream: 'cut' };
@@ -428,6 +430,62 @@ export class Synth {
       case 'tick': this.tone('square', 1500, 1500, 0.03, 0.12); break;
       case 'count': this.tone('square', 520, 520, 0.12, 0.2); break;
       case 'click': this.tone('square', 900, 700, 0.05, 0.12); break;
+      // ── «Хрюна» ──
+      // праща: щелчок резинки и короткий свист жёлудя (фон боя, бой идёт постоянно)
+      case 'hShot': this.noise(0.012, 0.45, 3400); this.tone('square', 1700, 1100, 0.05, 0.065); break;
+      // желудомёт: деревянный «тук» рычага и глухой хлопок
+      case 'hBoom': this.noise(0.02, 0.5, 2800); this.noise(0.16, 0.55, 900, 0.01); this.tone('square', 420, 140, 0.16, 0.1, 0.01); break;
+      // удар вилами или клыком: сухой стук сверху и тело на 1 кГц
+      case 'hHit': this.noise(0.016, 0.65, 3000); this.noise(0.07, 0.4, 1100, 0.006); break;
+      // поросёнок выбыл: «уи» вниз квадратом с дрожью
+      case 'hOink':
+        this.tone('square', 1500, 900, 0.09, 0.07);
+        this.tone('square', 1300, 600, 0.14, 0.06, 0.08);
+        break;
+      // постройка рухнула: треск досок и осыпь
+      case 'hCrash':
+        this.noise(0.04, 1, 3000);
+        this.noise(0.35, 1, 1200, 0.02);
+        this.noise(0.5, 0.45, 700, 0.12);
+        this.tone('square', 300, 90, 0.3, 0.16, 0.02);
+        break;
+      // постройка встала: три удара молотка
+      case 'hBuild':
+        [0, 0.12, 0.24].forEach((d, i) => {
+          this.noise(0.014, 0.9, 3200 - i * 150, d);
+          this.tone('square', 1250 - i * 40, 1150 - i * 40, 0.05, 0.18, d);
+        });
+        break;
+      // стройка готова: колокольчик на ферме, квинта вверх
+      case 'hReady':
+        this.tone('square', 1175, 1175, 0.08, 0.16);
+        this.tone('triangle', 2350, 2350, 0.18, 0.18);
+        this.tone('square', 1760, 1760, 0.12, 0.16, 0.12);
+        this.tone('triangle', 3520, 3520, 0.3, 0.14, 0.12);
+        break;
+      // нашу базу атакуют: рожок пастуха — две ноты вверх-вниз, дважды
+      case 'hAlarm':
+        for (let i = 0; i < 2; i++) {
+          this.tone('sawtooth', 880, 880, 0.13, 0.32, i * 0.32);
+          this.tone('square', 1760, 1760, 0.13, 0.2, i * 0.32);
+          this.tone('sawtooth', 660, 640, 0.16, 0.32, i * 0.32 + 0.15);
+          this.tone('square', 1320, 1280, 0.16, 0.2, i * 0.32 + 0.15);
+        }
+        break;
+      // вой волка: подъём и долгий спуск, с обертоном — чтобы было слышно на динамике
+      case 'hHowl':
+        this.tone('triangle', 520, 900, 0.35, 0.18);
+        this.tone('square', 1040, 1800, 0.35, 0.03);
+        this.tone('triangle', 900, 560, 0.9, 0.17, 0.33);
+        this.tone('square', 1800, 1120, 0.9, 0.03, 0.33);
+        break;
+      // отряд готов: короткое «хрю-хрю»
+      case 'hTrain':
+        [0, 0.11].forEach((d) => {
+          this.noise(0.07, 0.42, 1400, d);
+          this.tone('square', 640, 520, 0.07, 0.1, d);
+        });
+        break;
       // старт дубля: хлопушка (щелчок и деревянный резонанс) и два сигнала
       case 'ready':
         this.clapper();

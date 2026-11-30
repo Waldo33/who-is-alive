@@ -1,5 +1,6 @@
 import * as Phaser from 'phaser';
 import { PAL } from '@kto/assets';
+import { getAudio } from '../game/audio';
 import { HryScene, H, W } from './scene';
 import type { HryInit } from './scene';
 
@@ -56,6 +57,10 @@ export async function mountHryuna(el: HTMLElement, init: HryInit): Promise<() =>
     document.removeEventListener('gesturestart', stop);
     document.removeEventListener('dblclick', stop);
     game.destroy(true);
+    // уходим со страницы Хрюны — её песня не должна звучать в Массовке
+    const a = getAudio();
+    a.setMusic('off');
+    a.setCustomMusic(null);
   };
 }
 

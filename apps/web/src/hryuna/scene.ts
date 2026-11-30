@@ -22,8 +22,11 @@ import {
   ownBlds,
   tileOf,
 } from '@kto/hryuna-core';
-import type { BldKind, Cmd, Ent, Game, GameEvent, HDict, TipId, Unit } from '@kto/hryuna-core';
+import type { BldKind, Cmd, Ent, Game, GameEvent, HDict, MsgKey, TipId, Unit } from '@kto/hryuna-core';
+import { getAudio } from '../game/audio';
+import type { Sfx } from '../game/audio';
 import { registerFonts } from '../game/font';
+import { HRY_MUSIC } from './music';
 import {
   BLD_KEY,
   BLD_RISE,
@@ -66,6 +69,20 @@ const SLOTS = 10;
 const Z_FOG = 20000;
 const Z_FX = 19000;
 const Z_UI = 30000;
+
+/** Сообщения, у которых есть свой звук (остальные — только текстом). */
+const MSG_SFX: Partial<Record<MsgKey, Sfx>> = {
+  baseAttacked: 'hAlarm',
+  harvAttacked: 'hAlarm',
+  bldReady: 'hReady',
+  upg2: 'hReady',
+  upg3: 'hReady',
+  wolfOut: 'hHowl',
+  bossOut: 'hHowl',
+  bossRage: 'hHowl',
+  wolfSlain: 'hReady',
+  bossDown: 'hReady',
+};
 
 export interface HryInit {
   fontFamily: string;
@@ -168,6 +185,11 @@ export class HryScene extends Phaser.Scene {
   private hotG!: Phaser.GameObjects.Graphics;
   /** Приказ для следующего тапа: am — атака по пути (как обычно), go — просто идти (один раз). */
   private order: 'am' | 'go' = 'am';
+  private audio = getAudio();
+  private muteBtn!: Phaser.GameObjects.Image;
+  /** Сколько своих бойцов: стало больше — «хрю-хрю», отряд готов. */
+  private myArmy = 0;
+  private mood = 0;
   private bossBar!: Phaser.GameObjects.Graphics;
   private overlay: Phaser.GameObjects.GameObject[] = [];
   private started = false;
@@ -277,11 +299,18 @@ export class HryScene extends Phaser.Scene {
     this.centerOn(home.x * SCALE, home.y * SCALE);
     this.started = true;
     this.toast(this.d.ui.hint, 'info', 5000);
+    this.audio.setCustomMusic(HRY_MUSIC);
+    this.audio.setIntensity(0);
+    this.audio.setMusic('play', 0, true);
+    this.audio.play('hReady');
   }
 
   private showEnd(win: boolean): void {
     if (this.ended) return;
     this.ended = true;
+    this.audio.setIntensity(0);
+    this.audio.setMusic('off');
+    this.audio.play(win ? 'wrap' : 'sad');
     const g = this.add.graphics().setScrollFactor(0).setDepth(Z_UI + 10);
     g.fillStyle(Phaser.Display.Color.HexStringToColor(PAL.ink).color, 0.85).fillRect(10, 96, W - 20, 96);
     g.lineStyle(2, Phaser.Display.Color.HexStringToColor(win ? PAL.amber : PAL.red).color).strokeRect(10, 96, W - 20, 96);
@@ -461,6 +490,7 @@ export class HryScene extends Phaser.Scene {
     this.drawEnts(alpha);
     this.drawFx();
     if (stepped) {
+      if (G.tick % 10 < stepped) this.updateMood();
       this.drawMini();
       this.updateHud();
       this.updatePanel();
@@ -474,30 +504,67 @@ export class HryScene extends Phaser.Scene {
     const s = SCALE;
     switch (ev.e) {
       case 'm':
-        if (ev.to === -1 || ev.to === this.slot) this.toast(msgText(this.d, ev), ev.tone);
+        if (ev.to === -1 || ev.to === this.slot) {
+          this.toast(msgText(this.d, ev), ev.tone);
+          const snd = MSG_SFX[ev.k];
+          if (snd) this.audio.play(snd);
+        }
         break;
       case 's':
+        if (this.onScreen(ev.x1, ev.y1) || this.onScreen(ev.x2, ev.y2)) this.audio.play(ev.p === 1 ? 'hBoom' : 'hShot');
         this.fx.push({ k: 'shot', x: ev.x1 * s, y: ev.y1 * s, x2: ev.x2 * s, y2: ev.y2 * s, p: ev.p, t0: tn, dur: ev.p === 1 ? 450 : 220 });
         break;
       case 'h':
+        if (this.onScreen(ev.x, ev.y)) this.audio.play('hHit');
         this.fx.push({ k: 'hit', x: ev.x * s, y: ev.y * s, t0: tn, dur: 160 });
         break;
       case 'd':
+        if (this.onScreen(ev.x, ev.y)) this.audio.play(ev.s >= 2 ? 'hCrash' : 'hOink');
         this.fx.push({ k: 'die', x: ev.x * s, y: ev.y * s, s: ev.s, t0: tn, dur: 500 + ev.s * 150, c: teamColor(ev.o) });
         break;
       case 'b':
+        if (this.onScreen(ev.x, ev.y)) this.audio.play('hBuild');
         this.fx.push({ k: 'dust', x: ev.x * s, y: ev.y * s, s: ev.w, t0: tn, dur: 500 });
         break;
       case 'g':
         for (const i of ev.tiles) this.markTile(i);
         break;
       case 'w':
+        this.audio.play('hHowl');
         this.fx.push({ k: 'ring', x: ev.x * s, y: ev.y * s, t0: tn, dur: 900, c: PAL.red });
         break;
       case 'q':
+        if (this.onScreen(ev.x, ev.y)) this.audio.play('hBoom');
         this.fx.push({ k: 'ring', x: ev.x * s, y: ev.y * s, t0: tn, dur: 300, c: PAL.amber, s: 0.5 });
         break;
     }
+  }
+
+  /** Точка мира (единицы ядра) видна на экране — только тогда её бой звучит. */
+  private onScreen(x: number, y: number): boolean {
+    const cam = this.cameras.main;
+    const sx = x * SCALE - cam.scrollX;
+    const sy = y * SCALE - cam.scrollY;
+    return sx > -16 && sx < W + 16 && sy > TOP - 16 && sy < PANEL_Y + 16;
+  }
+
+  /** Музыка под обстановку: 1 — базу бьют или Матёрый Волк на поле, 2 — он в ярости или дом еле жив. */
+  private updateMood(): void {
+    const G = this.G;
+    const me = G.players[this.slot];
+    const home = ownBlds(G, this.slot).find((b) => b.kind === 'home');
+    const boss = G.boss ? G.ents.get(G.boss) : null;
+    let m = 0;
+    if (G.time - me.alertT < 12 || boss) m = 1;
+    if ((boss && boss.cat === 'u' && boss.rage) || (home && home.hp < home.maxHp * 0.4)) m = 2;
+    if (m !== this.mood) {
+      this.mood = m;
+      this.audio.setIntensity(m);
+    }
+    let n = 0;
+    for (const e of G.ents.values()) if (e.cat === 'u' && e.owner === this.slot && e.kind !== 'harv') n++;
+    if (n > this.myArmy) this.audio.play('hTrain');
+    this.myArmy = n;
   }
 
   private frameOf(u: Unit): number {
@@ -1014,6 +1081,18 @@ export class HryScene extends Phaser.Scene {
     this.add.image(70, 1, ICON_KEY('pop')).setOrigin(0).setScrollFactor(0).setDepth(Z_UI + 1).setScale(0.75);
     this.hudPop = this.tiny(82, 3, '0');
     this.hudTime = this.tiny(W - 3, 3, '0:00', 'mist').setOrigin(1, 0);
+    // звук и музыка: одна кнопка в шапке
+    this.muteBtn = this.add
+      .image(W - 36, 1, ICON_KEY(this.audio.enabled || this.audio.musicEnabled ? 'sound' : 'mute'))
+      .setOrigin(0)
+      .setScale(0.75)
+      .setScrollFactor(0)
+      .setDepth(Z_UI + 1)
+      .setInteractive({ hitArea: new Phaser.Geom.Rectangle(-6, -2, 24, 16), hitAreaCallback: Phaser.Geom.Rectangle.Contains });
+    this.muteBtn.on('pointerup', () => {
+      const on = this.audio.toggle();
+      this.muteBtn.setTexture(ICON_KEY(on ? 'sound' : 'mute'));
+    });
     this.bossBar = this.add.graphics().setScrollFactor(0).setDepth(Z_UI + 1);
     this.toastT = this.text(W / 2, TOP + 6, '', 'sand').setOrigin(0.5, 0).setMaxWidth(W - 8).setCenterAlign();
     this.title = this.text(3, PANEL_Y + 3, '', 'sand');
@@ -1039,6 +1118,7 @@ export class HryScene extends Phaser.Scene {
       bg.on('pointerup', () => {
         const sp = slot.spec;
         if (!sp) return;
+        this.audio.play(sp.off ? 'denied' : 'click');
         if (sp.tip) {
           this.placeTip = false;
           this.showTip(sp.tip);

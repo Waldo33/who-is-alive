@@ -440,7 +440,7 @@ export function drawTruffles(g: Ctx, x: number, y: number, i: number, stage: num
 
 /* ---------- Иконки панели 12×12 ---------- */
 
-export type IconId = BldKind | UnitKind | 'build' | 'army' | 'house' | 'stop' | 'cancel' | 'ok' | 'up' | 'truffle' | 'pop' | 'loop' | 'sell' | 'fix' | 'attack' | 'move';
+export type IconId = BldKind | UnitKind | 'build' | 'army' | 'house' | 'stop' | 'cancel' | 'ok' | 'up' | 'truffle' | 'pop' | 'loop' | 'sell' | 'fix' | 'attack' | 'move' | 'sound' | 'mute';
 
 function drawIcon(id: IconId): HTMLCanvasElement {
   const ok = (g: Ctx, c: string) => {
@@ -513,6 +513,19 @@ function drawIcon(id: IconId): HTMLCanvasElement {
         rect(g, 9, 0, 1, 2, PAL.mist);
         rect(g, 10, 2, 2, 1, PAL.mist);
         rect(g, 10, 4, 2, 1, PAL.mist);
+        break;
+      case 'sound':
+      case 'mute':
+        rect(g, 1, 4, 3, 4, PAL.mist);
+        for (let k = 0; k < 3; k++) rect(g, 4 + k, 3 - k, 1, 6 + 2 * k, PAL.mist);
+        if (id === 'sound') {
+          rect(g, 8, 5, 1, 2, PAL.mist);
+          rect(g, 10, 3, 1, 6, PAL.mist);
+        } else
+          for (let k = 0; k < 4; k++) {
+            px(g, 8 + k, 4 + k, PAL.red);
+            px(g, 11 - k, 4 + k, PAL.red);
+          }
         break;
       case 'move':
         rect(g, 1, 5, 7, 2, PAL.green);
@@ -644,7 +657,7 @@ export const ICON_KEY = (id: IconId): string => `hi-${id}`;
 
 const UNIT_KINDS: readonly UnitKind[] = ['harv', 'fork', 'sling', 'cycle', 'boar', 'cat'];
 const BLD_KINDS: readonly BldKind[] = ['home', 'silo', 'trough', 'pen', 'shop', 'yard', 'tower'];
-const ICONS: readonly IconId[] = ['build', 'army', 'house', 'stop', 'cancel', 'ok', 'up', 'truffle', 'pop', 'loop', 'sell', 'fix', 'attack', 'move', ...UNIT_KINDS, ...BLD_KINDS];
+const ICONS: readonly IconId[] = ['build', 'army', 'house', 'stop', 'cancel', 'ok', 'up', 'truffle', 'pop', 'loop', 'sell', 'fix', 'attack', 'move', 'sound', 'mute', ...UNIT_KINDS, ...BLD_KINDS];
 
 /** Все спрайты: юниты 4 команд × 4 кадра, волки, постройки (дом — по уровням), иконки. */
 export function buildArt(sink: ArtSink): void {
