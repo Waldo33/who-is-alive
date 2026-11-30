@@ -1,0 +1,78 @@
+import { describe, expect, it } from 'vitest';
+import { GRASS, MW, ROCK, advance, fingerprint, genMap, newGame } from '../src';
+import type { Game, GameEvent } from '../src';
+
+const bots = (n: number) => Array.from({ length: n }, (_, i) => ({ id: 'b' + i, nick: 'B' + i, clan: i % 4, bot: true }));
+
+function run(G: Game, ticks: number, onEv?: (e: GameEvent) => void): void {
+  for (let i = 0; i < ticks && !G.over; i++) {
+    advance(G);
+    if (onEv) for (const e of G.events) onEv(e);
+    G.events.length = 0;
+  }
+}
+
+describe('карта', () => {
+  it('одно зерно — одна карта, четыре старта зеркальны', () => {
+    const a = genMap(42);
+    const b = genMap(42);
+    expect(Array.from(a.terr)).toEqual(Array.from(b.terr));
+    expect(a.fields.length).toBeGreaterThan(100);
+    for (let y = 0; y < 96; y++)
+      for (let x = 0; x < 96; x++) expect(a.terr[y * MW + x]).toBe(a.terr[(95 - y) * MW + (95 - x)]);
+  });
+  it('у дома трава, а не камень', () => {
+    const m = genMap(7);
+    for (let y = 8; y < 11; y++) for (let x = 8; x < 11; x++) expect(m.terr[y * MW + x]).toBe(GRASS);
+    expect(m.terr[9 * MW + 9]).not.toBe(ROCK);
+  });
+});
+
+describe('матч', () => {
+  it('одно зерно → один и тот же матч', () => {
+    const a = newGame(123, bots(4));
+    const b = newGame(123, bots(4));
+    run(a, 1200);
+    run(b, 1200);
+    expect(fingerprint(a)).toBe(fingerprint(b));
+    const c = newGame(124, bots(4));
+    run(c, 1200);
+    expect(fingerprint(c)).not.toBe(fingerprint(a));
+  });
+
+  it('боты строятся, копают и держат инварианты', () => {
+    const G = newGame(5, bots(4));
+    let built = 0;
+    run(G, 20 * 240, (e) => {
+      if (e.e === 'b') built++;
+    });
+    expect(built).toBeGreaterThan(4);
+    for (const p of G.players) {
+      expect(p.credits).toBeGreaterThanOrEqual(0);
+      expect(p.credits).toBeLessThanOrEqual(p.cap + 1e-6);
+      expect(p.st.harv).toBeGreaterThan(0);
+    }
+    for (const e of G.ents.values()) {
+      expect(Number.isFinite(e.x) && Number.isFinite(e.y)).toBe(true);
+      expect(e.hp).toBeGreaterThan(0);
+    }
+  });
+
+  it('чужая команда не трогает чужих свиней', () => {
+    const G = newGame(9, bots(2));
+    const enemy = [...G.ents.values()].find((e) => e.cat === 'u' && e.owner === 1)!;
+    const before = [enemy.x, enemy.y];
+    for (let i = 0; i < 40; i++) advance(G, i === 0 ? [[0, { t: 'move', ids: [enemy.id], x: 10, y: 10 }]] : []);
+    expect(enemy.cat === 'u' && enemy.ord.t).not.toBe('move');
+    expect([enemy.x, enemy.y]).not.toEqual([10, 10]);
+    expect(before.length).toBe(2);
+  });
+
+  it('мусор вместо команды не роняет симуляцию', () => {
+    const G = newGame(3, [{ id: 'me', nick: 'Я', clan: 0 }, ...bots(1)]);
+    const junk = [{ t: 'build', k: '__proto__' }, { t: 'train', bid: 1, k: 'boss' }, { t: 'move', ids: 'x', x: NaN, y: 1 }, null, { t: 'place', k: 'home', tx: 1e9, ty: -5 }];
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    expect(() => advance(G, junk.map((c) => [0, c as any] as const))).not.toThrow();
+    expect(G.players[0].credits).toBeCloseTo(1500.075, 3); // только доход дома за шаг
+  });
+});
