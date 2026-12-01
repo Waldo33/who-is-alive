@@ -1,7 +1,8 @@
-import { HRY_DICTS } from '@kto/hryuna-core';
+import { HRY_DICTS, hfmt } from '@kto/hryuna-core';
 import type { UnitKind } from '@kto/hryuna-core';
 import { _draw, UNIT_FRAMES } from './art';
 import { HRY_MENU_MUSIC } from './music';
+import { dailyState, levelOf, loadProgress } from './progress';
 import { getAudio } from './sound/audio';
 
 /**
@@ -105,6 +106,7 @@ export function mountMenu(el: HTMLElement, opts: MenuOptions): () => void {
       <div class="hry-crowd" aria-hidden="true"></div>
       <h1>${esc(d.title)}</h1>
       <p class="tag">${esc(m.tagline)}</p>
+      ${progressHtml(lang)}
       <div class="hry-actions">
         <button type="button" class="btn" data-play>${esc(m.play)}</button>
         ${
@@ -253,6 +255,20 @@ export function mountMenu(el: HTMLElement, opts: MenuOptions): () => void {
   };
 }
 
+/** Слава (уровень и полоса до следующего) и задание дня — под заголовком меню. */
+function progressHtml(lang: HLang): string {
+  const d = HRY_DICTS[lang];
+  const p = loadProgress();
+  const lv = levelOf(p.glory);
+  const w = lv.to > lv.from ? Math.round(((p.glory - lv.from) / (lv.to - lv.from)) * 100) : 100;
+  const t = dailyState(p);
+  const task = hfmt(d.dailies[t.id], { n: t.n });
+  return `<div class="hry-prog">
+    <div class="hry-lv"><span>${esc(hfmt(d.menu.level, { n: lv.n, t: d.titles[lv.n - 1] }))}</span><b><i style="width:${w}%"></i></b></div>
+    <p class="hry-daily${t.done ? ' done' : ''}">${esc(d.menu.daily)}: ${esc(task)} · ${t.done ? esc(d.menu.dailyDone) : `${t.p}/${t.n}`}</p>
+  </div>`;
+}
+
 /** Стили главной Массовки (globals.css › .home, .btn, .link; topbar.ts › лист настроек) — своя копия. */
 const CSS = `
 .hry-home{--sat:max(env(safe-area-inset-top),var(--tg-top,0px));--sab:max(env(safe-area-inset-bottom),var(--tg-bottom,0px));position:fixed;inset:0;overflow:hidden;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px;
@@ -300,6 +316,13 @@ const CSS = `
 .hry-code-in{font:inherit;font-size:18px;width:7ch;text-align:center;letter-spacing:4px;text-transform:uppercase;background:#262b44;color:#fee761;border:2px solid #3a4466;border-radius:0;padding:10px}
 .hry-home .btn.small{min-height:48px;padding:12px 16px;font-size:11px}
 .hry-err{color:#f6757a!important}
+.hry-prog{display:flex;flex-direction:column;align-items:center;gap:8px;width:min(280px,82vw)}
+.hry-lv{display:flex;align-items:center;gap:10px;width:100%;font-size:9px;color:#fee761}
+.hry-lv span{white-space:nowrap}
+.hry-lv b{flex:1;height:8px;background:#262b44;box-shadow:0 0 0 2px #181425;display:block}
+.hry-lv i{display:block;height:100%;background:#feae34}
+.hry-home .hry-daily{font-size:8px;line-height:1.7;color:#8b9bb4}
+.hry-home .hry-daily.done{color:#63c74d}
 .hry-credit{margin:0 auto 0 0;font-size:8px;color:#8b9bb4}
 @media (max-height:540px){.hry-sheet-box{padding-top:12px}.hry-sheet h2{margin-bottom:8px}.hry-set{margin-bottom:6px}.hry-learn{margin:2px 0 6px;min-height:44px}.hry-sheet-actions{margin-top:4px}}
 `;

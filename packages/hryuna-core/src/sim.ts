@@ -27,6 +27,8 @@ import {
   U,
   UPG,
   WOLF_BOUNTY,
+  HARV_CALM_S,
+  botLevel,
   bldMaxHp,
   clanMods,
   repairCost,
@@ -177,7 +179,7 @@ export function createGame(cfg: GameConfig): Game {
       cap: STORE_BASE + STORE_SILO,
       fullT: -99,
       harvs: 1,
-      ai: { wave: 10, lastAtk: 0, foe: -1, bossT: 0 },
+      ai: { wave: botLevel(cfg.settings.bots).wave, lastAtk: 0, foe: -1, bossT: 0 },
       st: { killed: 0, lost: 0, built: 0, harv: 0 },
     });
   });
@@ -615,7 +617,15 @@ export function harvCap(clan: number): number {
 function updHarv(G: Game, u: Unit): void {
   const m = clanMods(G.players[u.owner].clan);
   const cap = harvCap(G.players[u.owner].clan);
-  const rate = 32 * m.hrate;
+  const pl = G.players[u.owner];
+  const rate = 32 * m.hrate * (pl.bot ? botLevel(G.cfg.settings.bots).hrate : 1);
+  // бьют в поле — бросить работу и к складу (довезти, что накопал); вернётся сам, когда станет тихо
+  if (!u.flee && !u.stay && u.ord.t === 'idle' && G.time - u.lastHit < 0.2 && (u.hs === 'seek' || u.hs === 'go' || u.hs === 'harv')) {
+    unreserve(G, u);
+    u.flee = true;
+    u.path = null;
+    u.hs = 'ret';
+  }
   if (u.ord.t === 'move') {
     u.st = 1;
     if (moveStep(G, u)) {
@@ -629,6 +639,10 @@ function updHarv(G: Game, u: Unit): void {
   switch (u.hs) {
     case 'park':
       u.st = 0;
+      if (u.flee && G.time - u.lastHit > HARV_CALM_S) {
+        u.flee = false;
+        u.hs = 'seek';
+      }
       return;
     case 'seek': {
       u.st = 0;
@@ -723,7 +737,7 @@ function updHarv(G: Game, u: Unit): void {
       // пустой (приехал только постоять у склада) — сдавать нечего, даже если склад полон
       if (u.load <= 0.01) {
         u.load = 0;
-        u.hs = u.stay ? 'park' : 'seek';
+        u.hs = u.stay || u.flee ? 'park' : 'seek';
         return;
       }
       u.st = 4;
@@ -740,7 +754,7 @@ function updHarv(G: Game, u: Unit): void {
       p.st.harv += a;
       if (u.load <= 0.01) {
         u.load = 0;
-        u.hs = u.stay ? 'park' : 'seek';
+        u.hs = u.stay || u.flee ? 'park' : 'seek';
       }
       return;
     }
@@ -1269,6 +1283,45 @@ export function step(G: Game): void {
     G.bloomT = 160 + G.R() * 90;
     if (G.blooms < 10) bloom(G);
   }
+  const limit = G.cfg.settings.limit ?? 0;
+  if (limit > 0 && G.time >= limit) finale(G);
+}
+
+/**
+ * Сила базы: что стоит всё живое у игрока — войско, хрюкомбайны, постройки (дом — по уровню) — плюс трюфели в закромах.
+ * По ней решается финал матча (settings.limit), её же показывает клиент в последние минуты.
+ */
+export function power(G: Game, slot: number): number {
+  const p = G.players[slot];
+  if (!p?.alive) return 0;
+  let v = p.credits;
+  for (const e of G.ents.values()) {
+    if (e.owner !== slot || e.hp <= 0) continue;
+    if (e.cat === 'u') v += U[e.kind].cost;
+    else v += e.kind === 'home' ? 1500 * p.tier : B[e.kind].cost;
+  }
+  return Math.round(v);
+}
+
+/** Время вышло: побеждает самая сильная база, при равенстве — ничья. */
+function finale(G: Game): void {
+  if (G.over) return;
+  let best = -1;
+  let bv = -1;
+  let tie = false;
+  for (const p of G.players) {
+    if (!p.alive) continue;
+    const v = power(G, p.slot);
+    if (v > bv) {
+      bv = v;
+      best = p.slot;
+      tie = false;
+    } else if (v === bv) tie = true;
+  }
+  G.over = true;
+  G.winner = tie ? -1 : best;
+  if (G.winner >= 0) msg(G, 'win', -1, 'good', 0, 0, { nick: G.players[G.winner].nick });
+  else msg(G, 'draw', -1, 'good');
 }
 
 /* ---------- Размещение построек ---------- */
@@ -1417,6 +1470,7 @@ export function applyCmd(G: Game, slot: number, c: Cmd): void {
         const px = i === 0 && exact ? x : tcx(ti);
         const py = i === 0 && exact ? y : tcy(ti);
         u.ord = { t: 'move', am: !!c.am };
+        u.flee = false;
         u.tgt = 0;
         if (u.kind === 'harv') {
           unreserve(G, u);
@@ -1445,6 +1499,7 @@ export function applyCmd(G: Game, slot: number, c: Cmd): void {
         if (u.kind !== 'harv') continue;
         unreserve(G, u);
         u.stay = false;
+        u.flee = false;
         u.ord = { t: 'idle' };
         u.ht = ti;
         G.hres[ti] = u.id;
@@ -1460,6 +1515,7 @@ export function applyCmd(G: Game, slot: number, c: Cmd): void {
           unreserve(G, u);
           u.ord = { t: 'idle' };
           u.stay = true;
+          u.flee = false;
           u.path = null;
           u.hs = 'ret';
         }
@@ -1476,6 +1532,7 @@ export function applyCmd(G: Game, slot: number, c: Cmd): void {
           // «Стоп» у хрюкомбайна — снова за работу (и после склада тоже)
           unreserve(G, u);
           u.stay = false;
+          u.flee = false;
           u.hs = 'seek';
           u.hwait = 4;
         }

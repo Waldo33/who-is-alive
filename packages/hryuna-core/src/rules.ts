@@ -64,7 +64,7 @@ export interface BldDef {
 export const CLAN_COUNT = 4;
 
 export const U: Record<UnitKind, UnitDef> = {
-  harv: { cost: 400, hp: 500, spd: 1.5, armor: 'heavy', time: 10, pop: 1, r: 13, sight: 4 },
+  harv: { cost: 300, hp: 500, spd: 1.5, armor: 'heavy', time: 10, pop: 1, r: 13, sight: 4 },
   fork: { cost: 60, hp: 115, spd: 2.2, armor: 'light', time: 4, pop: 1, r: 9, sight: 5, dmg: 11, cd: 0.8, range: 1.1, mult: { light: 0.6, heavy: 1.15, building: 0.4 } },
   sling: { cost: 90, hp: 90, spd: 2.0, armor: 'light', time: 5, pop: 1, r: 9, sight: 6, dmg: 15, cd: 1.1, range: 5, proj: 0, mult: { light: 1.5, heavy: 0.5, building: 0.25 } },
   cycle: { cost: 200, hp: 270, spd: 3.4, armor: 'light', time: 7, pop: 2, r: 11, sight: 7, dmg: 10, cd: 0.45, range: 4, proj: 0, mult: { light: 2, heavy: 0.5, building: 0.3 } },
@@ -105,6 +105,15 @@ export const BOSS_KILL_BONUS = 300;
 export const BOSS_LIFE = 150;
 export const HOME_INCOME = 1.5;
 export const WOLF_BOUNTY = 400;
+/** Хрюкомбайн убегает к складу, если его бьют, и возвращается к трюфелям после стольких секунд тишины. */
+export const HARV_CALM_S = 15;
+/** Сложность ботов (settings.bots): скорость копания, первая волна, рост волны, пауза между волнами. */
+export const BOT_LEVELS = [
+  { hrate: 0.7, wave: 14, grow: 3, gap: 50, spare: 1200 },
+  { hrate: 1, wave: 10, grow: 4, gap: 30, spare: 900 },
+  { hrate: 1.15, wave: 8, grow: 5, gap: 25, spare: 300 },
+] as const;
+export const botLevel = (b: number | undefined) => BOT_LEVELS[b === 0 || b === 2 ? b : 1];
 /** Углы стартов: [зеркально по x, зеркально по y]. */
 export const CORNERS: readonly (readonly [number, number])[] = [
   [0, 0],

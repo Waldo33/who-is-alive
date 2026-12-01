@@ -3,6 +3,9 @@ import type { Msg, MsgKey } from './types';
 
 /** Тексты «Хрюны». Одна структура для ru и en (тип HDict). Подстановки — {nick}, {b}, {n}. */
 
+/** Задания дня: что посчитать за матч (apps/hryuna-web/src/progress.ts). */
+export type DailyId = 'win' | 'kill' | 'harv' | 'build' | 'play';
+
 export type TipId = 'attack' | 'move' | 'back' | 'stop' | 'ret' | 'half' | 'army' | 'build' | 'loop' | 'untrain' | 'unbuild' | 'fix' | 'place';
 
 export interface HDict {
@@ -55,7 +58,18 @@ export interface HDict {
     resLine: string;
     still: string;
     errors: Record<'full' | 'no_room' | 'started' | 'bad_msg' | 'not_host' | 'net', string>;
+    /** Сложность ботов на экране выбора клана: лёгкие, обычные, злые. */
+    botsLabel: string;
+    bots: [string, string, string];
+    /** Уровень славы: «Ур. {n} · {t}». */
+    level: string;
+    daily: string;
+    dailyDone: string;
   };
+  /** Звания по уровням славы (с 1-го). */
+  titles: string[];
+  /** Задания дня, {n} — сколько нужно. */
+  dailies: Record<DailyId, string>;
   ui: {
     build: string;
     army: string;
@@ -88,6 +102,17 @@ export interface HDict {
     upgrading: string;
     maxTier: string;
     squad: string;
+    /** Цели первых матчей (≤ 17 знаков: на экране «1/5 » перед ними). */
+    goals: string[];
+    goalDone: string;
+    goalsAll: string;
+    finalSoon: string;
+    finalMin: string;
+    timeUp: string;
+    gloryGain: string;
+    levelUp: string;
+    dailyDone: string;
+    dailyLeft: string;
   };
 }
 
@@ -175,7 +200,7 @@ const ru: HDict = {
       'Хрюкомбайны копают трюфели: это деньги на стройку и армию.',
       'Строй внизу экрана: заказ, ждёшь, тап по готовому — и ставишь у базы.',
       'Улучшай дом: солома, хворост, кирпич открывают новые войска.',
-      'Победа — последний целый дом на ферме. Берегись Матёрого Волка.',
+      'Матч — 15 минут: победа, если твой дом остался последним или если твоя база сильнее всех к финалу. Берегись Матёрого Волка.',
     ],
     close: 'Закрыть',
     toMenu: 'Меню',
@@ -206,6 +231,19 @@ const ru: HDict = {
       not_host: 'Начать может только хозяин',
       net: 'Нет связи с сервером',
     },
+    botsLabel: 'Боты',
+    bots: ['Лёгкие', 'Обычные', 'Злые'],
+    level: 'Ур. {n} · {t}',
+    daily: 'Задание дня',
+    dailyDone: 'выполнено',
+  },
+  titles: ['Поросёнок', 'Подсвинок', 'Хрюн', 'Копатель', 'Боров', 'Хряк', 'Вожак', 'Атаман', 'Князь фермы', 'Король трюфелей'],
+  dailies: {
+    win: 'Выиграй матч',
+    kill: 'Разбей {n} врагов',
+    harv: 'Накопай {n} трюфелей',
+    build: 'Построй {n} построек',
+    play: 'Сыграй {n} матча',
   },
   ui: {
     build: 'Стройка',
@@ -239,6 +277,16 @@ const ru: HDict = {
     upgrading: 'Дом улучшается: {n}%',
     maxTier: 'Лучше дома не бывает',
     squad: 'Отряд',
+    goals: ['Построй свинарник', 'Обучи 5 бойцов', 'Закажи хрюкомбайн', 'Улучши дом', 'Разбей 5 врагов'],
+    goalDone: 'Цель выполнена!',
+    goalsAll: 'Все цели! Дальше сам',
+    finalSoon: '3 минуты до финала: победит сильнейшая база',
+    finalMin: 'Минута до финала!',
+    timeUp: 'Время вышло',
+    gloryGain: '+{n} славы',
+    levelUp: 'Новое звание!',
+    dailyDone: 'Задание дня +{n}',
+    dailyLeft: 'Задание: {p}/{n}',
   },
 };
 
@@ -326,7 +374,7 @@ const en: HDict = {
       'Harvesters dig truffles: money for buildings and troops.',
       'Build from the bottom panel: order, wait, tap when ready and place near base.',
       'Upgrade your house: straw, sticks, brick unlock new troops.',
-      'Win by having the last house standing. Beware the Alpha Wolf.',
+      'A match lasts 15 minutes: win with the last house standing, or the strongest base at the finale. Beware the Alpha Wolf.',
     ],
     close: 'Close',
     toMenu: 'Menu',
@@ -357,6 +405,19 @@ const en: HDict = {
       not_host: 'Only the host can start',
       net: 'No connection to the server',
     },
+    botsLabel: 'Bots',
+    bots: ['Easy', 'Normal', 'Fierce'],
+    level: 'Lv {n} · {t}',
+    daily: 'Daily task',
+    dailyDone: 'done',
+  },
+  titles: ['Piglet', 'Shoat', 'Grunter', 'Digger', 'Barrow', 'Hog', 'Leader', 'Chieftain', 'Farm Prince', 'Truffle King'],
+  dailies: {
+    win: 'Win a match',
+    kill: 'Defeat {n} enemies',
+    harv: 'Dig {n} truffles',
+    build: 'Build {n} buildings',
+    play: 'Play {n} matches',
   },
   ui: {
     build: 'Build',
@@ -390,6 +451,16 @@ const en: HDict = {
     upgrading: 'Upgrading house: {n}%',
     maxTier: 'Best house there is',
     squad: 'Squad',
+    goals: ['Build a pigpen', 'Train 5 troops', 'Order a harvester', 'Upgrade house', 'Defeat 5 enemies'],
+    goalDone: 'Goal done!',
+    goalsAll: 'All goals! On your own',
+    finalSoon: '3 minutes to the finale: strongest base wins',
+    finalMin: 'One minute to the finale!',
+    timeUp: 'Time is up',
+    gloryGain: '+{n} glory',
+    levelUp: 'New rank!',
+    dailyDone: 'Daily task +{n}',
+    dailyLeft: 'Task: {p}/{n}',
   },
 };
 

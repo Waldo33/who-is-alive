@@ -2,7 +2,10 @@ import { botThink } from './bots';
 import { applyCmd, createGame, step } from './sim';
 import type { Cmd, Game, GameConfig, GameSettings, PlayerSpec } from './types';
 
-export const DEFAULT_SETTINGS: GameSettings = { credits: 1500, fog: true, wolf: true };
+/** Длина матча: 15 минут, потом побеждает самая сильная база (sim.ts › power). */
+export const MATCH_LIMIT_S = 900;
+
+export const DEFAULT_SETTINGS: GameSettings = { credits: 1500, fog: true, wolf: true, limit: MATCH_LIMIT_S };
 
 export function newGame(seed: number, players: PlayerSpec[], settings: Partial<GameSettings> = {}): Game {
   const cfg: GameConfig = { seed: seed >>> 0, players, settings: { ...DEFAULT_SETTINGS, ...settings } };
