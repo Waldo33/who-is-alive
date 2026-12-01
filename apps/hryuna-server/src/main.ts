@@ -1,3 +1,4 @@
+import { botFromEnv } from './bot';
 import { makeServer, VERSION } from './server';
 
 /**
@@ -6,7 +7,22 @@ import { makeServer, VERSION } from './server';
  * соседу, доигрывает матчи и выходит сама (infra/hryuna/site.sh).
  */
 const port = Number(process.env.HRY_PORT) || 8190;
+// Telegram-бот (есть ключ HRYUNA_BOT_TOKEN): вебхук и профиль; не вышло — ещё раз через минуту, до 10 раз
+const bot = botFromEnv();
+if (bot) {
+  let tries = 0;
+  const up = () =>
+    void bot.setup().then(
+      () => console.log(`бот @${bot.username}: вебхук и профиль на месте`),
+      (e: unknown) => {
+        console.log(`бот: настройка не удалась: ${String((e as Error).message ?? e).slice(0, 200)}`);
+        if (++tries < 10) setTimeout(up, 60_000).unref();
+      },
+    );
+  up();
+}
 const server = makeServer({
+  bot,
   onDrained: () => {
     console.log('выкладка: матчи доиграны, лобби у соседа — выхожу');
     void server.close().then(() => process.exit(0));

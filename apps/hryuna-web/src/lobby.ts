@@ -1,8 +1,10 @@
 import { HRY_DICTS, hfmt } from '@kto/hryuna-core';
 import { _draw } from './art';
-import { ensureCss, esc } from './menu';
+import { ensureCss, esc, menuMusic } from './menu';
 import type { HLang } from './menu';
+import { botName } from './net';
 import type { LobbyState, ResultView } from './net';
+import { shareInTelegram } from './tg';
 
 /**
  * Лобби комнаты «С друзьями» — по образцу лобби Массовки (код крупно, «Позвать», список, «Начать»):
@@ -47,6 +49,7 @@ const pigOf = (clan: number) => (pigs ??= [0, 1, 2, 3].map((c) => _draw.unit('fo
 export function mountLobby(el: HTMLElement, o: LobbyOptions): LobbyView {
   ensureCss();
   ensureLobbyCss();
+  menuMusic();
   const m = HRY_DICTS[o.lang].menu;
   const clans = HRY_DICTS[o.lang].clans;
   let st: LobbyState | null = null;
@@ -124,6 +127,8 @@ export function mountLobby(el: HTMLElement, o: LobbyOptions): LobbyView {
   // ссылка на комнату: из свежего нажатия (системное «Поделиться» на iPhone иначе не откроется)
   const invite = async () => {
     if (!st) return;
+    // внутри Telegram — окно выбора чата со ссылкой на бота (он ответит кнопкой «Войти в комнату»)
+    if (shareInTelegram(st.code, botName(), m.inviteText)) return;
     const url = `${location.origin}/?r=${st.code}`;
     try {
       if (navigator.share) return await navigator.share({ title: HRY_DICTS[o.lang].title, url });

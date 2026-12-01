@@ -88,8 +88,12 @@ export class HryAudio {
 
   /** Своя песня; music(true) её запускает. */
   setSong(style: { flavor: Flavor; song: Song }): void {
+    if (this.style === style && this.player) return;
     this.style = style;
-    if (this.ctx && this.musicBus && this.noise && !this.player) this.player = new SongPlayer(this.ctx, this.musicBus, this.noise, style);
+    // меню ↔ матч: прежняя песня обрывается, новая играет, если музыка нужна (music(true))
+    this.player?.stop();
+    this.player = this.ctx && this.musicBus && this.noise ? new SongPlayer(this.ctx, this.musicBus, this.noise, style) : null;
+    this.apply();
   }
 
   music(on: boolean): void {

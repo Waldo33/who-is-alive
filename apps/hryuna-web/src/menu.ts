@@ -1,6 +1,7 @@
 import { HRY_DICTS } from '@kto/hryuna-core';
 import type { UnitKind } from '@kto/hryuna-core';
 import { _draw, UNIT_FRAMES } from './art';
+import { HRY_MENU_MUSIC } from './music';
 import { getAudio } from './sound/audio';
 
 /**
@@ -71,8 +72,17 @@ export function crowdFrames(): string[][] {
 export const esc = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 
 /** Показать меню в el; вернёт «убрать». */
+/** Музыка меню и лобби (заиграет с первым касанием — так требует iOS). */
+export function menuMusic(): void {
+  const a = getAudio();
+  a.setSong(HRY_MENU_MUSIC);
+  a.setIntensity(0);
+  a.music(true);
+}
+
 export function mountMenu(el: HTMLElement, opts: MenuOptions): () => void {
   ensureCss();
+  menuMusic();
   let lang = opts.lang;
   const root = document.createElement('main');
   root.className = 'hry-home';

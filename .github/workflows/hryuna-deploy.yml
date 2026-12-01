@@ -78,11 +78,20 @@ jobs:
         if: steps.srv.outputs.ip != ''
         env:
           IP: ${{ steps.srv.outputs.ip }}
+          BOT_TOKEN: ${{ secrets.HRYUNA_BOT_TOKEN }}
         run: |
           ssh $SSH_OPTS root@$IP 'rm -rf /tmp/deploy-hryuna && mkdir -p /tmp/deploy-hryuna'
           scp $SSH_OPTS -q /tmp/hryuna-web.tar.gz root@$IP:/tmp/deploy-hryuna/web.tar.gz
           scp $SSH_OPTS -q apps/hryuna-server/dist/hryuna-server.mjs root@$IP:/tmp/deploy-hryuna/
           scp $SSH_OPTS -q infra/hryuna/site.sh infra/hryuna/caddy-site.sh infra/game/caddy.sh root@$IP:/tmp/deploy-hryuna/
+          # ключ Telegram-бота Dunesty — файлом по SSH (не в командной строке и не в логах); нет секрета — сервер без бота
+          if [ -n "$BOT_TOKEN" ]; then
+            ( umask 077; printf 'HRYUNA_BOT_TOKEN=%s\n' "$BOT_TOKEN" > /tmp/hryuna-bot.env )
+            scp $SSH_OPTS -q /tmp/hryuna-bot.env root@$IP:/tmp/deploy-hryuna/bot.env
+            rm -f /tmp/hryuna-bot.env
+          else
+            echo "::warning::HRYUNA_BOT_TOKEN не задан в GitHub Secrets — бот Dunesty не настроен"
+          fi
           # в выводе может оказаться журнал службы: через фильтр личных данных (логи Actions публичные);
           # pipefail — иначе упавший site.sh молча «проходит» (фильтр в конце трубы всегда успешен)
           set -o pipefail
@@ -115,6 +124,8 @@ jobs:
           # сервер за Caddy: версия этого коммита
           c "https://$HOST/health"; echo
           c "https://$HOST/health" | grep -q "\"version\":\"$GITHUB_SHA\""
+          # бот Dunesty: сервер узнал своё имя у Telegram (вебхук и профиль ставит сам) — иначе предупреждение
+          c "https://$HOST/health" | grep -q '"bot":"' || echo "::warning::бот Dunesty не поднялся (нет ключа или Telegram не ответил) — смотреть журнал службы hryuna@<цвет> на сервере"
 
       - name: Тревога о неудачной выкладке
         if: failure()

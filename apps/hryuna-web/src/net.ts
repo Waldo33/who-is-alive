@@ -36,13 +36,18 @@ export function serverBase(): string {
   return location.protocol.startsWith('http') ? location.origin : '';
 }
 
+let bot: string | undefined;
+/** Имя Telegram-бота с сервера (/health): им зовут друзей изнутри Telegram. */
+export const botName = (): string | undefined => bot;
+
 /** Сервер на месте? Нет — «С друзьями» серое (сайт уже выложен, а сервер — ещё нет). */
 export async function serverUp(): Promise<boolean> {
   const base = serverBase();
   if (!base) return false;
   try {
     const r = await fetch(base + '/health', { cache: 'no-store' });
-    const j = (await r.json()) as { ok?: boolean; rooms?: number };
+    const j = (await r.json()) as { ok?: boolean; rooms?: number; bot?: unknown };
+    if (typeof j.bot === 'string') bot = j.bot;
     return r.ok && j.ok === true && typeof j.rooms === 'number';
   } catch {
     return false;

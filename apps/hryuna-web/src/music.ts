@@ -85,3 +85,33 @@ export const HRY_MUSIC: { flavor: Flavor; song: Song } = {
   flavor: { bpm: 116, echo: true },
   song,
 };
+
+/**
+ * Музыка меню и лобби: та же деревенская тема, но неспешно — «вечер на ферме». Без бочки и малого,
+ * бас мягкий, мелодия треугольником, аккорд перебором сверху; вторые 8 тактов — мелодия октавой ниже,
+ * чтобы круг не надоедал, пока выбирают клан и ждут друзей.
+ */
+const menuSong: Song = {
+  step(a: SongApi, st: SongStep) {
+    const { s16: s, bar, t, dt } = st;
+    const ch = bar % 8;
+    const low = bar % 16 >= 8;
+    const tri = TRIADS[ch];
+    if (s === 0) a.voice('triangle', ROOTS[ch], t, dt * 6, 0.11);
+    else if (s === 8) a.voice('triangle', ROOTS[ch] + 7, t, dt * 5, 0.08);
+    // перебор аккорда: вверх и обратно
+    if (s % 2 === 0) a.voice('pulse', tri[[0, 1, 2, 1][(s >> 1) % 4]] + 12, t, dt * 1.6, 0.016);
+    // шорох соломы на слабые доли — едва слышно
+    if (s === 6 || s === 14) a.hit(0.03, 0.02 + a.rng() * 0.01, 5000, t);
+    const m = noteAt(ch, s);
+    if (m) {
+      const [n, len] = m;
+      a.voice('triangle', low ? n - 12 : n, t, dt * len * 0.95, low ? 0.1 : 0.075);
+    }
+  },
+};
+
+export const HRY_MENU_MUSIC: { flavor: Flavor; song: Song } = {
+  flavor: { bpm: 88, echo: true },
+  song: menuSong,
+};

@@ -53,6 +53,8 @@ After=network.target
 User=hryuna
 Slice=hryuna.slice
 EnvironmentFile=/etc/hryuna/%i.env
+# ключ Telegram-бота (HRYUNA_BOT_TOKEN) — из GitHub Secrets файлом; нет файла — сервер без бота
+EnvironmentFile=-/etc/hryuna/secrets.env
 Environment=HRY_COLOR=%i
 Environment=HRY_MAX_PLAYERS=12
 Environment=NODE_ENV=production
@@ -73,7 +75,12 @@ WantedBy=multi-user.target
 UNIT
   mv -f /etc/systemd/system/hryuna@.service.new /etc/systemd/system/hryuna@.service
   NEW_PORT=$(port_of "$new")
-  printf 'HRY_PORT=%s\nHRY_VERSION=%s\nHRY_BIN=%s\n' "$NEW_PORT" "$SHA" "$SRV/$SHA/hryuna-server.mjs" > "/etc/hryuna/$new.env"
+  printf 'HRY_PORT=%s\nHRY_VERSION=%s\nHRY_BIN=%s\nHRY_SITE=%s\n' "$NEW_PORT" "$SHA" "$SRV/$SHA/hryuna-server.mjs" "https://$HRY_HOST" > "/etc/hryuna/$new.env"
+  # ключ бота пришёл с выкладкой (файлом по SSH, не в командной строке) — только root читает, служба получает через systemd
+  if [ -s "$D/bot.env" ]; then
+    install -m 600 -o root -g root "$D/bot.env" /etc/hryuna/secrets.env
+    rm -f "$D/bot.env"
+  fi
   systemctl daemon-reload
   # в свободном цвете мог остаться прошлый уходящий экземпляр (выкладка за выкладкой) — его матчи рвутся
   systemctl stop "hryuna@$new" 2>/dev/null || true
@@ -127,4 +134,5 @@ if [ -n "${HRY_ACTIVE:-}" ] && [ -n "${old:-}" ] && systemctl is-active -q "hryu
     -d "{\"to\":\"http://$HRY_ACTIVE\"}" && echo " — $old доигрывает матчи и уйдёт сам" \
     || { echo "::warning::$old не принял drain — останавливаю"; systemctl stop "hryuna@$old"; }
 fi
+rm -f "$D/bot.env"
 echo "Хрюна $SHA выложена: https://$HRY_HOST/"

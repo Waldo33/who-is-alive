@@ -38,6 +38,8 @@ export interface HDict {
     join: string;
     room: string;
     invite: string;
+    /** Подпись к ссылке-приглашению (в Telegram — в окне выбора чата). */
+    inviteText: string;
     copied: string;
     name: string;
     start: string;
@@ -180,6 +182,7 @@ const ru: HDict = {
     join: 'Войти',
     room: 'Комната',
     invite: 'Позвать друзей',
+    inviteText: 'Зову в Хрюну: битва поросят за трюфели. Заходи в мою комнату!',
     copied: 'Ссылка скопирована',
     name: 'Имя',
     start: 'Начать',
@@ -329,6 +332,7 @@ const en: HDict = {
     join: 'Join',
     room: 'Room',
     invite: 'Invite friends',
+    inviteText: 'Join me in Dunesty: piglets fight for truffles. Come to my room!',
     copied: 'Link copied',
     name: 'Name',
     start: 'Start',

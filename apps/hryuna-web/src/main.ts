@@ -6,11 +6,12 @@ import { HryNet, serverUp } from './net';
 import type { LobbyState, ResultView } from './net';
 import type { NetMatch } from './scene';
 import { hryInitFromUrl, mountHryuna } from './shell';
+import { bootTelegram, startParam } from './tg';
 
 /**
  * Точка входа клиента «Хрюны»: и сайт (dunesty.benobody.app), и однофайловое превью.
  * Главное меню → «Играть» (с ботами в телефоне) или «С друзьями» (лобби и матч на сервере) →
- * «Меню» в итогах — обратно. Ссылка ?r=КОД — сразу в лобби комнаты.
+ * «Меню» в итогах — обратно. Ссылка ?r=КОД — сразу в лобби комнаты; внутри Telegram — см. tg.ts.
  */
 const el = document.getElementById('app')!;
 const FONT = '"Press Start 2P", monospace';
@@ -133,6 +134,21 @@ function room(lang: HLang, code?: string): void {
   net.join(code);
 }
 
-const r = new URLSearchParams(location.search).get('r')?.toUpperCase();
-if (r && /^[A-Z]{4}$/.test(r)) room(pickLang(), r);
-else menu(pickLang());
+/**
+ * Куда открыть: ?r=КОД (ссылка-приглашение, кнопка бота) или запуск из Telegram startapp=r_КОД — в комнату;
+ * ?friends=1 (кнопка бота «С друзьями») или startapp=friends — новая комната, если сервер на месте; иначе меню.
+ */
+async function boot(): Promise<void> {
+  const lang = pickLang();
+  await bootTelegram();
+  const q = new URLSearchParams(location.search);
+  const sp = startParam();
+  const r = (q.get('r') ?? /^r_([A-Za-z]{4})$/.exec(sp ?? '')?.[1])?.toUpperCase();
+  if (r && /^[A-Z]{4}$/.test(r)) return room(lang, r);
+  if (q.get('friends') === '1' || sp === 'friends') {
+    online ??= serverUp();
+    if (await online) return room(lang);
+  }
+  menu(lang);
+}
+void boot();

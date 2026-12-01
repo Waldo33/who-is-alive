@@ -4,6 +4,7 @@ import { WebSocketServer } from 'ws';
 import type { WebSocket } from 'ws';
 import { ClientMsg, cleanNick, toCmd } from './proto';
 import type { ServerMsg } from './proto';
+import type { HryBot } from './bot';
 import { Room, Rooms } from './room';
 import type { Conn, RoomDump } from './room';
 
@@ -69,7 +70,7 @@ function ipOf(req: IncomingMessage): string {
   return first || req.socket.remoteAddress || '-';
 }
 
-export function makeServer(opts: { maxPlayers?: number; tick?: boolean; onDrained?: () => void } = {}): HryServer {
+export function makeServer(opts: { maxPlayers?: number; tick?: boolean; onDrained?: () => void; bot?: HryBot | null } = {}): HryServer {
   const rooms = new Rooms(opts.maxPlayers ?? MAX_PLAYERS);
   const perIp = new Map<string, number>();
   let drainTimer: ReturnType<typeof setInterval> | null = null;
@@ -108,7 +109,21 @@ export function makeServer(opts: { maxPlayers?: number; tick?: boolean; onDraine
       res.end(JSON.stringify(j));
     };
     if (req.method === 'GET' && url.pathname === '/health') {
-      return send(200, { ok: true, version: VERSION, players: rooms.players, rooms: rooms.rooms.size, draining: self.draining });
+      // bot — имя Telegram-бота: клиент внутри Telegram зовёт друзей ссылкой t.me/<бот>?start=r_КОД
+      const bot = opts.bot?.username || undefined;
+      return send(200, { ok: true, version: VERSION, players: rooms.players, rooms: rooms.rooms.size, draining: self.draining, bot });
+    }
+    // вебхук Telegram (Caddy: /tg/hook → сюда); чужие запросы без подписи — 404, как будто бота нет
+    if (req.method === 'POST' && url.pathname === '/tg/hook' && opts.bot?.verify(req.headers['x-telegram-bot-api-secret-token'])) {
+      const bot = opts.bot;
+      void body(req, 64 * 1024).then(
+        (u) => {
+          send(200, { ok: true });
+          void bot.onUpdate(u as never);
+        },
+        () => send(400, { error: 'bad_msg' }),
+      );
+      return;
     }
     if (req.method === 'POST' && url.pathname.startsWith('/internal/') && internal(req)) {
       void body(req).then(

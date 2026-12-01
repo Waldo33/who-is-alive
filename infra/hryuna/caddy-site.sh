@@ -52,6 +52,15 @@ $(proxy_opts)
 $(proxy_opts)
 		}
 	}
+	# вебхук Telegram-бота Dunesty (подпись проверяет сервер; без неё — 404)
+	handle /tg/hook {
+		request_body {
+			max_size 64KB
+		}
+		reverse_proxy $HRY_ACTIVE $HRY_OTHER {
+$(proxy_opts)
+		}
+	}
 SRV
 fi)
 	handle {
