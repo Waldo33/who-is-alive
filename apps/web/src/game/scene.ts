@@ -508,6 +508,13 @@ export class GameScene extends Phaser.Scene {
       setClosingConfirmation(false);
       clearErrorScene();
     });
+    // монтаж клипа выбывшего (сервер, запись, отправка в Telegram) живёт дольше сцены: вышел из комнаты
+    // или сцену перезапустили — его ответы больше некуда показывать (надпись кнопки уже уничтожена)
+    const dropClip = () => {
+      this.deathClip = null;
+    };
+    this.events.once('shutdown', dropClip);
+    this.events.once('destroy', dropClip);
     // где игрок — в отчёты об ошибках (lib/errors.ts)
     setErrorScene({ players: players.length, spectator: this.init0.spectator ? 1 : null, tutorial: this.init0.tutorial ? 1 : null });
     this.tut = this.init0.tutorial && this.sim instanceof LocalSession ? new Tutorial(this.sim, this.t.tutorial, this.init0.tutorial.onDone) : null;
@@ -2014,7 +2021,8 @@ export class GameScene extends Phaser.Scene {
     const dc = this.deathClip;
     const text = this.btnObjs.get('deathclip')?.text;
     const b = this.buttons.find((x) => x.id === 'deathclip');
-    if (!dc || !text || !b) return;
+    // уничтоженная надпись (сцена закрыта) падала в setText: fontData = null
+    if (!dc || !text?.scene || !b) return;
     const wide = b.w > 100;
     const c = this.t.clip;
     const label =
