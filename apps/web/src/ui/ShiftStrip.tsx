@@ -41,6 +41,9 @@ export function shiftResultLines(t: Dict, lang: Lang, s: ShiftInfo): string[] {
   }
   const done = s.plan.filter((x) => x.done).length;
   out.push(g?.planDone ? t.shift.planDone : fmt(t.shift.plan, { done, all: s.plan.length }));
+  // награда за план: дублёр в запас, за самый первый — стикер
+  if (g?.planDubler) out.push(t.shift.planDubler);
+  if (g?.firstPlan) out.push(t.shift.planSticker);
   const n = s.next;
   if (n?.kind === 'task') out.push(fmt(t.shift.next, { task: `${shiftTaskText(t, n.id, n.goal)}${n.goal > 1 ? ` (${n.have}/${n.goal})` : ''}` }));
   else if (n?.kind === 'streak' && g?.newDay) out.push(fmt(t.shift.nextStreak, { days: tp(lang, t.shift.days, n.days), left: tp(lang, t.shift.days, n.left) }));
@@ -66,7 +69,7 @@ export function ShiftStrip({ t, lang, newbie = false }: { t: Dict; lang: Lang; n
           const g = s.gain;
           if (g.newDay) track('shift_day', { streak: s.streak, ...(g.saved ? { saved: g.saved } : {}), ...(g.lost ? { lost: g.lost } : {}), ...(g.milestone ? { milestone: g.milestone } : {}) });
           for (const id of g.tasks) track('day_task', { task: id });
-          if (g.planDone) track('day_plan_done', { streak: s.streak });
+          if (g.planDone) track('day_plan_done', { streak: s.streak, ...(g.planDubler ? { dubler: true } : {}), ...(g.firstPlan ? { first: true } : {}) });
           return;
         }
         await sleep(2500);

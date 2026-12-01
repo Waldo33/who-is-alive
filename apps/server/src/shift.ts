@@ -14,10 +14,18 @@ export type ShiftStore = Pick<Store, 'shiftUpdate' | 'shifts' | 'gameUsersOf'>;
 const lastGain = new Map<string, { at: number; gain: ShiftGain }>();
 const GAIN_TTL = 10 * 60_000;
 
-/** Матч доигран: засчитать смену и задания плана всем людям матча. Ответ — сколько засчитано и кто дошёл до отметки серии. */
-export async function shiftAfterMatch(store: ShiftStore, facts: Record<string, PremiereFacts>, now: number): Promise<{ n: number; milestones: { pid: string; days: number }[] }> {
+/**
+ * Матч доигран: засчитать смену и задания плана всем людям матча. Ответ — сколько засчитано, кто дошёл до отметки
+ * серии и кто впервые выполнил план дня (им — стикеры, если связаны с Telegram).
+ */
+export async function shiftAfterMatch(
+  store: ShiftStore,
+  facts: Record<string, PremiereFacts>,
+  now: number,
+): Promise<{ n: number; milestones: { pid: string; days: number }[]; firstPlans: string[] }> {
   let n = 0;
   const milestones: { pid: string; days: number }[] = [];
+  const firstPlans: string[] = [];
   for (const [pid, f] of Object.entries(facts)) {
     let gain: ShiftGain | null = null;
     await store.shiftUpdate(pid, (s) => {
@@ -31,9 +39,10 @@ export async function shiftAfterMatch(store: ShiftStore, facts: Record<string, P
       n++;
       const m = (gain as ShiftGain).milestone;
       if (m) milestones.push({ pid, days: m });
+      if ((gain as ShiftGain).firstPlan) firstPlans.push(pid);
     }
   }
-  return { n, milestones };
+  return { n, milestones, firstPlans };
 }
 
 /** Ответ телефону: серия, дублёры, план дня с прогрессом, ближайшая цель и итог последнего матча (если свежий). */

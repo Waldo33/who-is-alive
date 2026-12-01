@@ -10,6 +10,7 @@ import { premiereDay } from './premiere';
  * тратится сам, когда игрок возвращается после пропуска; пропусков больше, чем дублёров, — серия начинается заново.
  *
  * «План на день» — три задания дня, одинаковые у всех (их можно обсуждать с друзьями). Выполняются обычной игрой.
+ * Выполнил весь план — дублёр в запас (до двух), за самый первый выполненный план — стикер «План выполнен!».
  *
  * Здесь только правила: чистые функции без часов и сети. Учёт ведёт игровой сервер по итогам матча
  * (`apps/server/src/shift.ts`): телефон ничего не присылает, кроме того, кто он.
@@ -81,6 +82,8 @@ export interface ShiftState {
   saved?: number;
   /** Серия оборвалась при последнем возвращении: какой была. */
   lost?: number;
+  /** Сколько раз план дня выполнен целиком (за всё время). */
+  plans?: number;
 }
 
 export const newShift = (): ShiftState => ({ day: '', streak: 0, best: 0, dublers: DUBLER_START, today: 0, prog: {}, done: [] });
@@ -104,6 +107,10 @@ export interface ShiftGain {
   tasks: string[];
   /** Весь план дня выполнен этим матчем. */
   planDone?: boolean;
+  /** За выполненный план — дублёр в запас (если запас не полон). */
+  planDubler?: boolean;
+  /** План выполнен впервые: стикер «План выполнен!» (выдаёт сервер). */
+  firstPlan?: boolean;
 }
 
 /**
@@ -164,7 +171,16 @@ export function shiftMatch(prev: ShiftState, f: PremiereFacts, now: number): { s
       gain.tasks.push(t.id);
     }
   }
-  if (gain.tasks.length && plan.every((t) => s.done.includes(t.id))) gain.planDone = true;
+  if (gain.tasks.length && plan.every((t) => s.done.includes(t.id))) {
+    gain.planDone = true;
+    // награда за план (решение владельца 02.12.2026): дублёр в запас, за самый первый план — ещё и стикер
+    s.plans = (s.plans ?? 0) + 1;
+    if (s.plans === 1) gain.firstPlan = true;
+    if (s.dublers < DUBLER_MAX) {
+      s.dublers++;
+      gain.planDubler = true;
+    }
+  }
   return { state: s, gain };
 }
 

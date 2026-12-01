@@ -261,6 +261,8 @@ export const en: Dict = {
     dubler: '+1 stand-in: it saves a missed day',
     plan: 'Daily plan: {done}/{all}',
     planDone: 'Daily plan done!',
+    planDubler: '+1 stand-in for the plan: it saves a missed day',
+    planSticker: 'A «Plan done!» sticker is in your Telegram pack',
     next: 'Next: {task}',
     nextStreak: '{left} to the «{days}» mark',
     teaser: 'Coming up: sets with a twist, shoot conditions and a bounty on the leader',
@@ -736,6 +738,7 @@ export const en: Dict = {
       shift7: ['Shift:', '7 days!'],
       shift14: ['Shift:', '14 days!'],
       shift30: ['Shift:', '30 days!'],
+      planDone: ['Daily plan', 'done!'],
     },
     /** «Build your sticker pack» (/stickers): which stickers are in the pack, plus your own. */
     build: {
@@ -842,6 +845,7 @@ export const en: Dict = {
         theme: 'play a «{theme}» take',
         premiere: '10 tickets in the New Year Premiere',
         shift: 'Shift: {n} days in a row with a match',
+        plan: 'complete a whole daily plan',
         buy: 'the «{item}» set in the wardrobe',
         starter: 'the free pack',
         next: 'your next match',
@@ -888,6 +892,7 @@ export const en: Dict = {
     botSubBonusDone: '🎁 Thanks for joining! One more sticker is already in your pack.',
     botSubBonusHad: 'The channel bonus is already in your pack.',
     botPlay: '▶ Play',
+    botPlanSticker: '✅ Daily plan done! A new «Plan done!» sticker is in your pack',
     botShiftSticker: '🎬 Shift: {days} in a row! A new sticker is in your pack',
     botShiftRisk: '🎬 Your shift is at risk: {days} on set in a row. Play one match today to keep the streak.',
     botStarFades: '⭐ Your Star of the take fades in 2 hours. Win a match to keep it shining for another day.',

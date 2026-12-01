@@ -61,4 +61,11 @@ describe('«Смена» на сервере', () => {
     // второй матч того же дня — отметки нет
     expect((await shiftAfterMatch(store, { g: facts() }, NOON + 2 * D + 3600_000)).milestones).toEqual([]);
   });
+
+  it('первый выполненный план дня — в ответе для выдачи стикера, один раз', async () => {
+    const store = new MemoryStore();
+    const all = facts({ won: true, clean: 1, accused: 1, cuts: 1, survived: 2, stars: true, awards: ['ninja'], themes: ['caps', 'chefs', 'penguins'] });
+    expect((await shiftAfterMatch(store, { g: all, h: facts() }, NOON)).firstPlans).toEqual(['g']);
+    expect((await shiftAfterMatch(store, { g: all }, NOON + 24 * 3600_000)).firstPlans).toEqual([]);
+  });
 });

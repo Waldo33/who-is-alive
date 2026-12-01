@@ -55,6 +55,24 @@ describe('«План на день»', () => {
     expect(shiftNext(r.state, at(0))).toEqual({ kind: 'streak', days: 3, left: 2 });
   });
 
+  it('выполненный план — дублёр в запас (не больше двух), первый план — стикер один раз', () => {
+    const all = facts({ won: true, clean: 1, accused: 1, cuts: 1, survived: 2, stars: true, awards: ['ninja'], themes: ['caps', 'chefs', 'penguins'] });
+    const r1 = shiftMatch(newShift(), all, at(0));
+    expect(r1.gain.firstPlan).toBe(true);
+    expect(r1.gain.planDubler).toBe(true);
+    expect(r1.state.dublers).toBe(2);
+    // тот же день: план уже закрыт — второй раз награды нет
+    const r2 = shiftMatch(r1.state, all, at(0) + 3600_000);
+    expect(r2.gain.planDone).toBeUndefined();
+    expect(r2.state.dublers).toBe(2);
+    // назавтра план снова выполнен: стикер не повторяется, запас полон — дублёра нет
+    const r3 = shiftMatch(r2.state, all, at(1));
+    expect(r3.gain.planDone).toBe(true);
+    expect(r3.gain.firstPlan).toBeUndefined();
+    expect(r3.gain.planDubler).toBeUndefined();
+    expect(r3.state.plans).toBe(2);
+  });
+
   it('ближайшая цель — незакрытое задание', () => {
     const r = shiftMatch(newShift(), facts(), at(0));
     const n = shiftNext(r.state, at(0));

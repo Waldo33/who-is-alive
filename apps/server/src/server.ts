@@ -793,15 +793,17 @@ export class GameServer {
     // «Смена» и «План на день» — всем людям матча, с Telegram и без (shift.ts)
     if (m.facts) {
       void shiftAfterMatch(this.store, m.facts, at)
-        .then(async ({ n, milestones }) => {
+        .then(async ({ n, milestones, firstPlans }) => {
           if (n) this.log('info', 'shift_match', { room: room.code, users: n });
-          // отметка серии (3, 7, 14, 30 дней) — стикер в пак тем, кто связан с Telegram (бот — в этом процессе)
+          // отметка серии (3, 7, 14, 30 дней) и первый выполненный план дня — стикер в пак тем, кто связан
+          // с Telegram (бот — в этом процессе)
           const bot = this.o.bot;
-          if (!milestones.length || !bot) return;
-          const links = await this.store.telegramOf(milestones.map((x) => x.pid));
+          if ((!milestones.length && !firstPlans.length) || !bot) return;
+          const links = await this.store.telegramOf([...new Set([...milestones.map((x) => x.pid), ...firstPlans])]);
           for (const l of links) {
             const days = milestones.find((x) => x.pid === l.gameUser)?.days;
             if (days) void bot.shop.shiftReward(l.tgUser, days);
+            if (firstPlans.includes(l.gameUser)) void bot.shop.planReward(l.tgUser);
           }
         })
         .catch((e) => this.log('warn', 'shift_match', { room: room.code, err: String(e) }));

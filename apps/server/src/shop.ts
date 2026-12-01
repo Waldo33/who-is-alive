@@ -1660,7 +1660,16 @@ export class Shop {
    * владельца 02.12.2026). Отметку ставит сервер по своему учёту смены; пака ещё нет — стикер придёт вместе с ним.
    */
   shiftReward(tgUser: number, days: number): Promise<void> {
-    const id = `shift${days}`;
+    return this.dayReward(tgUser, `shift${days}`, (lang) => fmt(DICTS[lang].shop.botShiftSticker, { days: tp(lang, DICTS[lang].shift.days, days) }));
+  }
+
+  /** «План на день» выполнен впервые — стикер «План выполнен!» (решение владельца 02.12.2026), так же, как за серию. */
+  planReward(tgUser: number): Promise<void> {
+    return this.dayReward(tgUser, 'planDone', (lang) => DICTS[lang].shop.botPlanSticker);
+  }
+
+  /** Стикер за привычку (серия, план): отметка `st:<id>` один раз, в пак — если он уже есть, и сообщение. */
+  private dayReward(tgUser: number, id: string, text: (lang: Lang) => string): Promise<void> {
     if (!STICKER_LIST.some((s) => s.id === id)) return Promise.resolve();
     const prev = this.queue.get(tgUser) ?? Promise.resolve();
     const run = prev
@@ -1670,12 +1679,12 @@ export class Shop {
         if (u.items.includes(mark)) return;
         u.items.push(mark);
         await this.d.ledger.saveShopUser(u);
-        this.d.log('info', 'shift_reward', { days });
+        this.d.log('info', 'day_reward', { id });
         if (u.items.includes('starter')) await this.issueRun(tgUser).catch((e: unknown) => this.d.log('warn', 'shop_issue', errFields(e)));
         const st = await this.state(tgUser, false);
-        await this.notify(tgUser, u.lang, fmt(DICTS[u.lang].shop.botShiftSticker, { days: tp(u.lang, DICTS[u.lang].shift.days, days) }), st.pack, true);
+        await this.notify(tgUser, u.lang, text(u.lang), st.pack, true);
       })
-      .catch((e: unknown) => this.d.log('warn', 'shift_reward', errFields(e)));
+      .catch((e: unknown) => this.d.log('warn', 'day_reward', errFields(e)));
     this.queue.set(tgUser, run);
     void run.finally(() => {
       if (this.queue.get(tgUser) === run) this.queue.delete(tgUser);

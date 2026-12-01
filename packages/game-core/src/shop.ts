@@ -146,7 +146,9 @@ export type EarnId =
   /** «Новогодняя премьера»: 10 контрамарок (выдаёт сервер по учёту премьеры, не матч — earnedEvents его не даёт). */
   | 'premiere'
   /** «Смена»: отметка серии дней (3, 7, 14, 30) — выдаёт сервер по учёту смены (shift.ts), не матч. */
-  | 'shift';
+  | 'shift'
+  /** «План на день» выполнен впервые — выдаёт сервер по учёту смены (shift.ts), не матч. */
+  | 'plan';
 
 /** Порядок — порядок в паке. Индексы не уходят в сеть: стикер называют по id. */
 export const STICKER_LIST: StickerMeta[] = [
@@ -220,6 +222,7 @@ export const STICKER_LIST: StickerMeta[] = [
   { id: 'shift7', set: 'play', emoji: ['🗓', '🎬'], now: false, earn: 'shift' },
   { id: 'shift14', set: 'play', emoji: ['💪', '🎬'], now: false, earn: 'shift' },
   { id: 'shift30', set: 'play', emoji: ['🏆', '🎬'], now: false, earn: 'shift' },
+  { id: 'planDone', set: 'play', emoji: ['✅', '🎬'], now: false, earn: 'plan' },
 ];
 
 /**
