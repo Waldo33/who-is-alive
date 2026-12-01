@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { DICTS, EMOJI_PACK, emojiIssued, emojiWanted, isRewardId, openRewards, rewardMark, STARTER_DRIP, MY_SLOT_EVERY, mySlots, mySlotIn, packGames, starterOpen, EFFECTS, EARN_PER_DAY, NO_STATS, badgesOf, EARN_PER_MATCH, MY_FIGS, MY_ISSUED, MY_MARKS, MY_MAX, MY_POSE_EMOJI, RETIRED_STICKERS, SHOP_ITEMS, STICKER_LIST, TEST_ITEM, buyItem, shopItem, priceOf, priceOk, canDrop, colMark, fmt, fxMark, isEffect, lookIssued, stdLook, MY_COLORS, issuedBase, stickerFx, isSkin, isStickerId, myFigOpen, myIssued, offSticker, parseMySticker, pickEarned, skinOf, wearItems, auraOf, auraItems, CAREER_STEPS, STEP_STICKER_EVENT, careerMark, careerOf, reachedSteps, takenSteps } from '@kto/game-core';
+import { DICTS, EMOJI_PACK, emojiIssued, emojiWanted, isRewardId, openRewards, rewardMark, STARTER_DRIP, MY_SLOT_EVERY, mySlots, mySlotIn, packGames, starterOpen, EFFECTS, EARN_PER_DAY, EARN_NOW, NO_STATS, badgesOf, EARN_PER_MATCH, MY_FIGS, MY_ISSUED, MY_MARKS, MY_MAX, MY_POSE_EMOJI, RETIRED_STICKERS, SHOP_ITEMS, STICKER_LIST, TEST_ITEM, buyItem, shopItem, priceOf, priceOk, canDrop, colMark, fmt, fxMark, isEffect, lookIssued, stdLook, MY_COLORS, issuedBase, stickerFx, isSkin, isStickerId, myFigOpen, myIssued, offSticker, parseMySticker, pickEarned, skinOf, wearItems, auraOf, auraItems, CAREER_STEPS, STEP_STICKER_EVENT, careerMark, careerOf, reachedSteps, takenSteps } from '@kto/game-core';
 import { SKIN_BADGE_EMOJI } from '@kto/game-core';
 import { PREMIERE, PREMIERE_BADGE, PREMIERE_ENTRY, premierePhase } from '@kto/game-core';
 import type { MilestoneId, ShopItemId } from '@kto/game-core';
@@ -147,6 +147,11 @@ const earnable = (items: readonly string[]) =>
  * Отложенные лимитом в прошлые сутки — в «Забрать» (или `mark`), сколько позволяет лимит этих суток (сначала редкие);
  * в дневной счёт идут сразу, как и стикеры за матч. Отложенное сегодня ждёт завтра. Меняет `u.items`; ответ — что перевела.
  */
+/** Стикер за достижение (EARN_NOW): выдаётся сразу, без лимитов. */
+const achieved = (id: string): boolean => {
+  const e = STICKER_LIST.find((s) => s.id === id)?.earn;
+  return !!e && EARN_NOW.includes(e);
+};
 function releaseLater(u: { items: string[] }, now: number, mark = (m: string) => waitMark(now, m)): StickerMeta[] {
   const all = laterAll(u.items);
   if (!all.length) {
@@ -154,16 +159,19 @@ function releaseLater(u: { items: string[] }, now: number, mark = (m: string) =>
     return [];
   }
   const today = dayKey(now);
-  const ready = all.filter((x) => x.day < today);
+  const ready = all.filter((x) => x.day < today || achieved(x.id));
   const used = earnedToday(u.items, now);
   const metas = STICKER_LIST.filter((s) => ready.some((x) => x.id === s.id));
-  const go = pickEarned(metas, Math.max(0, EARN_PER_DAY - used));
+  // за достижения (отложенные до 01.12.2026) — все и вне лимита, за обычную игру — в пределах лимита суток
+  const now_ = metas.filter((s) => achieved(s.id));
+  const capped = pickEarned(metas.filter((s) => !achieved(s.id)), Math.max(0, EARN_PER_DAY - used));
+  const go = [...now_, ...capped];
   if (!go.length) return [];
   const gone = new Set(ready.filter((x) => go.some((s) => s.id === x.id)).map((x) => x.raw));
   u.items = u.items.filter((i) => !gone.has(i));
   u.items.push(...go.map((s) => mark(`st:${s.id}`)));
   if (u.items.some((i) => i.startsWith('wt:')) && !u.items.includes(WAIT_FLAG)) u.items.push(WAIT_FLAG);
-  u.items = [...u.items.filter((i) => !i.startsWith('day:')), `day:${dayKey(now)}:${used + go.length}`];
+  if (capped.length) u.items = [...u.items.filter((i) => !i.startsWith('day:')), `day:${dayKey(now)}:${used + capped.length}`];
   if (!laterOf(u.items).length) u.items = u.items.filter((i) => i !== LATER_FLAG);
   return go;
 }
@@ -478,7 +486,7 @@ export class Shop {
       /** «Карьера»: счётчики, взятые ступени и что они дают (звание, рамка, поза). */
       career: await this.careerState(id, u?.items ?? []),
       /** Дневной лимит стикеров за матчи исчерпан — когда снова (мс); null — можно открывать. */
-      earnNext: u && earnedToday(u.items, now) >= EARN_PER_DAY && (earnable(u.items).length || laterOf(u.items).length) ? nextDay(now) : null,
+      earnNext: u && earnedToday(u.items, now) >= EARN_PER_DAY && (earnable(u.items).some((x) => !achieved(x.id)) || laterOf(u.items).length) ? nextDay(now) : null,
       /** Заработанные, но отложенные лимитом стикеры: придут в «Забрать» в следующие сутки. */
       later: laterOf(u?.items ?? []),
       /** Эффекты на стандартных стикерах пака: id → эффект (только купленные). */
@@ -794,7 +802,7 @@ export class Shop {
   /** «Напомнить»: дневной лимит стикеров за матчи исчерпан — бот напишет, когда начнутся следующие сутки (днём). */
   private async remindMe(id: number, now: number): Promise<ShopReply> {
     const err = await this.edit(id, (u) => {
-      if (earnedToday(u.items, now) < EARN_PER_DAY || !(earnable(u.items).length || laterOf(u.items).length)) return 'no_limit';
+      if (earnedToday(u.items, now) < EARN_PER_DAY || !(earnable(u.items).some((x) => !achieved(x.id)) || laterOf(u.items).length)) return 'no_limit';
       u.items = [...u.items.filter((i) => !i.startsWith('remind:')), `remind:${dayKey(nextDay(now))}`];
       return null;
     });
@@ -910,8 +918,12 @@ export class Shop {
         // отложенный сегодня стикер, заработанный снова, — тоже в деле: может открыться, если влезет в лимит
         const deferred = laterAll(u.items);
         const pool = STICKER_LIST.filter((s) => x.stickers.includes(s.id) && (earnable(u.items).includes(s) || deferred.some((d) => d.id === s.id)));
-        const starter = pool.filter((s) => s.set === 'starter').slice(0, 1);
-        const fresh = [...starter, ...pickEarned(pool.filter((s) => s.set !== 'starter'), cap)].slice(0, cap);
+        // за достижения — все сразу и вне лимитов; лимит — на стикеры за обычную игру
+        const ach = pool.filter((s) => s.set !== 'starter' && achieved(s.id));
+        const common = pool.filter((s) => !ach.includes(s));
+        const starter = common.filter((s) => s.set === 'starter').slice(0, 1);
+        const limited = [...starter, ...pickEarned(common.filter((s) => s.set !== 'starter'), cap)].slice(0, cap);
+        const fresh = [...ach, ...limited];
         // первый сыгранный матч открывает бесплатный пак: бот предлагает его забрать
         const first = !u.items.includes('played');
         if (first) u.items.push('played');
@@ -935,7 +947,7 @@ export class Shop {
         if (over.length) this.d.log('info', 'shop_later', { n: over.length });
         u.items.push(...fresh.map((s) => mark(`st:${s.id}`)));
         if (hold && (fresh.length || rewards.length) && !u.items.includes(WAIT_FLAG)) u.items.push(WAIT_FLAG);
-        if (fresh.length) u.items = [...u.items.filter((i) => !i.startsWith('day:')), `day:${today}:${usedToday + fresh.length}`];
+        if (limited.length) u.items = [...u.items.filter((i) => !i.startsWith('day:')), `day:${today}:${usedToday + limited.length}`];
         await this.d.ledger.saveShopUser(u);
         if (first && !u.items.includes('starter')) await this.offerFree(u);
         if (slotUp && u.pack) await this.notify(id, u.lang, fmt(DICTS[u.lang].shop.botSlot, { n: mySlots(u.items), of: MY_MAX }), null, false, true);

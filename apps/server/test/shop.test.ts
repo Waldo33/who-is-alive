@@ -1035,15 +1035,17 @@ describe('гардероб', () => {
     expect(calls.filter((c) => /StickerSet|StickerToSet/.test(c.method))).toHaveLength(0);
   });
 
-  it('за матч открывается не больше двух новых стикеров, сначала редкие; остальные — в следующих матчах (и в пределах суток)', async () => {
+  it('за матч — не больше двух стикеров за обычную игру (сначала редкие), за достижения — все сразу и вне лимита', async () => {
     const { bot, store } = makeBot();
     const all = ['action', 'retake', 'cut', 'offscreen', 'still', 'chef', 'jackpot'];
     await bot.shop.earn({ users: [{ tgUser: 77, name: 'Аня', lang: 'ru', stickers: all }] });
-    const got = (u: Awaited<ReturnType<typeof store.shopUser>>) => (u?.items ?? []).filter((i) => i.startsWith('st:'));
-    expect(got(await store.shopUser(77))).toEqual(['st:jackpot', 'st:chef']);
+    const got = async () => ((await store.shopUser(77))?.items ?? []).filter((i) => i.startsWith('st:')).sort();
+    // 777 и новая площадка — достижения; из обычных — два самых редких
+    expect(await got()).toEqual(['st:chef', 'st:cut', 'st:jackpot', 'st:offscreen']);
     await bot.shop.earn({ users: [{ tgUser: 77, name: 'Аня', lang: 'ru', stickers: all }] });
-    // третий за сутки — последний (EARN_PER_DAY)
-    expect(got(await store.shopUser(77))).toEqual(['st:jackpot', 'st:chef', 'st:cut']);
+    // третий обычный за сутки — последний (EARN_PER_DAY), достижения в счёт не идут
+    expect(await got()).toEqual(['st:chef', 'st:cut', 'st:jackpot', 'st:offscreen', 'st:still']);
+    expect((await store.shopUser(77))!.items.filter((i) => i.startsWith('day:'))[0]).toMatch(/:3$/);
   });
 
   it('за сутки (по Москве) — не больше трёх стикеров за матчи; экран говорит, когда снова', async () => {
@@ -1053,7 +1055,7 @@ describe('гардероб', () => {
       const { bot, calls, store } = makeBot();
       await hook(bot, payment());
       // набор Кот-банана куплен — его стикеры за матчи идут в пак
-      const all = ['splat', 'allGood', 'happyTears', 'freeze', 'meow'];
+      const all = ['splat', 'allGood', 'cut', 'action', 'retake'];
       const play = () => bot.shop.earn({ users: [{ tgUser: 77, name: 'Аня', lang: 'ru', stickers: all }] });
       const n = async () => (await store.shopUser(77))!.items.filter((i) => i.startsWith('st:')).length;
       const said = () => calls.filter((c) => c.method === 'sendMessage' && String(c.body.text).includes('Новый стикер')).map((c) => String(c.body.text));
@@ -1083,7 +1085,7 @@ describe('гардероб', () => {
     }
   });
 
-  it('стикер сверх лимита не пропадает: «Выиграй матч» после трёх стикеров за сутки — ждёт и завтра приходит в «Забрать»', async () => {
+  it('«Выиграй матч» после трёх стикеров за сутки — стикер сразу (достижение вне лимита); обычный сверх лимита ждёт завтра', async () => {
     // жалоба 01.12.2026: игрок выиграл матч, когда лимит суток уже вышел, — «Плачу от счастья» не пришёл и не пришёл бы,
     // пока игрок снова не выиграет в другие сутки
     vi.useFakeTimers({ toFake: ['Date'] });
@@ -1095,28 +1097,33 @@ describe('гардероб', () => {
       const items = async () => (await store.shopUser(77))!.items;
       const state = async () => (await bot.handle('POST', '/shop', {}, { initData: initData(ANYA) })).body as { earnNext: number | null; later: string[]; waiting: { stickers: string[] } };
       await play(['splat', 'allGood']);
-      await play(['freeze']);
+      await play(['cut']);
       expect((await items()).filter((i) => i.startsWith('st:'))).toHaveLength(3);
-      // победа после лимита — стикер отложен, экран это знает
+      // победа после лимита — стикер всё равно в «Забрать», в дневной счёт не идёт
       await play(['happyTears'], true);
-      expect(await items()).toContain('nx:20261128:st:happyTears');
-      expect(await items()).not.toContain('st:happyTears');
       let s = await state();
-      expect(s.later).toEqual(['happyTears']);
+      expect(s.waiting.stickers).toEqual(['happyTears']);
+      expect(s.later).toEqual([]);
+      expect((await items()).filter((i) => i.startsWith('day:'))).toEqual(['day:20261128:3']);
+      // обычный стикер сверх лимита — отложен, экран это знает
+      await play(['action'], true);
+      expect(await items()).toContain('nx:20261128:st:action');
+      s = await state();
+      expect(s.later).toEqual(['action']);
       expect(s.earnNext).toBe(Date.parse('2026-11-28T21:00:00Z'));
-      // ещё победа в те же сутки — не задваивается
-      await play(['happyTears'], true);
-      expect((await items()).filter((i) => i.includes('happyTears'))).toEqual(['nx:20261128:st:happyTears']);
+      // ещё раз в те же сутки — не задваивается
+      await play(['action'], true);
+      expect((await items()).filter((i) => i.endsWith(':action'))).toEqual(['nx:20261128:st:action']);
       // новые сутки по Москве: обход переводит отложенное в «Забрать», в счёт новых суток
       vi.setSystemTime(new Date('2026-11-28T21:30:00Z'));
       await bot.shop.waitingAll();
       s = await state();
       expect(s.later).toEqual([]);
-      expect(s.waiting.stickers).toEqual(['happyTears']);
+      expect([...s.waiting.stickers].sort()).toEqual(['action', 'happyTears']);
       expect((await items()).filter((i) => i.startsWith('day:'))).toEqual(['day:20261129:1']);
       expect(await items()).not.toContain('nxq');
       const took = (await bot.handle('POST', '/shop/take', {}, { initData: initData(ANYA) })).body as { took: { stickers: string[] } };
-      expect(took.took.stickers).toEqual(['happyTears']);
+      expect([...took.took.stickers].sort()).toEqual(['action', 'happyTears']);
       expect(await items()).toContain('st:happyTears');
     } finally {
       vi.useRealTimers();
@@ -1132,7 +1139,7 @@ describe('гардероб', () => {
       const play = (stickers: string[]) => bot.shop.earn({ users: [{ tgUser: 77, name: 'Аня', lang: 'ru', stickers }] });
       const items = async () => (await store.shopUser(77))!.items;
       // три условия за матч — третье (самое частое) ждёт
-      await play(['splat', 'allGood', 'happyTears']);
+      await play(['splat', 'allGood', 'cut']);
       expect((await items()).filter((i) => i.startsWith('nx:'))).toHaveLength(1);
       const [later] = (await items()).filter((i) => i.startsWith('nx:'));
       const id = later.split(':st:')[1];
@@ -1152,7 +1159,7 @@ describe('гардероб', () => {
       const { bot, calls } = makeBot();
       await hook(bot, payment());
       const remind = async () => bot.handle('POST', '/shop/remind', {}, { initData: initData(ANYA) });
-      const play = () => bot.shop.earn({ users: [{ tgUser: 77, name: 'Аня', lang: 'ru', stickers: ['splat', 'allGood', 'happyTears', 'freeze', 'meow'] }] });
+      const play = () => bot.shop.earn({ users: [{ tgUser: 77, name: 'Аня', lang: 'ru', stickers: ['splat', 'allGood', 'cut', 'action', 'retake'] }] });
       // лимит не исчерпан — напоминать не о чем
       expect((await remind()).body).toEqual({ error: 'no_limit' });
       await play();
