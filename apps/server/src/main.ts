@@ -4,7 +4,6 @@ import { ErrorTracker } from './errors';
 import type { LogLevel } from './log';
 import { Bot } from './bot';
 import { Auth } from './auth';
-import { RemoteLedger } from './shop';
 import { StickerRender } from './sticker-render';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -28,7 +27,7 @@ import { VideoSwitch } from './video-switch';
  *   MAX_ROOMS — потолок комнат под память машины (~1,5 МБ на комнату, считает setup.sh; иначе 2000),
  *   REGION (msk | nl), GEOIP_DB — база стран для замера доступности, EVENTS_UPSTREAM — куда пересылать аналитику.
  *   LOAD_KEY — ключ нагрузочного прогона (load-test.yml), секрет рождается на сервере,
- *   BOT_INTERNAL — бот изнутри (http://127.0.0.1:9090): фильм матча комнаты из Telegram-карточки уходит ему,
+ *   BOT_INTERNAL — бот на другом сервере (сейчас пусто: бот в этом процессе): фильм матча комнаты из Telegram-карточки уходит ему,
  *   PEER_HTTP + PEER_WS_URL — соседний экземпляр (синий ↔ зелёный): к нему переезжают комнаты при выкладке
  *   (POST /internal/drain изнутри машины), после drain процесс завершается сам.
  *   SOURCEMAPS_DIR — карты сборок сайта для трекера ошибок (/var/lib/massovka-sourcemaps, кладёт web-deploy).
@@ -85,13 +84,8 @@ process.on('unhandledRejection', (e) => {
 
 const here = dirname(fileURLToPath(import.meta.url));
 const gameAuth = new Auth(secret);
-// свои стикеры игроков рисует игровой сервер (ffmpeg и шрифты — ниже); сервер бота без них просит по туннелю
+// свои стикеры игроков рисует игровой сервер (ffmpeg и шрифты — ниже)
 let stickers: StickerRender | undefined;
-const drawMyRemote = (base: string) => async (look: unknown) => {
-  const r = await fetch(`${base}/internal/sticker`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(look), signal: AbortSignal.timeout(60_000) });
-  if (!r.ok) throw new Error(`sticker upstream ${r.status}`);
-  return Buffer.from(await r.arrayBuffer());
-};
 // Telegram-бот: ключ — в секретах сервера (/etc/massovka/secrets.env), без ключа бота нет
 const bot = env.TELEGRAM_BOT_TOKEN
   ? new Bot({
@@ -109,20 +103,12 @@ const bot = env.TELEGRAM_BOT_TOKEN
       // Telegram берёт видео только с игрового сервера (Нидерланды): из бакета в Петербурге он забирал его
       // не всегда, и карточка с фильмом не отправлялась (27.11). Прямые ссылки S3 — только если задан CLIP_PUBLIC_BASE
       clipPublic: env.CLIP_PUBLIC_BASE && env.CLIP_PUBLIC_BASE !== 'off' ? env.CLIP_PUBLIC_BASE : undefined,
-      // гардероб: покупки — в базе игрового сервера (у сервера бота её нет — по туннелю, как аналитика)
-      // своя база у сервера бота тоже есть (рейтинг, копии) — но покупки только в базе игры: по ней сервер игры
-      // знает скин в лобби и шлёт стикеры за матчи (27.11.2026 бот писал их к себе — скин не доходил до лобби)
-      shopLedger: env.EVENTS_UPSTREAM ? new RemoteLedger(env.EVENTS_UPSTREAM) : undefined,
       // своя база: связь игрока с Telegram проверяет здешний ключ токенов
       verifyGameToken: (t) => gameAuth.verify(t),
       // видеостикеры: рядом с server.mjs (выкладка) или apps/server/stickers (разработка)
       stickersDir: env.STICKERS_DIR || [join(here, 'stickers'), join(here, '..', 'stickers')].find((d) => existsSync(d)),
       badgesOwner: Number(env.BADGES_OWNER) || undefined,
-      drawMy:
-        // ffmpeg и шрифты — только у игрового сервера: сервер бота (есть EVENTS_UPSTREAM) всегда просит его
-        env.EVENTS_UPSTREAM
-          ? drawMyRemote(env.EVENTS_UPSTREAM)
-          : (look) => (stickers ? stickers.render(look) : Promise.reject(new Error('no_sticker_renderer'))),
+      drawMy: (look) => (stickers ? stickers.render(look) : Promise.reject(new Error('no_sticker_renderer'))),
       // сверку оплат по расписанию делает один экземпляр: аренда в общей базе (синий и зелёный при выкладке)
       lease: (name, ms) => store.lease(name, `${env.INSTANCE || 'one'}:${process.pid}`, ms),
     })
@@ -220,10 +206,9 @@ const server = new GameServer({
   film,
   puzzles,
   video,
-  // фильм матча — в чат Telegram, откуда позвали (бот на другом сервере, туннель: http://127.0.0.1:9090)
+  // фильм матча — боту на другом сервере (BOT_INTERNAL); бот в этом процессе (как сейчас) — напрямую
   botInternal: env.BOT_INTERNAL || undefined,
   errors,
-  stickers,
 });
 
 const port = await server.listen(Number(env.PORT) || 8080);

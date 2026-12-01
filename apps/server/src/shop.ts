@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { DICTS, EMOJI_PACK, emojiIssued, emojiWanted, isRewardId, openRewards, rewardMark, STARTER_DRIP, MY_SLOT_EVERY, mySlots, mySlotIn, packGames, starterOpen, EFFECTS, EARN_PER_DAY, NO_STATS, badgesOf, EARN_PER_MATCH, MY_FIGS, MY_ISSUED, MY_MARKS, MY_MAX, MY_POSE_EMOJI, RETIRED_STICKERS, SHOP_ITEMS, STICKER_LIST, TEST_ITEM, buyItem, shopItem, priceOf, priceOk, canDrop, colMark, fmt, fxMark, isEffect, isLookIssued, lookIssued, stdLook, MY_COLORS, isMySticker, issuedBase, stickerFx, isSkin, isStickerId, myFigOpen, myIssued, offSticker, parseMySticker, pickEarned, skinOf, wearItems, auraOf, auraItems, CAREER_STEPS, STEP_STICKER_EVENT, careerMark, careerOf, reachedSteps, takenSteps } from '@kto/game-core';
+import { DICTS, EMOJI_PACK, emojiIssued, emojiWanted, isRewardId, openRewards, rewardMark, STARTER_DRIP, MY_SLOT_EVERY, mySlots, mySlotIn, packGames, starterOpen, EFFECTS, EARN_PER_DAY, NO_STATS, badgesOf, EARN_PER_MATCH, MY_FIGS, MY_ISSUED, MY_MARKS, MY_MAX, MY_POSE_EMOJI, RETIRED_STICKERS, SHOP_ITEMS, STICKER_LIST, TEST_ITEM, buyItem, shopItem, priceOf, priceOk, canDrop, colMark, fmt, fxMark, isEffect, lookIssued, stdLook, MY_COLORS, issuedBase, stickerFx, isSkin, isStickerId, myFigOpen, myIssued, offSticker, parseMySticker, pickEarned, skinOf, wearItems, auraOf, auraItems, CAREER_STEPS, STEP_STICKER_EVENT, careerMark, careerOf, reachedSteps, takenSteps } from '@kto/game-core';
 import { SKIN_BADGE_EMOJI } from '@kto/game-core';
 import { PREMIERE, PREMIERE_BADGE, PREMIERE_ENTRY, premierePhase } from '@kto/game-core';
 import type { MilestoneId, ShopItemId } from '@kto/game-core';
@@ -14,7 +14,7 @@ import { bindPremiereRef, premiereView } from './premiere';
 import { isTz } from './nudges';
 import { errFields } from './log';
 import type { Logger } from './log';
-import type { ShopPayment, ShopUser, Store, TgLink } from './store';
+import type { ShopUser, Store, TgLink } from './store';
 
 /** Вещи гардероба — награды «Новогодней премьеры» (не продаются, `earn` в каталоге). Скин на 60 — когда нарисован. */
 const PREMIERE_ITEMS: Partial<Record<MilestoneId, ShopItemId>> = { snow: 'snow', garland: 'garland', skin: 'snowman' };
@@ -42,7 +42,7 @@ const PREMIERE_ITEMS: Partial<Record<MilestoneId, ShopItemId>> = { snow: 'snow',
  * (`pnpm --filter web stickers`). Выдача — очередью по игроку: что выдано, записано в учёте; упало — дошлётся
  * при следующем заходе в гардероб.
  *
- * Учёт: у игрового сервера — его Postgres; у сервера бота базы нет — RemoteLedger, по туннелю к игровому.
+ * Учёт — Postgres игрового сервера (бот живёт в его процессе; server.ts отдаёт боту свой учёт — useLedger).
  */
 
 export type ShopLedger = Pick<Store, 'shopUser' | 'saveShopUser' | 'saveShopPayment' | 'refundShopPayment'> &
@@ -57,7 +57,7 @@ export type ShopLedger = Pick<Store, 'shopUser' | 'saveShopUser' | 'saveShopPaym
 /** Проверка токена игрока (auth.ts › verify): id игрока или null. */
 export type VerifyToken = (token: string) => Promise<string | null>;
 
-/** Учёт в своей базе (бот и игровой сервер в одном процессе: разработка, тесты). */
+/** Учёт в базе игрового сервера (бот и игра в одном процессе). */
 /** onLink — игрок сервера связан с Telegram (его скин теперь известен: server.ts обновит комнату). */
 export function localLedger(store: Store, verify?: VerifyToken, onLink?: (gameUser: string) => void, onSave?: (tgUser: number) => void): ShopLedger {
   return {
@@ -125,8 +125,6 @@ const earnable = (items: readonly string[]) =>
 /** Напоминание о стикерах — с 10 до 22 по Москве (не ночью). */
 const REMIND_FROM = 10;
 const REMIND_TO = 22;
-const ITEM = /^(?:starter|(?:st|in|own|made|off|wear|aura):[A-Za-z]{1,24}|[A-Za-z]{1,24}|day:\d{8}:\d{1,2}|remind:\d{8}|fx:[A-Za-z]{1,24}:[a-z]{2,8}|col:[A-Za-z]{1,24}:\d|games:\d{1,5}|lad:[a-z]{1,8}\d{1,3})$/;
-const PACK = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 /**
  * Номер платежа Telegram (telegram_payment_charge_id): у звёзд — длинный «stx…» с символами base64 и прочими.
  * Пускаем любые видимые ASCII, кроме кавычек, обратной косой, «$» и «`» (номер уходит в команду возврата).
@@ -134,93 +132,13 @@ const PACK = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
  */
 const CHARGE = /^[!#%&()*+,\-./0-9:;<=>?@A-Z[\]^_a-z{|}~]{1,256}$/;
 
-/** Учёт на игровом сервере, по туннелю (сервер бота без базы). */
-export class RemoteLedger implements ShopLedger {
-  constructor(
-    private readonly base: string,
-    private readonly f: typeof fetch = fetch,
-  ) {}
-
-  private async op<R>(body: Record<string, unknown>): Promise<R> {
-    const r = await this.f(`${this.base}/internal/shop`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!r.ok) throw new Error(`shop upstream ${r.status}`);
-    return ((await r.json()) as { result: R }).result;
-  }
-
-  shopUser(userId: number) {
-    return this.op<ShopUser | null>({ op: 'get', userId });
-  }
-  saveShopUser(user: ShopUser) {
-    return this.op<void>({ op: 'save', user });
-  }
-  shopUsersWith(item: string) {
-    return this.op<number[]>({ op: 'with', item });
-  }
-  saveShopPayment(payment: ShopPayment) {
-    return this.op<boolean>({ op: 'pay', payment });
-  }
-  refundShopPayment(charge: string) {
-    return this.op<ShopPayment | null>({ op: 'refund', charge });
-  }
-  linkGame(token: string, link: Omit<TgLink, 'gameUser'>) {
-    return this.op<boolean | { played: string[] }>({ op: 'link', token, link });
-  }
-  tgStats(userId: number) {
-    return this.op<BadgeStats>({ op: 'stats', userId });
-  }
-}
+const userId = (x: unknown): x is number => typeof x === 'number' && Number.isSafeInteger(x) && x > 0;
 
 /** Сообщение после покупки набора: его значок, имя и стикеры «сразу» / «за матчи» — по каталогу, не одним текстом на всех. */
 export function boughtText(lang: Lang, item: ShopItemId): string {
   const set = STICKER_LIST.filter((s) => s.set === item);
   const emoji = isSkin(item) ? SKIN_BADGE_EMOJI[item] : '🎬';
   return fmt(DICTS[lang].shop.botBought, { emoji, name: DICTS[lang].shop.items[item].title, now: set.filter((s) => s.now).length, later: set.filter((s) => !s.now).length });
-}
-
-const userId = (x: unknown): x is number => typeof x === 'number' && Number.isSafeInteger(x) && x > 0;
-const strs = (x: unknown, max: number, re: RegExp): x is string[] => Array.isArray(x) && x.length <= max && x.every((s) => typeof s === 'string' && re.test(s));
-
-function parseUser(x: unknown): ShopUser | null {
-  const u = x as Partial<ShopUser> | null;
-  if (!u || !userId(u.userId) || (u.lang !== 'ru' && u.lang !== 'en') || typeof u.name !== 'string' || u.name.length > 32) return null;
-  if (!strs(u.items, 120, ITEM) || !Array.isArray(u.issued) || u.issued.length > 120 || !u.issued.every((x) => isStickerId(x) || (typeof x === 'string' && (MY_ISSUED.test(x) || Object.hasOwn(RETIRED_STICKERS, x) || isLookIssued(x))))) return null;
-  if (u.pack !== null && !(typeof u.pack === 'string' && PACK.test(u.pack))) return null;
-  // свои стикеры: старый бот их не присылает — оставляем как есть (undefined), новый — проверяем каждый
-  const my = u.my === undefined ? undefined : Array.isArray(u.my) && u.my.length <= MY_MAX && u.my.every(isMySticker) && new Set(u.my.map((m) => m.slot)).size === u.my.length ? u.my.map((m) => ({ ...m, text: [...m.text] })) : null;
-  if (my === null) return null;
-  return { userId: u.userId, lang: u.lang, name: u.name, items: [...u.items], pack: u.pack, issued: [...u.issued], ...(my ? { my } : {}) };
-}
-
-/** /internal/shop на игровом сервере: операция учёта от сервера бота. Маршрут внутренний, но вход всё равно проверяем. */
-export async function shopLedgerOp(store: ShopLedger, raw: unknown): Promise<{ status: number; body: unknown }> {
-  const b = raw as { op?: unknown; item?: unknown; userId?: unknown; user?: unknown; payment?: unknown; charge?: unknown; token?: unknown; link?: unknown } | null;
-  const bad = { status: 400, body: { error: 'bad_request' } };
-  if (b?.op === 'get') return userId(b.userId) ? { status: 200, body: { result: await store.shopUser(b.userId) } } : bad;
-  if (b?.op === 'save') {
-    const u = parseUser(b.user);
-    if (!u) return bad;
-    await store.saveShopUser(u);
-    return { status: 200, body: { result: null } };
-  }
-  if (b?.op === 'pay') {
-    const p = b.payment as Partial<ShopPayment> | null;
-    if (!p || typeof p.charge !== 'string' || !CHARGE.test(p.charge) || !userId(p.userId) || !buyItem(p.item) || !Number.isInteger(p.stars) || p.stars! < (p.charge.startsWith('gift:') ? 0 : 1)) return bad;
-    return { status: 200, body: { result: await store.saveShopPayment({ charge: p.charge, userId: p.userId, item: p.item!, stars: p.stars!, refunded: false }) } };
-  }
-  if (b?.op === 'link') {
-    const l = b.link as Partial<TgLink> | null;
-    if (typeof b.token !== 'string' || !TOKEN.test(b.token) || !l || !userId(l.tgUser) || typeof l.name !== 'string' || l.name.length > 32 || (l.lang !== 'ru' && l.lang !== 'en')) return bad;
-    return { status: 200, body: { result: await store.linkGame(b.token, { tgUser: l.tgUser, name: packName(l.name), lang: l.lang }) } };
-  }
-  if (b?.op === 'with') return typeof b.item === 'string' && ITEM.test(b.item) && store.shopUsersWith ? { status: 200, body: { result: await store.shopUsersWith(b.item) } } : bad;
-  if (b?.op === 'stats') return userId(b.userId) && store.tgStats ? { status: 200, body: { result: await store.tgStats(b.userId) } } : bad;
-  if (b?.op === 'refund') return typeof b.charge === 'string' && CHARGE.test(b.charge) ? { status: 200, body: { result: await store.refundShopPayment(b.charge) } } : bad;
-  return bad;
 }
 
 /**
@@ -372,7 +290,7 @@ export interface ShopDeps {
   site?: string;
   /** Канал игры для проверки подписки (getChatMember; бот должен быть админом канала): «@имя». */
   channelId?: string;
-  /** Нарисовать свой стикер (WEBM): игровой сервер — у себя, сервер бота — по туннелю (/internal/sticker). */
+  /** Нарисовать свой стикер (WEBM): игровой сервер (sticker-render.ts). */
   drawMy?: (look: StickerJob) => Promise<Buffer>;
   /**
    * Аренда сверки по расписанию (store.ts › lease): синий и зелёный живут вместе при выкладке — сверяет один.
@@ -424,6 +342,11 @@ export class Shop {
 
   constructor(private readonly d: ShopDeps) {
     this.sleep = d.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+  }
+
+  /** Учёт игрового сервера (server.ts): с ним смена облика и связь с Telegram сразу видны в лобби. */
+  useLedger(ledger: ShopLedger): void {
+    this.d.ledger = ledger;
   }
 
   /** Маршрут /tg/shop… с проверенным initData. */

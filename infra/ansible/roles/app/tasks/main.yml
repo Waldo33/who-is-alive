@@ -37,11 +37,11 @@
   notify: настройка игры поменялась
   loop: [blue, green]
 
-- name: Ключ бота — только там, где живёт бот (infra/game/bot-home; кладёт его setup.sh из GitHub Secrets)
+- name: Ключ бота — только у игрового сервера в Европе (кладёт его setup.sh из GitHub Secrets)
   ansible.builtin.file:
     path: /etc/massovka/bot.env
     state: absent
-  when: "('game' in group_names and bot_home | default('infra') == 'infra') or ('infra' in group_names and bot_home | default('infra') == 'eu')"
+  when: "'infra' in group_names"
   # ключ убрали — экземпляр с ботом надо сменить на экземпляр без него (setup.sh, синий/зелёный)
   notify: настройка игры поменялась
 
