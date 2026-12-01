@@ -1,6 +1,6 @@
 import * as Phaser from 'phaser';
 import { PAL } from '@kto/assets';
-import { getAudio } from '../game/audio';
+import { getAudio } from './sound/audio';
 import { HryScene, H, W } from './scene';
 import type { HryInit } from './scene';
 
@@ -21,7 +21,7 @@ async function loadPixelFont(family: string): Promise<void> {
 
 /**
  * Запуск «Хрюны»: тот же холст, что у Массовки (180×320, только целый масштаб, без сглаживания).
- * Используется страницей /hryuna и автономным HTML-билдом.
+ * Используется сайтом hryuna.benobody.app и однофайловым превью (src/main.ts).
  */
 export async function mountHryuna(el: HTMLElement, init: HryInit): Promise<() => void> {
   el.style.cssText = `position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:${PAL.ink};touch-action:none;overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)`;
@@ -57,10 +57,7 @@ export async function mountHryuna(el: HTMLElement, init: HryInit): Promise<() =>
     document.removeEventListener('gesturestart', stop);
     document.removeEventListener('dblclick', stop);
     game.destroy(true);
-    // уходим со страницы Хрюны — её песня не должна звучать в Массовке
-    const a = getAudio();
-    a.setMusic('off');
-    a.setCustomMusic(null);
+    getAudio().music(false);
   };
 }
 

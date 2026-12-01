@@ -1,4 +1,4 @@
-import type { Flavor, Song, SongApi, SongStep } from '../game/music';
+import type { Flavor, Song, SongApi, SongStep } from './sound/player';
 
 /**
  * Музыка «Хрюны»: деревенская полька-марш в ре мажоре — бас «умпа» (корень и аккорд на слабую долю),
@@ -82,6 +82,6 @@ const song: Song = {
 };
 
 export const HRY_MUSIC: { flavor: Flavor; song: Song } = {
-  flavor: { transpose: 0, bpm: 116, swing: 0, lead: 'square', bass: 'triangle', arp: false, echo: true },
+  flavor: { bpm: 116, echo: true },
   song,
 };

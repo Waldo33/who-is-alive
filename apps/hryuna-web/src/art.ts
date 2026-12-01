@@ -1,8 +1,8 @@
 import { PAL, PLAYER_COLORS } from '@kto/assets';
 import { B, GRASS, ROCK } from '@kto/hryuna-core';
 import type { BldKind, UnitKind } from '@kto/hryuna-core';
-import { canvas, ellipse, outlineOf, px } from '../game/pixels';
-import type { Ctx } from '../game/pixels';
+import { canvas, ellipse, outlineOf, px } from './pixels';
+import type { Ctx } from './pixels';
 
 /**
  * Пиксельный арт «Хрюны» кодом: свиньи, постройки, волки, земля и трюфели. Цвета — только PAL.

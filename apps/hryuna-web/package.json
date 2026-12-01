@@ -1,0 +1,25 @@
+{
+  "name": "@kto/hryuna-web",
+  "version": "0.1.0",
+  "private": true,
+  "license": "UNLICENSED",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "dev": "node scripts/build.mjs --serve",
+    "single": "node scripts/build.mjs --single",
+    "sheet": "node scripts/sheet.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "echo \"hryuna-web: проверка — матч в Playwright (docs/hryuna.md)\""
+  },
+  "dependencies": {
+    "@fontsource/press-start-2p": "5.3.0",
+    "@kto/assets": "workspace:*",
+    "@kto/hryuna-core": "workspace:*",
+    "phaser": "3.90.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "typescript": "5.9.3"
+  }
+}

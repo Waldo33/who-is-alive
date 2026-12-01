@@ -23,9 +23,9 @@ import {
   tileOf,
 } from '@kto/hryuna-core';
 import type { BldKind, Cmd, Ent, Game, GameEvent, HDict, MsgKey, TipId, Unit } from '@kto/hryuna-core';
-import { getAudio } from '../game/audio';
-import type { Sfx } from '../game/audio';
-import { registerFonts } from '../game/font';
+import { registerFonts } from './font';
+import { getAudio } from './sound/audio';
+import type { HSfx } from './sound/synth';
 import { HRY_MUSIC } from './music';
 import {
   BLD_KEY,
@@ -71,7 +71,7 @@ const Z_FX = 19000;
 const Z_UI = 30000;
 
 /** Сообщения, у которых есть свой звук (остальные — только текстом). */
-const MSG_SFX: Partial<Record<MsgKey, Sfx>> = {
+const MSG_SFX: Partial<Record<MsgKey, HSfx>> = {
   baseAttacked: 'hAlarm',
   harvAttacked: 'hAlarm',
   bldReady: 'hReady',
@@ -299,9 +299,9 @@ export class HryScene extends Phaser.Scene {
     this.centerOn(home.x * SCALE, home.y * SCALE);
     this.started = true;
     this.toast(this.d.ui.hint, 'info', 5000);
-    this.audio.setCustomMusic(HRY_MUSIC);
+    this.audio.setSong(HRY_MUSIC);
     this.audio.setIntensity(0);
-    this.audio.setMusic('play', 0, true);
+    this.audio.music(true);
     this.audio.play('hReady');
   }
 
@@ -309,8 +309,8 @@ export class HryScene extends Phaser.Scene {
     if (this.ended) return;
     this.ended = true;
     this.audio.setIntensity(0);
-    this.audio.setMusic('off');
-    this.audio.play(win ? 'wrap' : 'sad');
+    this.audio.music(false);
+    this.audio.play(win ? 'win' : 'lose');
     const g = this.add.graphics().setScrollFactor(0).setDepth(Z_UI + 10);
     g.fillStyle(Phaser.Display.Color.HexStringToColor(PAL.ink).color, 0.85).fillRect(10, 96, W - 20, 96);
     g.lineStyle(2, Phaser.Display.Color.HexStringToColor(win ? PAL.amber : PAL.red).color).strokeRect(10, 96, W - 20, 96);
@@ -1083,7 +1083,7 @@ export class HryScene extends Phaser.Scene {
     this.hudTime = this.tiny(W - 3, 3, '0:00', 'mist').setOrigin(1, 0);
     // звук и музыка: одна кнопка в шапке
     this.muteBtn = this.add
-      .image(W - 36, 1, ICON_KEY(this.audio.enabled || this.audio.musicEnabled ? 'sound' : 'mute'))
+      .image(W - 36, 1, ICON_KEY(this.audio.enabled ? 'sound' : 'mute'))
       .setOrigin(0)
       .setScale(0.75)
       .setScrollFactor(0)

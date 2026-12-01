@@ -8,7 +8,6 @@ import { Audio } from '../src/game/audio';
 import type { Sfx } from '../src/game/audio';
 import type { MusicMode } from '../src/game/music';
 import { loadTheme } from '../src/game/themes';
-import { HRY_MUSIC } from '../src/hryuna/music';
 
 const SR = 48000;
 const G = globalThis as unknown as { __out?: string; __err?: string; __only?: string };
@@ -21,7 +20,6 @@ const SFX: Sfx[] = [
   'leshyStep', 'leshyBreath', 'leshyStinger', 'leshyTake', 'leshyCall', 'snap', 'whisper', 'scream', 'fern',
   'bossAhem', 'bossStamp',
   'slotLever', 'slotSpin', 'slotStop', 'slotJackpot', 'slotCoins', 'slotTease', 'slotSkull', 'slotTick', 'slotBell',
-  'hShot', 'hBoom', 'hHit', 'hOink', 'hCrash', 'hBuild', 'hReady', 'hAlarm', 'hHowl', 'hTrain',
 ];
 
 // ── поддельные часы: Music планирует ноты по setInterval, в офлайне его крутим сами ──
@@ -170,18 +168,6 @@ void (async () => {
       }).then((x) => {
         out[key] = measure(x, Math.round((opts.from ?? 0) * SR), x.length - SR / 4);
       });
-    // «Хрюна»: своя песня режима (16 тактов ≈ 33 с — берём полный круг: тема и вариация)
-    for (const [k, I] of [['calm', 0], ['alert', 1], ['tense', 2]] as const) {
-      if (!want('music:hry:' + k)) continue;
-      const x = await render(36, {
-        setup: (a) => {
-          a.setCustomMusic(HRY_MUSIC);
-          a.setMusic('play', 0, true);
-          if (I) a.setIntensity(I);
-        },
-      });
-      out['music:hry:' + k] = measure(x, 2 * SR, x.length - SR / 4);
-    }
     for (let th = 0; th < THEME_COUNT; th++) {
       if (!want('music:' + th)) continue;
       // вступление (первые 2 с), спокойная часть, пик напряжения, изнанка

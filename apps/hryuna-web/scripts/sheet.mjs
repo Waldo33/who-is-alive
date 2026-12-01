@@ -1,4 +1,4 @@
-// Лист спрайтов «Хрюны» в PNG: pnpm --filter web hryuna-sheet out.png [масштаб]
+// Лист спрайтов «Хрюны» в PNG: pnpm --filter @kto/hryuna-web sheet out.png [масштаб]
 import { build } from 'esbuild';
 import { Buffer } from 'node:buffer';
 import { createRequire } from 'node:module';
@@ -8,7 +8,7 @@ const { chromium } = require('playwright');
 
 const out = process.argv[2] || 'hryuna-sheet.png';
 const scale = Number(process.argv[3] || 4);
-const js = (await build({ entryPoints: ['src/hryuna/sheet.ts'], bundle: true, write: false, format: 'iife' })).outputFiles[0].text;
+const js = (await build({ entryPoints: ['src/sheet.ts'], bundle: true, write: false, format: 'iife' })).outputFiles[0].text;
 const browser = await chromium.launch();
 const page = await browser.newPage();
 await page.setContent('<body style="margin:0"></body>');

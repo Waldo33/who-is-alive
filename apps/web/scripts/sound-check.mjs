@@ -21,16 +21,6 @@ const only = args.filter((a, i) => !a.startsWith('--') && (jsonAt < 0 || i !== j
  */
 const TARGETS = {
   'sfx:hitPlayer': [-32, -28, 'P1 ты выбил живого'],
-  'sfx:hAlarm': [-33, -29, 'P1 Хрюна: базу атакуют'],
-  'sfx:hReady': [-39, -34, 'P2 Хрюна: стройка готова'],
-  'sfx:hHowl': [-40, -34, 'P2 Хрюна: волк вышел'],
-  'sfx:hCrash': [-39, -34, 'P2 Хрюна: постройка рухнула'],
-  'sfx:hBuild': [-39, -34, 'P2 Хрюна: постройка встала'],
-  'sfx:hTrain': [-44, -38, 'Хрюна: отряд готов'],
-  'sfx:hShot': [-52, -44, 'P3 Хрюна: выстрел (бой идёт постоянно)'],
-  'sfx:hBoom': [-48, -40, 'P3 Хрюна: желудомёт'],
-  'sfx:hHit': [-52, -44, 'P3 Хрюна: удар'],
-  'sfx:hOink': [-48, -40, 'P3 Хрюна: поросёнок выбыл'],
   'sfx:slotJackpot': [-33, -29, 'P1 казино: джекпот'],
   'sfx:slotSkull': [-33, -29, 'P1 казино: череп'],
   'sfx:slotLever': [-39, -34, 'P2 казино: рычаг'],
@@ -79,9 +69,6 @@ for (let th = 0; th < 8; th++) {
   TARGETS[`music:${th}:twist`] = [-44, -36, 'изнанка ≤ −36'];
   TARGETS[`music:${th}:night`] = [-50, -38, 'глухая ночь: тише, но слышно'];
 }
-TARGETS['music:hry:calm'] = [-45, -39, 'Хрюна: музыка'];
-TARGETS['music:hry:alert'] = [-44, -38, 'Хрюна: базу бьют'];
-TARGETS['music:hry:tense'] = [-44, -37, 'Хрюна: Матёрый Волк в ярости'];
 TARGETS['music:accuse'] = [-42, -38, 'обвинение'];
 for (const k of ['hitPlayer', 'cut', 'knockedOut', 'hitBot', 'slotSkull']) TARGETS['kids:' + k] = [-36, -29, 'детский: P1'];
 for (const k of ['hitOther', 'whack']) TARGETS['kids:' + k] = [-42, -33, 'детский: P2'];
