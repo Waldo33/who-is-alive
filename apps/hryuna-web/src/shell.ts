@@ -24,9 +24,11 @@ async function loadPixelFont(family: string): Promise<void> {
  * Используется сайтом dunesty.benobody.app и однофайловым превью (src/main.ts).
  */
 export async function mountHryuna(el: HTMLElement, init: HryInit): Promise<() => void> {
-  el.style.cssText = `position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:${PAL.ink};touch-action:none;overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)`;
+  el.style.cssText = `position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:${PAL.ink};touch-action:none;overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;padding:max(env(safe-area-inset-top),var(--tg-top,0px)) 0 max(env(safe-area-inset-bottom),var(--tg-bottom,0px))`;
   const stage = document.createElement('div');
-  stage.style.cssText = 'position:absolute;inset:0;display:flex;align-items:center;justify-content:center';
+  // сверху и снизу — безопасные зоны: вырез экрана и кнопки Telegram во весь экран (--tg-top, tg.ts)
+  stage.style.cssText =
+    'position:absolute;left:0;right:0;top:max(env(safe-area-inset-top),var(--tg-top,0px));bottom:max(env(safe-area-inset-bottom),var(--tg-bottom,0px));display:flex;align-items:center;justify-content:center';
   el.appendChild(stage);
   await loadPixelFont(init.fontFamily);
   const game = new Phaser.Game({

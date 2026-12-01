@@ -176,7 +176,7 @@ export function mountLobby(el: HTMLElement, o: LobbyOptions): LobbyView {
 }
 
 const CSS = `
-.hry-lobby{justify-content:flex-start;gap:14px;padding-top:calc(64px + env(safe-area-inset-top));overflow-y:auto}
+.hry-lobby{justify-content:flex-start;gap:14px;padding-top:calc(64px + max(env(safe-area-inset-top),var(--tg-top,0px)));overflow-y:auto}
 .hry-bar.left{justify-content:flex-start}
 .hry-back{font:inherit;font-size:10px;min-height:44px;padding:0 12px;border:0;border-radius:0;background:#262b44;color:#ead4aa;box-shadow:0 0 0 2px #181425,0 3px 0 #181425;cursor:pointer}
 .hry-roomcode{display:flex;flex-direction:column;gap:6px;align-items:center}
@@ -205,7 +205,7 @@ const CSS = `
 .hry-res img{image-rendering:pixelated;width:24px}
 .hry-res small{margin-left:auto;font-size:7px;color:#8b9bb4}
 .hry-lobby .btn{width:min(280px,82vw)}
-@media (max-height:620px){.hry-lobby{gap:8px;padding-top:calc(56px + env(safe-area-inset-top))}.hry-roomcode b{font-size:20px}.hry-clans button{min-height:48px}}
+@media (max-height:620px){.hry-lobby{gap:8px;padding-top:calc(56px + max(env(safe-area-inset-top),var(--tg-top,0px)))}.hry-roomcode b{font-size:20px}.hry-clans button{min-height:48px}}
 `;
 let lobbyCss = false;
 function ensureLobbyCss(): void {
