@@ -255,7 +255,7 @@ export function mountMenu(el: HTMLElement, opts: MenuOptions): () => void {
 
 /** Стили главной Массовки (globals.css › .home, .btn, .link; topbar.ts › лист настроек) — своя копия. */
 const CSS = `
-.hry-home{--sat:env(safe-area-inset-top);--sab:env(safe-area-inset-bottom);position:fixed;inset:0;overflow:hidden;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px;
+.hry-home{--sat:max(env(safe-area-inset-top),var(--tg-top,0px));--sab:max(env(safe-area-inset-bottom),var(--tg-bottom,0px));position:fixed;inset:0;overflow:hidden;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px;
   padding:calc(24px + var(--sat)) 20px calc(24px + var(--sab));text-align:center;color:#ead4aa;font-family:'Press Start 2P',monospace;
   background:#181425 repeating-linear-gradient(0deg,#181425 0 6px,#3e2731 6px 7px);-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
 .hry-home h1{font-size:clamp(22px,7vw,40px);line-height:1.35;margin:0;color:#fee761;max-width:12ch;font-weight:normal;text-shadow:3px 3px 0 #be4a2f,6px 6px 0 #181425}
@@ -281,7 +281,7 @@ const CSS = `
 .hry-sheet{position:fixed;inset:0;z-index:60;background:rgba(24,20,37,.86);display:flex;align-items:flex-end;justify-content:center;font-family:'Press Start 2P',monospace;touch-action:manipulation}
 .hry-sheet[hidden]{display:none}
 .hry-sheet-box{width:100%;max-width:440px;max-height:88dvh;overflow:auto;background:#262b44;color:#ead4aa;
-  box-shadow:0 0 0 2px #181425,0 0 0 4px #5a6988;padding:20px 16px calc(20px + env(safe-area-inset-bottom));margin:0 8px}
+  box-shadow:0 0 0 2px #181425,0 0 0 4px #5a6988;padding:20px 16px calc(20px + max(env(safe-area-inset-bottom),var(--tg-bottom,0px)));margin:0 8px}
 .hry-sheet h2{font-size:13px;color:#fee761;margin:0 0 18px;font-weight:normal}
 .hry-sheet h3{font-size:11px;color:#fee761;margin:0 0 12px;font-weight:normal}
 .hry-set{display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:10px;margin-bottom:14px}

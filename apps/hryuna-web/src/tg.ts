@@ -3,17 +3,28 @@ import { PAL } from '@kto/assets';
 /**
  * «Хрюна» внутри Telegram (бот Dunesty → Mini App). Вне Telegram всё здесь — пустые вызовы,
  * скрипт Telegram грузится только внутри него. Что даёт:
- *  - цвета шапки и фона как у игры, развернуть, не сворачивать свайпом вниз (свайпы — это игра);
+ *  - цвета шапки и фона как у игры, во весь экран (8.0) с отступом под кнопки Telegram, не сворачивать свайпом вниз;
  *  - параметр запуска: `r_КОД` — сразу в комнату (ссылка t.me/<бот>?startapp=r_КОД), `friends` — новая комната;
  *  - «Позвать друзей» — родным окном выбора чата (t.me/share/url) со ссылкой на бота t.me/<бот>?start=r_КОД:
  *    бот ответит кнопкой «Войти в комнату» (apps/hryuna-server/src/bot.ts).
  */
+interface Insets {
+  top: number;
+  bottom: number;
+}
+
 interface TgWebApp {
   initData: string;
   initDataUnsafe: { start_param?: string };
+  platform: string;
+  safeAreaInset?: Insets;
+  contentSafeAreaInset?: Insets;
   isVersionAtLeast(v: string): boolean;
   ready(): void;
   expand(): void;
+  requestFullscreen?(): void;
+  lockOrientation?(): void;
+  onEvent(e: string, cb: () => void): void;
   disableVerticalSwipes?(): void;
   setHeaderColor(c: string): void;
   setBackgroundColor(c: string): void;
@@ -50,6 +61,14 @@ export function bootTelegram(): Promise<TgWebApp | null> {
         w.setHeaderColor(PAL.ink);
         w.setBackgroundColor(PAL.ink);
         if (w.isVersionAtLeast('7.7')) w.disableVerticalSwipes?.();
+        // на телефоне — во весь экран (Bot API 8.0) и только вертикально; кнопки Telegram сверху — поверх игры,
+        // поэтому отступ сверху — его безопасная зона (--tg-top), а не только выреза экрана
+        if (w.isVersionAtLeast('8.0') && /^(ios|android)/.test(w.platform)) {
+          w.requestFullscreen?.();
+          w.lockOrientation?.();
+        }
+        insets();
+        for (const e of ['safeAreaChanged', 'contentSafeAreaChanged', 'fullscreenChanged', 'viewportChanged']) w.onEvent(e, insets);
       } catch {
         /* старый Telegram — как есть */
       }
@@ -64,6 +83,19 @@ export function bootTelegram(): Promise<TgWebApp | null> {
     setTimeout(() => resolve(app), 3000);
   });
   return booting;
+}
+
+/** Безопасная зона Telegram (во весь экран сверху — его кнопки) → CSS --tg-top / --tg-bottom. */
+function insets(): void {
+  const a = app;
+  if (!a) return;
+  const s = a.safeAreaInset ?? { top: 0, bottom: 0 };
+  const c = a.contentSafeAreaInset ?? { top: 0, bottom: 0 };
+  const st = document.documentElement.style;
+  st.setProperty('--tg-top', `${(s.top || 0) + (c.top || 0)}px`);
+  st.setProperty('--tg-bottom', `${(s.bottom || 0) + (c.bottom || 0)}px`);
+  // Phaser подстраивает холст по resize окна
+  window.dispatchEvent(new Event('resize'));
 }
 
 /** Параметр запуска: из SDK или из адреса (tgWebAppStartParam — известен ещё до загрузки SDK). */
