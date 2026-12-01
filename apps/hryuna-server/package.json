@@ -7,15 +7,18 @@
   "scripts": {
     "dev": "tsx watch src/main.ts",
     "start": "node dist/hryuna-server.mjs",
-    "build": "esbuild src/main.ts --bundle --platform=node --target=node22 --format=esm --sourcemap --outfile=dist/hryuna-server.mjs",
+    "build": "esbuild src/main.ts --bundle --platform=node --target=node22 --format=esm --sourcemap --outfile=dist/hryuna-server.mjs --banner:js=\"import { createRequire } from 'module'; const require = createRequire(import.meta.url);\"",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
   "dependencies": {
-    "@kto/hryuna-core": "workspace:*"
+    "@kto/hryuna-core": "workspace:*",
+    "ws": "8.23.0",
+    "zod": "3.25.76"
   },
   "devDependencies": {
     "@types/node": "22.20.5",
+    "@types/ws": "8.18.2",
     "esbuild": "0.28.2",
     "tsx": "4.23.15",
     "typescript": "5.9.3",

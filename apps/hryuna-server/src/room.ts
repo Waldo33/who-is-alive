@@ -1,0 +1,261 @@
+import { randomBytes, randomInt } from 'node:crypto';
+import { advance, HRY_DICTS, newGame, TPS, viewer } from '@kto/hryuna-core';
+import type { Cmd, Game, PlayerSpec, Viewer } from '@kto/hryuna-core';
+import type { LobbySeat, ServerMsg } from './proto';
+
+/**
+ * Комната и матч «Хрюны» на сервере. Матч считает сервер (20 шагов в секунду), телефону — кадр его поля
+ * зрения 10 раз в секунду (packages/hryuna-core › view.ts). Ушёл игрок — 15 секунд место ждёт его, потом
+ * поросятами командует бот; вернулся по ключу места — снова сам, кадр полный.
+ * Матч дешёвый (~0,15 мс на шаг, docs/hryuna.md), поэтому считается в главном потоке: 3 матча — меньше 1% ядра.
+ */
+
+export interface Conn {
+  send(m: ServerMsg): void;
+  close(): void;
+}
+
+interface Seat {
+  key: string;
+  nick: string;
+  clan: number;
+  conn: Conn | null;
+  /** Когда пропала связь (мс), 0 — на связи. */
+  lostAt: number;
+}
+
+export const SEATS = 4;
+/** Сколько ждать вернувшегося, прежде чем отдать его поросят боту. */
+export const GRACE_MS = 15_000;
+/** Пустая комната (никого на связи) живёт столько. */
+export const IDLE_MS = 5 * 60_000;
+/** Команд от одного игрока за шаг — не больше (больше пальцами не нажать). */
+const CMDS_PER_TICK = 8;
+
+const CODE_ABC = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+
+export class Room {
+  readonly seats: Seat[] = [];
+  host = 0;
+  G: Game | null = null;
+  /** Место в комнате → номер игрока в матче. */
+  private slotOf = new Map<number, number>();
+  private viewers: Viewer[] = [];
+  private queue: [number, Cmd][] = [];
+  private perTick = new Map<number, number>();
+  emptySince = 0;
+
+  constructor(
+    readonly code: string,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  get humans(): number {
+    return this.seats.length;
+  }
+
+  get online(): number {
+    return this.seats.filter((s) => s.conn).length;
+  }
+
+  /** Войти или вернуться. Вернёт номер места или код ошибки. */
+  join(conn: Conn, nick: string, clan: number, key?: string): number | 'full' | 'started' {
+    let i = key ? this.seats.findIndex((s) => s.key === key) : -1;
+    if (i >= 0) {
+      const s = this.seats[i];
+      s.conn?.close();
+      s.conn = conn;
+      s.lostAt = 0;
+    } else {
+      if (this.G && !this.G.over) return 'started';
+      if (this.seats.length >= SEATS) return 'full';
+      this.seats.push({ key: randomBytes(12).toString('hex'), nick, clan, conn, lostAt: 0 });
+      i = this.seats.length - 1;
+    }
+    this.emptySince = 0;
+    conn.send({ t: 'seat', code: this.code, seat: this.seats[i].key });
+    const slot = this.slotOf.get(i);
+    if (this.G && slot !== undefined) {
+      // вернулся в идущий матч: снова сам, кадр — полный
+      this.G.players[slot].bot = false;
+      this.viewers[slot].reset();
+      conn.send(this.startMsg(slot));
+    }
+    this.lobby();
+    return i;
+  }
+
+  /** Связь пропала: место держим, матч идёт. */
+  drop(conn: Conn): void {
+    const i = this.seats.findIndex((s) => s.conn === conn);
+    if (i < 0) return;
+    const s = this.seats[i];
+    s.conn = null;
+    s.lostAt = this.now();
+    if (!this.G || this.G.over) {
+      // в лобби ушедший освобождает место
+      this.seats.splice(i, 1);
+      if (this.host >= this.seats.length) this.host = 0;
+    }
+    if (!this.online) this.emptySince = this.now();
+    this.lobby();
+  }
+
+  seatOf(conn: Conn): number {
+    return this.seats.findIndex((s) => s.conn === conn);
+  }
+
+  /** Начать матч: может хозяин комнаты, пустые места — боты. */
+  start(conn: Conn): string | null {
+    const i = this.seatOf(conn);
+    if (i !== this.host) return 'not_host';
+    if (this.G && !this.G.over) return 'started';
+    const order = [0, 1, 2, 3];
+    for (let k = order.length - 1; k > 0; k--) {
+      const j = randomInt(k + 1);
+      [order[k], order[j]] = [order[j], order[k]];
+    }
+    // order[slot] = место в комнате (≥ людей — бот)
+    const used = new Set(this.seats.map((s) => s.clan));
+    const free = [0, 1, 2, 3].filter((c) => !used.has(c));
+    const players: PlayerSpec[] = order.map((seat, slot) => {
+      const s = this.seats[seat];
+      if (s) return { id: 'p' + seat, nick: s.nick, clan: s.clan };
+      const clan = free.shift() ?? slot;
+      return { id: 'b' + slot, nick: HRY_DICTS.ru.clans[clan].name, clan, bot: true };
+    });
+    this.slotOf = new Map();
+    order.forEach((seat, slot) => {
+      if (seat < this.seats.length) this.slotOf.set(seat, slot);
+    });
+    this.G = newGame(randomInt(2 ** 31), players);
+    const G = this.G;
+    this.viewers = G.players.map((p) => viewer(G, p.slot));
+    this.queue = [];
+    for (const [seat, slot] of this.slotOf) {
+      const s = this.seats[seat];
+      if (!s.conn) G.players[slot].bot = true;
+      s.conn?.send(this.startMsg(slot));
+    }
+    return null;
+  }
+
+  private startMsg(slot: number): ServerMsg {
+    const G = this.G!;
+    return { t: 'start', seed: G.cfg.seed, players: G.cfg.players, settings: G.cfg.settings, slot };
+  }
+
+  cmd(conn: Conn, c: Cmd): void {
+    const i = this.seatOf(conn);
+    const slot = this.slotOf.get(i);
+    if (!this.G || slot === undefined) return;
+    const n = this.perTick.get(slot) ?? 0;
+    if (n >= CMDS_PER_TICK) return;
+    this.perTick.set(slot, n + 1);
+    this.queue.push([slot, c]);
+  }
+
+  /** Один шаг матча; через шаг — кадры игрокам на связи. */
+  tick(): void {
+    const G = this.G;
+    if (!G || G.over) return;
+    const t = this.now();
+    for (const [seat, slot] of this.slotOf) {
+      const s = this.seats[seat];
+      if (!s.conn && s.lostAt && t - s.lostAt > GRACE_MS) G.players[slot].bot = true;
+    }
+    const cmds = this.queue;
+    this.queue = [];
+    this.perTick.clear();
+    advance(G, cmds);
+    for (const v of this.viewers) v.collect(G.events);
+    G.events.length = 0;
+    if (G.tick % 2 === 0 || G.over) this.frames();
+  }
+
+  private frames(): void {
+    for (const [seat, slot] of this.slotOf) {
+      const s = this.seats[seat];
+      const f = this.viewers[slot].frame();
+      s.conn?.send({ t: 'f', ...f });
+    }
+  }
+
+  private lobby(): void {
+    const seats: LobbySeat[] = this.seats.map((s) => ({ nick: s.nick, clan: s.clan, bot: false, online: !!s.conn }));
+    this.seats.forEach((s, i) => s.conn?.send({ t: 'lobby', code: this.code, you: i, host: this.host, seats }));
+  }
+}
+
+/** Все комнаты процесса: коды, лимит людей, часы матчей. */
+export class Rooms {
+  readonly rooms = new Map<string, Room>();
+  private timer: ReturnType<typeof setInterval> | null = null;
+  private next = 0;
+  /** Самый долгий шаг за минуту (мс) — для метрик и тревоги. */
+  slowest = 0;
+
+  constructor(
+    readonly maxPlayers: number,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  /** Людей на сервере: все занятые места (и ждущие вернувшегося). */
+  get players(): number {
+    let n = 0;
+    for (const r of this.rooms.values()) n += r.humans;
+    return n;
+  }
+
+  get(code: string): Room | undefined {
+    return this.rooms.get(code);
+  }
+
+  create(): Room | null {
+    if (this.players >= this.maxPlayers) return null;
+    for (let k = 0; k < 50; k++) {
+      let code = '';
+      for (let i = 0; i < 4; i++) code += CODE_ABC[randomInt(CODE_ABC.length)];
+      if (this.rooms.has(code)) continue;
+      const r = new Room(code, this.now);
+      this.rooms.set(code, r);
+      return r;
+    }
+    return null;
+  }
+
+  /** Все матчи на шаг; пустые комнаты — вон. */
+  tickAll(): void {
+    const t = this.now();
+    for (const [code, r] of this.rooms) {
+      if (!r.humans || (r.emptySince && t - r.emptySince > IDLE_MS)) {
+        this.rooms.delete(code);
+        continue;
+      }
+      const t0 = performance.now();
+      r.tick();
+      this.slowest = Math.max(this.slowest, performance.now() - t0);
+    }
+  }
+
+  /** Часы: 20 шагов в секунду по настоящему времени, без догонялок после паузы процесса. */
+  run(): void {
+    if (this.timer) return;
+    const dt = 1000 / TPS;
+    this.next = performance.now();
+    this.timer = setInterval(() => {
+      const now = performance.now();
+      if (now - this.next > 1000) this.next = now;
+      let n = 0;
+      while (this.next <= now && n++ < 4) {
+        this.tickAll();
+        this.next += dt;
+      }
+    }, dt / 2);
+  }
+
+  stop(): void {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+  }
+}
