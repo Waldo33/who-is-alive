@@ -1,0 +1,61 @@
+# Разбор жалобы игрока «не пришла награда»: только чтение учёта гардероба и счётчиков одного игрока Telegram.
+# Запуск: Actions → shop-player → Run workflow → Telegram id игрока. Лог публичный: id прячется (::add-mask::),
+# печатаются только счётчики и отметки наград (без имени, пака и покупок за звёзды), всё — через infra/redact.py.
+name: shop-player
+
+on:
+  workflow_dispatch:
+    inputs:
+      who:
+        description: 'Telegram id игрока (только цифры)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  look:
+    runs-on: ubuntu-latest
+    # секреты прода — только в окружении production, а оно пускает только ветку main (docs/security.md)
+    environment: production
+    timeout-minutes: 5
+    env:
+      TWC_TOKEN: ${{ secrets.TWC_TOKEN }}
+      SSH_OPTS: -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=20 -o LogLevel=ERROR
+      FIND_ONLY: '1'
+    defaults:
+      run:
+        # весь вывод — через фильтр личных данных: логи публичного репозитория видит любой (docs/security.md)
+        shell: bash infra/redacted.sh {0}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Проверить ввод
+        run: |
+          WHO=$(jq -r '.inputs.who // ""' "$GITHUB_EVENT_PATH")  # не через env: env шага печатается в лог открыто
+          [ -z "$WHO" ] || echo "::add-mask::$WHO"
+          echo "$WHO" | grep -Eq '^[0-9]{1,16}$' || { echo "::error::нужен Telegram id игрока — только цифры"; exit 1; }
+      - run: python3 -m venv /tmp/py && /tmp/py/bin/pip install -q cryptography
+      - id: game
+        env: { SERVER_NAME: massovka-eu }
+        run: /tmp/py/bin/python infra/game/provision.py
+      - name: Счётчики и отметки наград (только чтение)
+        env:
+          IP: ${{ steps.game.outputs.ip }}
+        run: |
+          WHO=$(jq -r '.inputs.who // ""' "$GITHUB_EVENT_PATH")
+          ssh $SSH_OPTS root@$IP "WHO='$WHO' bash -s" <<'SH'
+          q() { sudo -u postgres psql massovka -P pager=off -v who="$WHO" "$@"; }
+          echo "── tg_stats"
+          q -c "select matches, wins, rooms, last_win, updated_at from tg_stats where tg_user = :who"
+          echo "── связки (сколько игровых аккаунтов, последний вход)"
+          q -c "select count(*) links, max(updated_at) last_link from tg_links where tg_user = :who"
+          echo "── отметки учёта: наборы, лимит дня, награды (st:/wt:/em:/lad:), без покупок за звёзды"
+          q -At -c "select unnest(items) from shop_users where user_id = :who" \
+            | grep -Ev '^(stx|tgp|gift:)' | grep -E '^(starter|drip|played|games:|day:|remind:|wtq|kotBanan|extinguisher|capybara|goose|beaver|snowman|st:|wt:|em:|lad:|off:)' | sort | uniq -c | sort -k2
+          echo "── выданные в пак (issued)"
+          q -At -c "select unnest(issued) from shop_users where user_id = :who" | sort | paste -sd' '
+          q -c "select updated_at from shop_users where user_id = :who"
+          echo "── журнал выдачи за 2 суток (без id)"
+          journalctl -u 'massovka-game@*' --since -48h --no-pager -o cat | grep -E '"shop_(earned|earn|career)"' | tail -20 | cut -c1-300
+          SH
