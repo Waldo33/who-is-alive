@@ -2,7 +2,7 @@ import { mountMenu, pickLang } from './menu';
 import { hryInitFromUrl, mountHryuna } from './shell';
 
 /**
- * Точка входа клиента «Хрюны»: и сайт (hryuna.benobody.app), и однофайловое превью.
+ * Точка входа клиента «Хрюны»: и сайт (dunesty.benobody.app), и однофайловое превью.
  * Главное меню → «Играть» → выбор клана и матч → «Меню» в итогах — обратно.
  */
 const el = document.getElementById('app')!;

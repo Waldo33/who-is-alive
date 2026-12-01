@@ -3,7 +3,7 @@ import type { Server } from 'node:http';
 
 /**
  * Игровой сервер «Хрюны» — отдельный процесс и отдельная служба, с Массовкой (apps/server) не делит
- * ничего, кроме машины. Слушает только 127.0.0.1: снаружи к нему ведёт Caddy (hryuna.benobody.app).
+ * ничего, кроме машины. Слушает только 127.0.0.1: снаружи к нему ведёт Caddy (dunesty.benobody.app).
  * Пока заготовка: проверка жизни. Дальше — комнаты, матч на сервере и туман (docs/hryuna.md › План).
  */
 export const VERSION = process.env.HRY_VERSION ?? 'dev';

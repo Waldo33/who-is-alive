@@ -21,7 +21,7 @@ async function loadPixelFont(family: string): Promise<void> {
 
 /**
  * Запуск «Хрюны»: тот же холст, что у Массовки (180×320, только целый масштаб, без сглаживания).
- * Используется сайтом hryuna.benobody.app и однофайловым превью (src/main.ts).
+ * Используется сайтом dunesty.benobody.app и однофайловым превью (src/main.ts).
  */
 export async function mountHryuna(el: HTMLElement, init: HryInit): Promise<() => void> {
   el.style.cssText = `position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:${PAL.ink};touch-action:none;overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)`;

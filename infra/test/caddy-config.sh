@@ -44,7 +44,7 @@ for mode in legacy colors web eu relay; do
   # папка отдельных сайтов подключена; в режиме web — с блоком Хрюны, остальные — пустая папка
   grep -q "^import $t/caddy/sites/\*.caddy$" "$t/caddy/Caddyfile" || { echo "$mode: нет import sites"; exit 1; }
   rm -f "$t/caddy/sites/"*.caddy
-  [ "$mode" = web ] && HRY_HOST=hryuna.benobody.app HRY_ROOT="$t/hry" bash "$here/infra/hryuna/caddy-site.sh" > "$t/caddy/sites/hryuna.caddy"
+  [ "$mode" = web ] && HRY_HOST=dunesty.benobody.app HRY_ROOT="$t/hry" bash "$here/infra/hryuna/caddy-site.sh" > "$t/caddy/sites/hryuna.caddy"
   [ -x "$CADDY_BIN" ] && "$CADDY_BIN" validate --config "$t/caddy/Caddyfile" --adapter caddyfile >/dev/null 2>&1 \
     || { [ -x "$CADDY_BIN" ] && { echo "$mode: конфиг с папкой sites не прошёл проверку"; "$CADDY_BIN" validate --config "$t/caddy/Caddyfile" --adapter caddyfile; exit 1; }; true; }
   [ -x "$CADDY_BIN" ] && echo "$mode: конфиг прошёл caddy validate" || echo "$mode: конфиг собран"

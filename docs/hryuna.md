@@ -28,7 +28,7 @@ RTS на 2–4 игрока «битва за трюфели» из протот
 `/etc/caddy/sites/hryuna.caddy` (`infra/hryuna/caddy-site.sh`). Основной Caddyfile Массовки
 (`infra/game/caddy.sh`) только подключает папку: `import /etc/caddy/sites/*.caddy`. Вынести Хрюну на другую
 машину — поменять `SERVER_NAME` в workflow и DNS, Массовку не трогать. Страница — `no-cache`, `app-<хеш>.js` —
-навсегда. Проверка после выкладки смотрит, куда ведёт DNS `hryuna.benobody.app` (запись `*.benobody.app`):
+навсегда. Проверка после выкладки смотрит, куда ведёт DNS `dunesty.benobody.app` (запись `*.benobody.app`):
 не на этот сервер — предупреждение в итоге запуска, сертификат Caddy тогда не получит.
 
 Сервер (этап 1, план): Caddy поведёт `/ws` и `/v1` к службе `hryuna@blue/green` с лимитами памяти и CPU

@@ -8,7 +8,7 @@ set -euo pipefail
 D=/tmp/deploy-hryuna
 : "${SHA:?}"
 . /etc/massovka/hosts.env
-HRY_HOST=${HRY_HOST:-hryuna.$SITE_HOST}
+HRY_HOST=${HRY_HOST:-dunesty.$SITE_HOST}
 BASE=/opt/hryuna/web
 case "$SHA" in *[!0-9a-f]*) echo "::error::версия не похожа на SHA"; exit 1 ;; esac
 

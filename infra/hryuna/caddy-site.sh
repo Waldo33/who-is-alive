@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Блок Caddy для «Хрюны»: статический клиент на hryuna.<сайт>. Печатает конфиг в stdout.
-#   HRY_HOST=hryuna.benobody.app HRY_ROOT=/opt/hryuna/web/current bash infra/hryuna/caddy-site.sh
+#   HRY_HOST=dunesty.benobody.app HRY_ROOT=/opt/hryuna/web/current bash infra/hryuna/caddy-site.sh
 # Отдельный файл /etc/caddy/sites/hryuna.caddy: основной Caddyfile (infra/game/caddy.sh) только подключает
 # папку sites — Хрюну можно вынести на другую машину, не трогая конфиг Массовки (docs/hryuna.md).
 set -euo pipefail

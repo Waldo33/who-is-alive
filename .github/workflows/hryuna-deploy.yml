@@ -1,4 +1,4 @@
-# «Хрюна» (docs/hryuna.md): статический клиент на hryuna.benobody.app. Отдельно от выкладок Массовки:
+# «Хрюна» (docs/hryuna.md): статический клиент на dunesty.benobody.app. Отдельно от выкладок Массовки:
 # своя папка /opt/hryuna/web, свой блок Caddy (/etc/caddy/sites/hryuna.caddy) — вынести можно, не трогая их.
 # Сервер Хрюны (apps/hryuna-server) появится в выкладке с сетевой игрой (этап 1 плана).
 name: hryuna-deploy
@@ -41,7 +41,7 @@ jobs:
       # пока на той же машине, что Массовка (Нидерланды); переезд — другое имя здесь
       SERVER_NAME: massovka-eu
       SSH_OPTS: -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=20 -o ServerAliveInterval=15 -o LogLevel=ERROR
-      HOST: hryuna.benobody.app
+      HOST: dunesty.benobody.app
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
