@@ -62,7 +62,7 @@ function makeBot(opts: { result?: (method: string) => unknown; fail?: (method: s
 /** Чат поддержки по умолчанию (bot.ts › SUPPORT_CHAT). */
 const SUPPORT = '-5387784292';
 const ANYA = { id: 77, first_name: 'Аня @spam', language_code: 'ru' };
-/** Сервер засчитал игроку сыгранный матч (бесплатный пак — после матча и подписки на канал). */
+/** Сервер засчитал игроку сыгранный матч (бесплатный пак — после первого матча, любого). */
 const played = (bot: Bot, id = 77) => bot.shop.earn({ users: [{ tgUser: id, name: 'Аня @spam', lang: 'ru', stickers: [] }] });
 /** Стартовые стикеры бесплатного пака открываются по одному за матч: три матча — открыты все. */
 const openStarters = async (bot: Bot, id = 77) => {
@@ -1115,44 +1115,52 @@ describe('гардероб', () => {
     }
   });
 
-  it('бесплатный пак: нужен и сыгранный матч, и подписка на канал', async () => {
+  it('бесплатный пак: после первого матча, любого — подписка на канал не нужна, а даёт бонус +1 стикер', async () => {
     let status = 'left';
     const { bot, calls, store } = makeBot({ result: (m) => (m === 'getChatMember' ? { status } : undefined) });
-    // по ссылке без матча — «сыграй дубль» и кнопка «Играть», пака нет (даже с подпиской)
-    status = 'member';
+    // по ссылке без матча — «сыграй дубль» и кнопка «Играть», пака нет
     await hook(bot, { message: { chat: { id: 77, type: 'private' }, from: ANYA, text: '/start stickers' } });
     expect(await store.shopUser(77)).toBeNull();
     expect(JSON.stringify(calls.find((c) => c.method === 'sendMessage')!.body.reply_markup)).toContain('web_app');
     expect((await bot.handle('POST', '/shop/claim', {}, { initData: initData(ANYA) })).body).toMatchObject({ error: 'need_match' });
 
-    // первый матч без подписки — бот просит подписаться: кнопки канала и «Я подписался»
-    status = 'left';
+    // первый матч без подписки — сразу «Забрать стикерпак», без просьбы подписаться
     calls.length = 0;
     await played(bot);
-    expect(calls.find((c) => c.method === 'getChatMember')?.body).toEqual({ chat_id: '@benobody_app', user_id: 77 });
-    const ask = JSON.stringify(calls.find((c) => c.method === 'sendMessage')!.body.reply_markup);
-    expect(ask).toContain('https://t.me/benobody_app');
-    expect(ask).toContain('free:claim');
-    expect((await bot.handle('POST', '/shop/claim', {}, { initData: initData(ANYA) })).body).toMatchObject({ error: 'need_sub', channel: 'https://t.me/benobody_app' });
-    // «Я подписался», а подписки нет — всплывашка, пака нет
-    calls.length = 0;
-    await hook(bot, { callback_query: { id: 'cb', from: ANYA, data: 'free:claim' } });
-    expect(calls.find((c) => c.method === 'answerCallbackQuery')?.body.show_alert).toBe(true);
-    expect(calls.some((c) => c.method === 'createNewStickerSet')).toBe(false);
-    // подписался — пак; второй матч ничего не предлагает
-    status = 'member';
-    await hook(bot, { callback_query: { id: 'cb', from: ANYA, data: 'free:claim' } });
-    expect((await store.shopUser(77))?.issued).toHaveLength(2);
-    calls.length = 0;
-    await played(bot);
-    expect(calls.filter((c) => c.method === 'sendMessage')).toHaveLength(0);
-
-    // подписан заранее — после первого матча сразу «Забрать стикерпак»
-    calls.length = 0;
-    await played(bot, 88);
     const offer = calls.find((c) => c.method === 'sendMessage')!.body;
     expect(offer.text).toContain('Первый дубль снят');
     expect(JSON.stringify(offer.reply_markup)).toContain('free:claim');
+    expect(JSON.stringify(offer.reply_markup)).not.toContain('t.me/benobody_app');
+    // экран-замок старых вкладок не держит кнопку серой
+    const st = (await bot.handle('POST', '/shop', {}, { initData: initData(ANYA) })).body as { free?: { played: boolean; sub: boolean } };
+    expect(st.free).toMatchObject({ played: true, sub: true });
+
+    // «Забрать» без подписки — пак; следом — предложение бонуса за подписку
+    calls.length = 0;
+    await hook(bot, { callback_query: { id: 'cb', from: ANYA, data: 'free:claim' } });
+    expect((await store.shopUser(77))?.issued).toHaveLength(2);
+    const bonus = calls.filter((c) => c.method === 'sendMessage').map((c) => JSON.stringify(c.body));
+    expect(bonus.some((b) => b.includes('free:bonus') && b.includes('https://t.me/benobody_app'))).toBe(true);
+
+    // «Я подписался», а подписки нет — всплывашка, стикера нет
+    calls.length = 0;
+    await hook(bot, { callback_query: { id: 'cb', from: ANYA, data: 'free:bonus' } });
+    expect(calls.find((c) => c.method === 'answerCallbackQuery')?.body.show_alert).toBe(true);
+    expect((await store.shopUser(77))?.items).not.toContain('subbonus');
+    // подписался — +1 стартовый стикер вне очереди, один раз
+    status = 'member';
+    await hook(bot, { callback_query: { id: 'cb', from: ANYA, data: 'free:bonus' } });
+    const u = (await store.shopUser(77))!;
+    expect(u.items).toContain('subbonus');
+    expect(u.issued).toHaveLength(3);
+    await hook(bot, { callback_query: { id: 'cb', from: ANYA, data: 'free:bonus' } });
+    expect((await store.shopUser(77))?.issued).toHaveLength(3);
+
+    // подписан заранее — пак без предложения бонуса
+    calls.length = 0;
+    await played(bot, 88);
+    await hook(bot, { callback_query: { id: 'cb', from: { id: 88, first_name: 'Петя', language_code: 'ru' }, data: 'free:claim' } });
+    expect(calls.some((c) => c.method === 'sendMessage' && JSON.stringify(c.body).includes('free:bonus'))).toBe(false);
   });
 
   it('проверить подписку нельзя (бот не админ канала) — пак всё равно выдаём', async () => {

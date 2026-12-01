@@ -6,7 +6,7 @@ import type { Dict, Lang, PlanReward, PlanTask } from '@kto/game-core';
 import { track } from '@/lib/analytics';
 import { careerChip, planOf, planTaskText, rewardIcon, rewardKey, waitCount, waitKey, waitingKeys } from '@/lib/plan-view';
 import { CareerPic, Ladder, careerShot } from '@/ui/Career';
-import { haptic, shopState, shopTake } from '@/lib/telegram';
+import { haptic, openTelegram, shopClaim, shopState, shopTake } from '@/lib/telegram';
 import { getAudio } from '@/game/audio';
 import type { Sfx } from '@/game/audio';
 import type { ShopState } from '@/lib/telegram';
@@ -78,6 +78,8 @@ export function MatchHaul({ t, lang, before, color, onDone }: { t: Dict; lang: L
   const [shots, setShots] = useState<PlanReward[] | null>(null);
   const [shot, setShot] = useState(0);
   const [icons, setIcons] = useState<Record<string, string>>({});
+  /** Бесплатный стикерпак: null — не предлагали, 'busy' — бот рисует, ссылка — готов. */
+  const [pack, setPack] = useState<'busy' | string | null>(null);
   const done = useRef(false);
   const finish = (took: boolean) => {
     if (done.current) return;
@@ -93,7 +95,8 @@ export function MatchHaul({ t, lang, before, color, onDone }: { t: Dict; lang: L
       for (let i = 0; i < 2 && !off; i++) {
         const s = await shopState();
         if (off) return;
-        if (s && (haulRows(before, s).length || waitCount(s))) return setAfter(s);
+        // первый матч: ещё и бесплатный стикерпак (free.played — матч засчитан, пака нет)
+        if (s && (haulRows(before, s).length || waitCount(s) || s.free?.played)) return setAfter(s);
         if (i === 0) await sleep(2500);
       }
       if (!off) finish(false);
@@ -171,6 +174,23 @@ export function MatchHaul({ t, lang, before, color, onDone }: { t: Dict; lang: L
     reveal();
   };
 
+  // бесплатный стикерпак после первого матча (решение владельца 01.12.2026: любой матч, без подписки)
+  const claimPack = async () => {
+    if (pack === 'busy') return;
+    if (pack) return openTelegram(pack);
+    setPack('busy');
+    haptic('heavy');
+    sfx('click');
+    const r = await shopClaim();
+    track('haul_pack', { ok: !!r?.pack });
+    if (!r?.pack) {
+      setPack(null);
+      return setErr(h.failed);
+    }
+    setPack(r.pack);
+    reveal();
+  };
+
   // приз на экране: хлопушка «Снято!», фанфары и толчок
   const reveal = () => {
     thump();
@@ -186,6 +206,7 @@ export function MatchHaul({ t, lang, before, color, onDone }: { t: Dict; lang: L
   };
 
   if (!after) return <div className="haul" aria-busy="true" />;
+  const freePack = !!after.free?.played;
   const cur = shots?.[shot];
   const caption = (r: PlanReward) => (r.kind === 'sticker' ? (t.shop.stickers as Record<string, string[]>)[r.id]?.join(' ') ?? '' : '');
   const taskText = (x: PlanTask) => (x.id === 'slot' ? '' : planTaskText(t, lang, x));
@@ -232,6 +253,11 @@ export function MatchHaul({ t, lang, before, color, onDone }: { t: Dict; lang: L
       <div className="haul-fill" />
       <div className="haul-dock">
         {err && <p className="plan-note hot">{err}</p>}
+        {freePack && (
+          <button className={`btn tg${ready && !pack ? ' pulse' : ''}`} disabled={!ready || pack === 'busy'} onClick={() => void claimPack()}>
+            {pack === 'busy' ? t.shop.sending : pack ? t.shop.openPack : h.pack}
+          </button>
+        )}
         {waitN > 0 ? (
           <>
             <button className={`btn${ready ? ' pulse' : ''}`} disabled={!ready || busy} onClick={() => void take()}>

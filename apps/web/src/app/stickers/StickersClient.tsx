@@ -57,8 +57,6 @@ const themeName = (lang: Lang, id: string) => DICTS[lang].themes[THEME_RULES.fin
  * убирает и возвращает открытые, видит, за что откроются закрытые, и собирает свои стикеры в конструкторе
  * (фигурка, поза, цвет, надпись). Превью рисует тот же код, что файл для Telegram на сервере; пак правит бот.
  */
-/** Канал игры — если сервер бота старый и не прислал ссылку. */
-const CHANNEL = 'https://t.me/benobody_app';
 
 
 export default function StickersClient() {
@@ -613,10 +611,6 @@ export default function StickersClient() {
     track('stickers_lock', { step: 'match' });
     router.push('/?create=1');
   };
-  const toChannel = () => {
-    track('stickers_lock', { step: 'sub' });
-    openTelegram(free?.channel || CHANNEL);
-  };
   const toShop = (item: string) => {
     track('stickers_to_shop', { item });
     router.push(`/wardrobe?item=${encodeURIComponent(item)}`);
@@ -653,15 +647,6 @@ export default function StickersClient() {
                     {!free?.played && (
                       <button className="btn small" onClick={() => toPlay()}>
                         {b.stepPlay}
-                      </button>
-                    )}
-                  </li>
-                  <li className={free?.sub ? 'done' : ''}>
-                    <i>{free?.sub ? '✓' : '2'}</i>
-                    <span>{b.stepSub}</span>
-                    {!free?.sub && (
-                      <button className="btn small tg" onClick={() => toChannel()}>
-                        {b.stepSubBtn}
                       </button>
                     )}
                   </li>
@@ -751,7 +736,7 @@ export default function StickersClient() {
                 {fmt(b.buyFor, { item: t.items[buyItem].name })}
               </button>
             ) : tgOn && st && !hasPack ? (
-              <button className="btn small" onClick={() => void claim()} aria-disabled={busy || (!!free && !(free.played && free.sub))}>
+              <button className="btn small" onClick={() => void claim()} aria-disabled={busy || (!!free && !free.played)}>
                 {t.freeClaim}
               </button>
             ) : planTask ? (

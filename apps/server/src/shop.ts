@@ -24,7 +24,8 @@ const PREMIERE_ITEMS: Partial<Record<MilestoneId, ShopItemId>> = { snow: 'snow',
  *
  * Маршруты бота (https://api.<домен>/tg/...), тело — { initData } от Mini App (подпись проверяет бот):
  *   POST /shop        — что есть у игрока, ссылка на его пак; недовыданные стикеры досылаются;
- *   POST /shop/claim  — бесплатный пак с обычным актёром (после первого матча и подписки на канал);
+ *   POST /shop/claim  — бесплатный пак с обычным актёром (после первого матча, любого — и с ИИ-актёрами;
+ *                       подписка на канал с 01.12.2026 не условие, а бонус: +1 стикер, callback «free:bonus»);
  *   POST /shop/pack   — устарело (старые вкладки): просто состояние;
  *   POST /shop/buy    — { item } → ссылка на счёт в звёздах (WebApp.openInvoice);
  *   POST /shop/link   — { token } связать игрока игрового сервера (его токен) с этим пользователем Telegram:
@@ -106,6 +107,8 @@ export const WAIT_MS = DAY;
 const waitMark = (at: number, mark: string) => `wt:${at}:${mark}`;
 /** У игрока есть ждущие награды — по этой отметке их находит обход (напоминание, выдача через сутки). */
 const WAIT_FLAG = 'wtq';
+/** Отметка «бонус за подписку на канал взят» (+1 стартовый стикер, один раз). */
+const SUB_BONUS = 'subbonus';
 /** Напоминание о ждущих — не раньше, чем через час, и раз в сутки (`wtn:<сутки>`). */
 const WAIT_NUDGE_MS = 3600_000;
 /** Ждущие награды: когда открылись, настоящая отметка (`st:…`/`em:…`) и сама запись. */
@@ -396,7 +399,9 @@ export class Shop {
     const open = u ? openStickers(u.items) : [];
     const now = (this.d.now ?? Date.now)();
     // бесплатный пак ещё не забран — шаги для экрана-замка: сыгран ли матч, есть ли подписка на канал
-    const free = u?.items.includes('starter') ? undefined : { played: !!u?.items.includes('played'), sub: await this.subscribed(id), channel: this.d.channel };
+    // подписка с 01.12.2026 не условие (решение владельца: пак — после первого матча); `sub: true` — чтобы старые
+    // вкладки не держали кнопку «Забрать» серой
+    const free = u?.items.includes('starter') ? undefined : { played: !!u?.items.includes('played'), sub: true, channel: this.d.channel };
     return {
       items: (u?.items ?? []).filter((i) => i === 'starter' || i === 'pack' || buyItem(i)),
       pack: u?.pack ? `https://t.me/addstickers/${u.pack}` : null,
@@ -1004,13 +1009,12 @@ export class Shop {
   }
 
   /**
-   * После первого матча (писать можно, если игрок открывал бота): подписан — «Забрать стикерпак»,
-   * нет — сначала «Подписаться на канал» и «Я подписался».
+   * После первого матча (писать можно, если игрок открывал бота): «Забрать стикерпак» — без условий
+   * (подписка на канал с 01.12.2026 — бонус после пака, offerSubBonus).
    */
   private async offerFree(u: ShopUser): Promise<void> {
     const t = DICTS[u.lang].shop;
     try {
-      if (!(await this.subscribed(u.userId))) return await this.askSub(u.userId, u.lang);
       await this.d.api('sendMessage', { chat_id: u.userId, text: t.botFreeOffer, reply_markup: { inline_keyboard: [[{ text: t.botFreeClaim, callback_data: 'free:claim' }]] } });
     } catch (e) {
       this.d.log('warn', 'shop_notify', { err: String(e).slice(0, 200) });
@@ -1020,12 +1024,53 @@ export class Shop {
   /** Бесплатный пак с обычным актёром: из гардероба на главной или по внешней ссылке (/start stickers). */
   async claim(from: ShopInit['user']) {
     const u = await this.d.ledger.shopUser(from.id);
-    // бесплатный пак — за сыгранный матч (сервер видел игрока в матче, `played`) и подписку на канал
-    if (!u?.items.includes('starter')) {
-      const miss = !u?.items.includes('played') ? 'need_match' : !(await this.subscribed(from.id)) ? 'need_sub' : null;
-      if (miss) return { ...(await this.state(from.id, false)), error: miss, channel: this.d.channel };
+    // бесплатный пак — за сыгранный матч, любой (сервер видел игрока в матче, `played`); подписка — бонус
+    if (!u?.items.includes('starter') && !u?.items.includes('played')) return { ...(await this.state(from.id, false)), error: 'need_match', channel: this.d.channel };
+    const fresh = !!u && !u.items.includes('starter');
+    const st = await this.grant(from, fresh ? await this.freePack(u) : ['starter', 'pack', STARTER_DRIP], (l) => DICTS[l].shop.botFree);
+    // пак только что выдан — предложить бонус за подписку (если её нет и бонус ещё не брали)
+    if (fresh && st.pack) await this.offerSubBonus(from.id, langOf(from.language_code)).catch((e: unknown) => this.d.log('warn', 'shop_notify', errFields(e)));
+    return st;
+  }
+
+  /** Стартовый стикер, который отдаёт бонус за подписку: следующий по порядку выдачи «по одному за матч». */
+  private bonusSticker(items: readonly string[]): string | null {
+    return STICKER_LIST.find((s) => s.set === 'starter' && !s.now && s.earn === 'played' && !items.includes(`st:${s.id}`))?.id ?? null;
+  }
+
+  /** «Подпишись на канал — ещё +1 стикер»: кнопки канала и «Я подписался» (free:bonus). Подписан или брал — молчим. */
+  private async offerSubBonus(id: number, lang: Lang): Promise<void> {
+    if (!this.d.channelId) return;
+    const u = await this.d.ledger.shopUser(id);
+    if (!u || u.items.includes(SUB_BONUS) || !this.bonusSticker(u.items) || (await this.subscribedStrict(id))) return;
+    const t = DICTS[lang].shop;
+    await this.d.api('sendMessage', {
+      chat_id: id,
+      text: t.botSubBonus,
+      reply_markup: { inline_keyboard: [[{ text: t.botSubscribe, url: this.d.channel }], [{ text: t.botSubscribed, callback_data: 'free:bonus' }]] },
+    });
+  }
+
+  /** «Я подписался» под бонусом: подписка видна — стартовый стикер вне очереди, один раз (отметка SUB_BONUS). */
+  private async subBonus(from: ShopInit['user']): Promise<'ok' | 'no_sub' | 'had'> {
+    const id = from.id;
+    if (!(await this.subscribedStrict(id))) return 'no_sub';
+    let got: string | null = null;
+    const err = await this.edit(id, (u) => {
+      if (u.items.includes(SUB_BONUS) || !u.items.includes('starter')) return 'had';
+      u.items.push(SUB_BONUS);
+      got = this.bonusSticker(u.items);
+      if (got) u.items.push(`st:${got}`);
+      return null;
+    });
+    if (err) return 'had';
+    if (got) {
+      const lang = langOf(from.language_code);
+      await this.issue(id);
+      const st = await this.state(id, false);
+      await this.notify(id, lang, DICTS[lang].shop.botSubBonusDone, st.pack);
     }
-    return this.grant(from, u && !u.items.includes('starter') ? await this.freePack(u) : ['starter', 'pack', STARTER_DRIP], (l) => DICTS[l].shop.botFree);
+    return 'ok';
   }
 
   /**
@@ -1067,24 +1112,14 @@ export class Shop {
     return n;
   }
 
-  /** Бесплатный пак по ссылке /start stickers: нет матча — «Играть», нет подписки — «Подписаться» и «Я подписался». */
+  /** Бесплатный пак по ссылке /start stickers: нет матча — «Играть». */
   async claimInChat(from: ShopInit['user']): Promise<void> {
     const st = await this.claim(from);
     const lang = langOf(from.language_code);
-    if (st.error === 'need_sub') await this.askSub(from.id, lang);
-    else if (st.error === 'need_match') {
+    if (st.error === 'need_match') {
       const t = DICTS[lang].shop;
       await this.d.api('sendMessage', { chat_id: from.id, text: t.botNeedMatch, ...(this.d.site ? { reply_markup: { inline_keyboard: [[{ text: t.botPlay, web_app: { url: `${this.d.site}/?src=tg_sticker` } }]] } } : {}) });
     }
-  }
-
-  private async askSub(chat: number, lang: Lang): Promise<void> {
-    const t = DICTS[lang].shop;
-    await this.d.api('sendMessage', {
-      chat_id: chat,
-      text: t.botNeedSub,
-      reply_markup: { inline_keyboard: [[{ text: t.botSubscribe, url: this.d.channel }], [{ text: t.botSubscribed, callback_data: 'free:claim' }]] },
-    });
   }
 
   /**
@@ -1124,7 +1159,17 @@ export class Shop {
       const r = this.claim(q.from);
       const first = await Promise.race([r, new Promise<null>((ok) => setTimeout(() => ok(null), 1500))]);
       const t = DICTS[langOf(q.from.language_code)].shop;
-      const no = first?.error === 'need_sub' ? t.botNoSub : first?.error === 'need_match' ? t.botNeedMatch : '';
+      const no = first?.error === 'need_match' ? t.botNeedMatch : '';
+      await this.d.api('answerCallbackQuery', no ? { callback_query_id: q.id, text: no, show_alert: true } : { callback_query_id: q.id });
+      await r;
+      return;
+    }
+    // бонус за подписку на канал (после бесплатного пака)
+    if (q.data === 'free:bonus') {
+      const r = this.subBonus(q.from);
+      const first = await Promise.race([r, new Promise<null>((ok) => setTimeout(() => ok(null), 1500))]);
+      const t = DICTS[langOf(q.from.language_code)].shop;
+      const no = first === 'no_sub' ? t.botNoSub : first === 'had' ? t.botSubBonusHad : '';
       await this.d.api('answerCallbackQuery', no ? { callback_query_id: q.id, text: no, show_alert: true } : { callback_query_id: q.id });
       await r;
       return;
