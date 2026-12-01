@@ -38,6 +38,8 @@ export interface PlanTask {
   of: number | null;
   /** Все награды открыты. */
   done: boolean;
+  /** Задание выполнено, но стикер отложен дневным лимитом — придёт в «Забрать» в следующие сутки. */
+  later?: boolean;
   /** Лесенка «Карьеры»: номер ближайшей ступени и сколько их; of — сколько нужно на этой ступени. */
   step?: { key: string; n: number; of: number };
 }
@@ -56,6 +58,8 @@ export interface PlanInput {
   slotIn: number | null;
   /** «Карьера»: счётчики и взятые ступени (старый сервер не шлёт — тогда значки «50 матчей» и «100 побед» по-старому). */
   career?: { matches: number; wins: number; cuts: number; taken: readonly string[] } | null;
+  /** Стикеры, заработанные сверх дневного лимита (придут завтра); старый сервер не шлёт. */
+  later?: readonly string[];
 }
 
 /**
@@ -117,6 +121,8 @@ export function planTasks(p: PlanInput): PlanTask[] {
     ];
     if (ev !== 'theme') {
       push(ev, rewards);
+      const t = tasks[tasks.length - 1];
+      if (t?.id === ev && !t.done && st.some((s) => p.later?.includes(s.id))) t.later = true;
       continue;
     }
     // площадки: сколько из них открыто целиком (все стикеры и эмодзи площадки) — иначе «9 / 9» при закрытых стикерах

@@ -1083,6 +1083,68 @@ describe('гардероб', () => {
     }
   });
 
+  it('стикер сверх лимита не пропадает: «Выиграй матч» после трёх стикеров за сутки — ждёт и завтра приходит в «Забрать»', async () => {
+    // жалоба 01.12.2026: игрок выиграл матч, когда лимит суток уже вышел, — «Плачу от счастья» не пришёл и не пришёл бы,
+    // пока игрок снова не выиграет в другие сутки
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-11-28T10:00:00Z'));
+      const { bot, store } = makeBot();
+      await hook(bot, payment());
+      const play = (stickers: string[], hold = false) => bot.shop.earn({ users: [{ tgUser: 77, name: 'Аня', lang: 'ru', stickers, ...(hold ? { hold } : {}) }] });
+      const items = async () => (await store.shopUser(77))!.items;
+      const state = async () => (await bot.handle('POST', '/shop', {}, { initData: initData(ANYA) })).body as { earnNext: number | null; later: string[]; waiting: { stickers: string[] } };
+      await play(['splat', 'allGood']);
+      await play(['freeze']);
+      expect((await items()).filter((i) => i.startsWith('st:'))).toHaveLength(3);
+      // победа после лимита — стикер отложен, экран это знает
+      await play(['happyTears'], true);
+      expect(await items()).toContain('nx:20261128:st:happyTears');
+      expect(await items()).not.toContain('st:happyTears');
+      let s = await state();
+      expect(s.later).toEqual(['happyTears']);
+      expect(s.earnNext).toBe(Date.parse('2026-11-28T21:00:00Z'));
+      // ещё победа в те же сутки — не задваивается
+      await play(['happyTears'], true);
+      expect((await items()).filter((i) => i.includes('happyTears'))).toEqual(['nx:20261128:st:happyTears']);
+      // новые сутки по Москве: обход переводит отложенное в «Забрать», в счёт новых суток
+      vi.setSystemTime(new Date('2026-11-28T21:30:00Z'));
+      await bot.shop.waitingAll();
+      s = await state();
+      expect(s.later).toEqual([]);
+      expect(s.waiting.stickers).toEqual(['happyTears']);
+      expect((await items()).filter((i) => i.startsWith('day:'))).toEqual(['day:20261129:1']);
+      expect(await items()).not.toContain('nxq');
+      const took = (await bot.handle('POST', '/shop/take', {}, { initData: initData(ANYA) })).body as { took: { stickers: string[] } };
+      expect(took.took.stickers).toEqual(['happyTears']);
+      expect(await items()).toContain('st:happyTears');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('отложенный лимитом стикер, заработанный снова, открывается сразу, если в сутках есть место', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-11-28T10:00:00Z'));
+      const { bot, store } = makeBot();
+      await hook(bot, payment());
+      const play = (stickers: string[]) => bot.shop.earn({ users: [{ tgUser: 77, name: 'Аня', lang: 'ru', stickers }] });
+      const items = async () => (await store.shopUser(77))!.items;
+      // три условия за матч — третье (самое частое) ждёт
+      await play(['splat', 'allGood', 'happyTears']);
+      expect((await items()).filter((i) => i.startsWith('nx:'))).toHaveLength(1);
+      const [later] = (await items()).filter((i) => i.startsWith('nx:'));
+      const id = later.split(':st:')[1];
+      // в следующем матче снова заработал — открылся (третий за сутки), отметки «отложен» нет
+      await play([id]);
+      expect(await items()).toContain(`st:${id}`);
+      expect((await items()).some((i) => i.startsWith('nx'))).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('«Напомнить»: только при исчерпанном лимите; бот пишет один раз в новые сутки, днём', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     try {

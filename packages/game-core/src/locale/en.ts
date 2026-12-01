@@ -926,6 +926,8 @@ export const en: Dict = {
     next: 'Next up',
     allDone: "That's a wrap! New tasks soon",
     limit: 'Enough stickers for today, new ones tomorrow',
+    limitLater: 'Daily limit hit. What you earned comes tomorrow',
+    later: 'Done, sticker comes tomorrow',
     counters: { stickers: 'stickers', emoji: 'emoji', badges: 'badges' },
     page: '{n} / {of}',
     prev: 'Back',
