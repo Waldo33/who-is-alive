@@ -194,7 +194,7 @@ const ru: HDict = {
 };
 
 const en: HDict = {
-  title: 'Hryuna',
+  title: 'Dunesty',
   clans: [
     { name: 'Nif-Nif', tag: 'Straw clan', desc: 'Troops 15% faster, building 25% faster' },
     { name: 'Nuf-Nuf', tag: 'Stick clan', desc: 'Harvesters dig faster and carry more' },
