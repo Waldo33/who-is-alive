@@ -70,13 +70,9 @@ jobs:
           echo "$id" | grep -Eq '^[A-Za-z]{1,24}$' || { echo "::error::непонятная вещь"; exit 1; }
           echo "GIFT_ITEM=$id" >> "$GITHUB_ENV"
       - run: python3 -m venv /tmp/py && /tmp/py/bin/pip install -q cryptography
-      - name: Где живёт бот (infra/game/bot-home)
-        run: |
-          h=$(tr -d ' \n' < infra/game/bot-home)
-          # бот и учёт в одном процессе игры (eu) — туда; иначе — сервер бота в Нидерландах
-          if [ "$h" = eu ]; then echo "BOT_SERVER=massovka-eu" >> "$GITHUB_ENV"; else echo "BOT_SERVER=massovka-infra" >> "$GITHUB_ENV"; fi
       - id: infra
-        env: { SERVER_NAME: '${{ env.BOT_SERVER }}' }
+        # бот и учёт — в процессе игрового сервера в Европе
+        env: { SERVER_NAME: massovka-eu }
         run: /tmp/py/bin/python infra/game/provision.py
       - name: Подарить
         env:

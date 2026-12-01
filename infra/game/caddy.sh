@@ -62,19 +62,6 @@ cat > "$f" <<CADDY
 
 $HOST${ALT_HOST:+, $ALT_HOST} {
 	encode zstd gzip
-$(if [ -n "${BOT_UPSTREAM:-}" ]; then cat <<BOT
-	# Telegram-бот живёт на сервере за границей (из России api.telegram.org закрыт):
-	# телефоны ходят сюда, в Москву, а мы пересылаем туда
-	# адрес игрока — в X-Massovka-Client (перезаписываем: снаружи не подделать); вход :8080 на сервере бота
-	# кладёт его в X-Forwarded-For. Иначе бот видит всех как 127.0.0.1 туннеля: общий лимит на всех
-	# и «запрос изнутри машины» для любого внешнего
-	handle /tg/* {
-		reverse_proxy $BOT_UPSTREAM {
-			header_up X-Massovka-Client {remote_host}
-		}
-	}
-BOT
-fi)
 $(if [ -x /opt/grafana/bin/grafana ]; then cat <<GRAFANA
 	# Grafana (сервер в Нидерландах): графики, логи, продуктовые метрики; вход — admin и пароль владельца
 	handle /grafana/* {
@@ -155,14 +142,14 @@ $(proxy_opts)
 	}
 }
 
-# вход для туннеля из Нидерландов (метрики, аналитика, ошибки и гардероб сервера бота: учёт покупок, рисование
-# своих стикеров) — только эти пути, а не вся игра
+# вход для туннеля из Нидерландов (метрики, аналитика, ошибки, состояние бота для сторожа) — только эти пути,
+# а не вся игра
 # изнутри: иначе через Grafana там (источник данных на 127.0.0.1:28080) дотянулись бы до /internal/drain
 # и /internal/import (ревью безопасности, M5)
 http://:8079 {
 	bind 127.0.0.1
-	# /tg/status — сторожу в Нидерландах, когда бот живёт в игровом сервере (infra/game/bot-home: eu)
-	@allowed path /metrics /v1/events /internal/errors /internal/shop /internal/sticker /tg/status
+	# /tg/status — сторожу в Нидерландах (бот живёт в игровом сервере)
+	@allowed path /metrics /v1/events /internal/errors /tg/status
 	handle @allowed {
 		reverse_proxy $A $B {
 $(proxy_opts)

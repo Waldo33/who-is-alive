@@ -25,7 +25,7 @@ import type { Logger } from './log';
 import type { Bot, CardNotice, FilmNotice } from './bot';
 import { Room } from './room';
 import { premiereAfterMatch } from './premiere';
-import { localLedger, shopLedgerOp } from './shop';
+import { localLedger } from './shop';
 import type { ShopLedger } from './shop';
 import { MemoryStore, parseEvents } from './store';
 import type { Store } from './store';
@@ -71,8 +71,6 @@ export interface GameServerOptions {
    * из Telegram уходит туда — бот заменит им карточку в чате. Нет — не сообщаем.
    */
   botInternal?: string;
-  /** Рисование своих стикеров игроков (sticker-render.ts): нет ffmpeg или шрифтов — нет. */
-  stickers?: { render(look: unknown): Promise<Buffer> };
   /** Аварийный выключатель видео (video-switch.ts); нет — видео всегда включено. */
   video?: VideoSwitch;
   /** Страна по адресу для замера доступности (geo.ts); нет — неизвестна. */
@@ -163,7 +161,7 @@ export class GameServer {
   /** Соседний экземпляр (из опций или setPeer). */
   private peer: GameServerOptions['peer'];
   private readonly auth: Auth;
-  /** Учёт гардероба для бота с другого сервера (/internal/shop): связь с Telegram проверяет здешний токен. */
+  /** Учёт гардероба для бота в этом процессе: связь с Telegram проверяет здешний токен, смена облика обновляет лобби. */
   private readonly ledger: ShopLedger;
   private readonly clips: ClipStore;
   private readonly wss: WebSocketServer;
@@ -220,6 +218,8 @@ export class GameServer {
         for (const r of this.rooms.values()) for (const u of r.members.keys()) if (this.tgOf.get(u) === tg) this.skinFor(r, u);
       },
     );
+    // бот в этом процессе пишет учёт через тот же учёт: надел скин или связал Telegram — лобби обновит облик
+    o.bot?.shop.useLedger(this.ledger);
     this.http = createServer((req, res) => void this.onHttp(req, res));
     this.wss = new WebSocketServer({ noServer: true, maxPayload: WIRE_MAX_BYTES });
     this.http.on('upgrade', (req, socket, head) => {
@@ -535,24 +535,6 @@ export class GameServer {
       if (!this.o.bot) return this.reply(res, 503, { error: 'no_bot' });
       const r = await this.o.bot.card(((await readJson(req, 4096)) ?? {}) as CardNotice);
       return this.reply(res, r.status, r.body);
-    }
-    // гардероб: учёт покупок и стикеров для сервера бота (без своей базы) — по туннелю, в базу игрового
-    if (p === '/internal/shop' && req.method === 'POST') {
-      const r = await shopLedgerOp(this.ledger, await readJson(req, 16_384));
-      return this.reply(res, r.status, r.body);
-    }
-    // свой стикер игрока («Собери свой стикерпак»): сервер бота без ffmpeg просит нарисовать его здесь (по туннелю)
-    if (p === '/internal/sticker' && req.method === 'POST') {
-      if (!this.o.stickers) return this.reply(res, 503, { error: 'no_renderer' });
-      try {
-        const webm = await this.o.stickers.render(await readJson(req, 4096));
-        res.writeHead(200, { 'Content-Type': 'video/webm', 'Content-Length': webm.length, 'Cache-Control': 'no-store' });
-        res.end(webm);
-        return;
-      } catch (e) {
-        const code = String(e instanceof Error ? e.message : e);
-        return this.reply(res, code === 'bad_sticker' ? 400 : code === 'busy' ? 429 : 500, { error: code === 'bad_sticker' || code === 'busy' ? code : 'render' });
-      }
     }
     // стикеры, открытые в матче (от игрового сервера, по туннелю) — бот кладёт их в пак игрока
     if (p === '/internal/tg/stickers' && req.method === 'POST') {

@@ -50,12 +50,9 @@ jobs:
           ACTION: ${{ inputs.action }}
         run: echo "$ACTION" | grep -Eq '^(status|freeze|draw|gift)$' || { echo "::error::непонятный шаг"; exit 1; }
       - run: python3 -m venv /tmp/py && /tmp/py/bin/pip install -q cryptography
-      - name: Где живёт бот (infra/game/bot-home)
-        run: |
-          h=$(tr -d ' \n' < infra/game/bot-home)
-          if [ "$h" = eu ]; then echo "BOT_SERVER=massovka-eu" >> "$GITHUB_ENV"; else echo "BOT_SERVER=massovka-infra" >> "$GITHUB_ENV"; fi
       - id: infra
-        env: { SERVER_NAME: '${{ env.BOT_SERVER }}' }
+        # бот и учёт — в процессе игрового сервера в Европе
+        env: { SERVER_NAME: massovka-eu }
         run: /tmp/py/bin/python infra/game/provision.py
       - name: Шаг жеребьёвки
         env:
