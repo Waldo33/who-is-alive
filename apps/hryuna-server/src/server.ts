@@ -7,6 +7,11 @@ import type { Server } from 'node:http';
  * Пока заготовка: проверка жизни. Дальше — комнаты, матч на сервере и туман (docs/hryuna.md › План).
  */
 export const VERSION = process.env.HRY_VERSION ?? 'dev';
+/**
+ * Сколько игроков сразу (решение владельца: на старте минимальные лимиты — 12 человек, 3 матча по 4).
+ * Служба при этом ограничена MemoryMax=256M и CPUQuota=50% (docs/hryuna.md › Устройство).
+ */
+export const MAX_PLAYERS = Number(process.env.HRY_MAX_PLAYERS) || 12;
 
 export function makeServer(): Server {
   return createServer((req, res) => {
