@@ -440,7 +440,7 @@ export function drawTruffles(g: Ctx, x: number, y: number, i: number, stage: num
 
 /* ---------- Иконки панели 12×12 ---------- */
 
-export type IconId = BldKind | UnitKind | 'build' | 'army' | 'house' | 'stop' | 'cancel' | 'ok' | 'up' | 'truffle' | 'pop' | 'loop' | 'sell' | 'fix' | 'attack' | 'move' | 'sound' | 'mute';
+export type IconId = BldKind | UnitKind | 'build' | 'army' | 'house' | 'stop' | 'cancel' | 'ok' | 'up' | 'truffle' | 'pop' | 'loop' | 'sell' | 'fix' | 'attack' | 'move' | 'half' | 'sound' | 'mute';
 
 function drawIcon(id: IconId): HTMLCanvasElement {
   const ok = (g: Ctx, c: string) => {
@@ -468,6 +468,12 @@ function drawIcon(id: IconId): HTMLCanvasElement {
         for (let y = 0; y < 5; y++) rect(g, 5 - y, 1 + y, 2 + 2 * y, 1, PAL.amber);
         rect(g, 2, 6, 8, 5, PAL.tan);
         rect(g, 5, 8, 2, 3, PAL.umber);
+        break;
+      case 'half':
+        // отряд пополам: слева — кто останется в выборе (светлые), справа — остальные, между ними — черта
+        for (const [x, y] of [[1, 2], [3, 5], [1, 8]]) rect(g, x, y, 2, 2, PAL.white);
+        for (const [x, y] of [[9, 2], [7, 5], [9, 8]]) rect(g, x, y, 2, 2, PAL.slate);
+        for (let y = 0; y < 12; y += 3) rect(g, 5, y, 2, 2, PAL.yellow);
         break;
       case 'stop':
         rect(g, 2, 2, 8, 8, PAL.red);
@@ -657,7 +663,7 @@ export const ICON_KEY = (id: IconId): string => `hi-${id}`;
 
 const UNIT_KINDS: readonly UnitKind[] = ['harv', 'fork', 'sling', 'cycle', 'boar', 'cat'];
 const BLD_KINDS: readonly BldKind[] = ['home', 'silo', 'trough', 'pen', 'shop', 'yard', 'tower'];
-const ICONS: readonly IconId[] = ['build', 'army', 'house', 'stop', 'cancel', 'ok', 'up', 'truffle', 'pop', 'loop', 'sell', 'fix', 'attack', 'move', 'sound', 'mute', ...UNIT_KINDS, ...BLD_KINDS];
+const ICONS: readonly IconId[] = ['build', 'army', 'house', 'stop', 'cancel', 'ok', 'up', 'truffle', 'pop', 'loop', 'sell', 'fix', 'attack', 'move', 'half', 'sound', 'mute', ...UNIT_KINDS, ...BLD_KINDS];
 
 /** Все спрайты: юниты 4 команд × 4 кадра, волки, постройки (дом — по уровням), иконки. */
 export function buildArt(sink: ArtSink): void {

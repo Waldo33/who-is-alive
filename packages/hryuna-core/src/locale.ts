@@ -3,7 +3,7 @@ import type { Msg, MsgKey } from './types';
 
 /** Тексты «Хрюны». Одна структура для ru и en (тип HDict). Подстановки — {nick}, {b}, {n}. */
 
-export type TipId = 'attack' | 'move' | 'back' | 'stop' | 'ret' | 'army' | 'build' | 'loop' | 'untrain' | 'unbuild' | 'fix' | 'place';
+export type TipId = 'attack' | 'move' | 'back' | 'stop' | 'ret' | 'half' | 'army' | 'build' | 'loop' | 'untrain' | 'unbuild' | 'fix' | 'place';
 
 export interface HDict {
   title: string;
@@ -124,9 +124,10 @@ const ru: HDict = {
   tips: {
     attack: { name: 'Атака', desc: 'Тап по земле — идут и бьют всех врагов по пути' },
     move: { name: 'Идти', desc: 'Следующий тап — идут, не отвлекаясь на врагов' },
-    back: { name: 'Домой', desc: 'Отступить к дому' },
-    stop: { name: 'Стоп', desc: 'Встать на месте' },
-    ret: { name: 'На склад', desc: 'Хрюкомбайны везут трюфели на склад' },
+    back: { name: 'Домой', desc: 'Отступить к дому. Хрюкомбайн ждёт там' },
+    stop: { name: 'Стоп', desc: 'Встать на месте. Хрюкомбайн — снова за трюфели' },
+    ret: { name: 'На склад', desc: 'Сдать трюфели и ждать у склада. Тап по трюфелям — снова за работу' },
+    half: { name: 'Половина', desc: 'Оставить в выборе половину отряда — разделить войско' },
     army: { name: 'Армия', desc: 'Выбрать всё войско' },
     build: { name: 'Стройка', desc: 'Снять выбор и открыть стройку' },
     loop: { name: 'Повтор', desc: 'Заказывать отряды без конца' },
@@ -274,9 +275,10 @@ const en: HDict = {
   tips: {
     attack: { name: 'Attack', desc: 'Tap ground: go and hit every enemy on the way' },
     move: { name: 'Move', desc: 'Next tap: go and ignore enemies' },
-    back: { name: 'Retreat', desc: 'Fall back to the house' },
-    stop: { name: 'Stop', desc: 'Hold still' },
-    ret: { name: 'To silo', desc: 'Harvesters haul truffles to a silo' },
+    back: { name: 'Retreat', desc: 'Fall back to the house. Harvesters wait there' },
+    stop: { name: 'Stop', desc: 'Hold still. Harvesters go back to digging' },
+    ret: { name: 'To silo', desc: 'Unload and wait at the silo. Tap truffles to send back to work' },
+    half: { name: 'Half', desc: 'Keep half of the squad selected to split your army' },
     army: { name: 'Army', desc: 'Select the whole army' },
     build: { name: 'Build', desc: 'Deselect and open the build menu' },
     loop: { name: 'Repeat', desc: 'Keep ordering troops' },

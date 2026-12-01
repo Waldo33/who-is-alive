@@ -620,12 +620,16 @@ function updHarv(G: Game, u: Unit): void {
     u.st = 1;
     if (moveStep(G, u)) {
       u.ord = { t: 'idle' };
-      u.hs = u.load >= cap ? 'ret' : 'seek';
+      // увели руками (спасти от врага, «Домой») — ждёт, где поставили; за трюфели — тапом по ним или «Стоп»
+      u.hs = 'park';
       u.hwait = 0;
     }
     return;
   }
   switch (u.hs) {
+    case 'park':
+      u.st = 0;
+      return;
     case 'seek': {
       u.st = 0;
       u.hwait -= DT;
@@ -716,6 +720,12 @@ function updHarv(G: Game, u: Unit): void {
         return;
       }
       const p = G.players[u.owner];
+      // пустой (приехал только постоять у склада) — сдавать нечего, даже если склад полон
+      if (u.load <= 0.01) {
+        u.load = 0;
+        u.hs = u.stay ? 'park' : 'seek';
+        return;
+      }
       u.st = 4;
       if (p.credits >= p.cap) {
         if (G.time - p.fullT > 25) {
@@ -730,7 +740,7 @@ function updHarv(G: Game, u: Unit): void {
       p.st.harv += a;
       if (u.load <= 0.01) {
         u.load = 0;
-        u.hs = 'seek';
+        u.hs = u.stay ? 'park' : 'seek';
       }
       return;
     }
@@ -1434,6 +1444,7 @@ export function applyCmd(G: Game, slot: number, c: Cmd): void {
       for (const u of ownUnits(G, slot, c.ids)) {
         if (u.kind !== 'harv') continue;
         unreserve(G, u);
+        u.stay = false;
         u.ord = { t: 'idle' };
         u.ht = ti;
         G.hres[ti] = u.id;
@@ -1443,10 +1454,13 @@ export function applyCmd(G: Game, slot: number, c: Cmd): void {
       return;
     }
     case 'return': {
+      // на склад: сдать, что везёт (пустой — просто доехать), и ждать там — спасти от волков и врагов
       for (const u of ownUnits(G, slot, c.ids))
-        if (u.kind === 'harv' && u.load > 0) {
+        if (u.kind === 'harv') {
           unreserve(G, u);
           u.ord = { t: 'idle' };
+          u.stay = true;
+          u.path = null;
           u.hs = 'ret';
         }
       return;
@@ -1459,7 +1473,9 @@ export function applyCmd(G: Game, slot: number, c: Cmd): void {
         u.gx = u.x;
         u.gy = u.y;
         if (u.kind === 'harv') {
+          // «Стоп» у хрюкомбайна — снова за работу (и после склада тоже)
           unreserve(G, u);
+          u.stay = false;
           u.hs = 'seek';
           u.hwait = 4;
         }

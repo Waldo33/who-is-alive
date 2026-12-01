@@ -1114,6 +1114,20 @@ export class HryScene extends Phaser.Scene {
   }
 
   /** Отход: выбранные идут к дому, не ввязываясь в бой. */
+  /**
+   * «Половина»: в выборе остаётся половина отряда (большая, если нечётно) — та, что ближе к одному краю
+   * вдоль длинной стороны отряда; вторую половину потом выбрать рамкой или ещё раз «Половина» от неё.
+   */
+  private halve(units: Unit[]): void {
+    if (units.length < 2) return;
+    const xs = units.map((u) => u.x);
+    const ys = units.map((u) => u.y);
+    const wide = Math.max(...xs) - Math.min(...xs) >= Math.max(...ys) - Math.min(...ys);
+    const keep = [...units].sort((a, b) => (wide ? a.x - b.x || a.y - b.y : a.y - b.y || a.x - b.x) || a.id - b.id).slice(0, Math.ceil(units.length / 2));
+    this.sel.clear();
+    for (const u of keep) this.sel.add(u.id);
+  }
+
   private retreat(ids: number[]): void {
     const home = ownBlds(this.G, this.slot).find((b) => b.kind === 'home');
     if (!home) return;
@@ -1436,6 +1450,7 @@ export class HryScene extends Phaser.Scene {
       const harv = units.filter((u) => u.kind === 'harv').map((u) => u.id);
       if (harv.length) specs.push({ icon: 'silo', tip: this.tipOf('ret'), on: () => this.send({ t: 'return', ids: harv }) });
       tail();
+      if (units.length > 1) specs.push({ icon: 'half', tip: this.tipOf('half'), on: () => this.halve(units) });
     } else if (selB && selB.cat === 'b' && selB.owner === this.slot && selB.kind !== 'home') {
       const b = selB;
       title = d.blds[b.kind].name;

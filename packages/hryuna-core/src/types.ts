@@ -57,7 +57,8 @@ export type GameEvent =
   /** Удар Матёрого Волка по площади. */
   | { e: 'q'; x: number; y: number };
 
-export type HarvState = 'seek' | 'go' | 'harv' | 'ret' | 'toS' | 'unl';
+/** park — ждёт на месте (отправили на склад или увели руками), пока не дадут трюфели или «Стоп». */
+export type HarvState = 'seek' | 'go' | 'harv' | 'ret' | 'toS' | 'unl' | 'park';
 
 export interface Order {
   t: 'idle' | 'move' | 'attack';
@@ -107,6 +108,8 @@ export interface Unit {
   aggro?: number;
   howlT?: number;
   rage?: boolean;
+  /** Хрюкомбайн: после склада — ждать там, а не ехать снова за трюфелями (приказ «На склад»). */
+  stay?: boolean;
 }
 
 export interface Bld {

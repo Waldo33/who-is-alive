@@ -92,3 +92,38 @@ describe('матч', () => {
     expect(home.hp).toBe(home.maxHp);
   });
 });
+
+describe('хрюкомбайн', () => {
+  const me = () => newGame(11, [{ id: 'me', nick: 'Я', clan: 0 }, ...bots(1)], { peace: 300 });
+  const myHarv = (G: Game) => [...G.ents.values()].find((e) => e.cat === 'u' && e.kind === 'harv' && e.owner === 0) as Extract<Game['ents'] extends Map<number, infer E> ? E : never, { cat: 'u' }>;
+
+  it('«На склад»: сдаёт трюфели и ждёт у склада, за трюфелями не едет; тап по трюфелям — снова в работу', () => {
+    const G = me();
+    run(G, 20 * 20); // поработал
+    const h = myHarv(G);
+    expect(h.load).toBeGreaterThan(0);
+    advance(G, [[0, { t: 'return', ids: [h.id] }]]);
+    run(G, 20 * 60);
+    expect(h.hs).toBe('park');
+    expect(h.load).toBe(0);
+    const at = [h.x, h.y];
+    run(G, 20 * 30);
+    expect([h.x, h.y]).toEqual(at);
+    const ti = G.map.tru.findIndex((v) => v >= 50);
+    advance(G, [[0, { t: 'harvest', ids: [h.id], tx: ti % MW, ty: Math.floor(ti / MW) }]]);
+    run(G, 20 * 60);
+    expect(h.hs).not.toBe('park');
+    expect(h.load).toBeGreaterThan(0);
+  });
+
+  it('увели руками — ждёт на месте; «Стоп» — снова за трюфели', () => {
+    const G = me();
+    const h = myHarv(G);
+    advance(G, [[0, { t: 'move', ids: [h.id], x: h.x + 32, y: h.y }]]);
+    run(G, 20 * 20);
+    expect(h.hs).toBe('park');
+    advance(G, [[0, { t: 'stop', ids: [h.id] }]]);
+    run(G, 20 * 40);
+    expect(h.hs).not.toBe('park');
+  });
+});
