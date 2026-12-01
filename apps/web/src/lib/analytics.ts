@@ -20,7 +20,7 @@
  */
 import { crumb } from './crumbs';
 import { GAME_API } from './env';
-import { inTelegram } from './telegram';
+import { inTelegram, startSource, telegramStart } from './telegram';
 
 export type Props = Record<string, string | number | boolean | null | undefined>;
 
@@ -112,7 +112,8 @@ function browser(ua: string): string {
 function baseProps(): Props {
   if (base) return base;
   const ua = navigator.userAgent;
-  const q = new URLSearchParams(location.search).get('src');
+  // метка источника: ?src= на сайте или ссылка из поста в Telegram (?startapp=TH или s_<метка>, telegram.ts › startSource)
+  const q = new URLSearchParams(location.search).get('src') ?? startSource(telegramStart());
   const src = q && SRC_RE.test(q) ? q : null;
   let ref: string | null = null;
   try {

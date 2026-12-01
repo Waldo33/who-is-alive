@@ -29,6 +29,11 @@ export const RoomSettingsSchema = z.object({
   roomMusic: z.enum(['host', 'all', 'none']).optional(),
   /** «Оркестр из телефонов» в лобби: одна песня по часам сервера, у каждого телефона своя партия. */
   orchestra: z.boolean().optional(),
+  /**
+   * Первый матч режиссёра (у него на телефоне ещё нет сыгранного матча): мягкие правила новичка —
+   * GameConfig.newbie, до 5 очков, Парк первым. Только в первом матче комнаты. Старые клиенты не шлют.
+   */
+  newbie: z.boolean().optional(),
 });
 export type WireRoomSettings = z.infer<typeof RoomSettingsSchema>;
 

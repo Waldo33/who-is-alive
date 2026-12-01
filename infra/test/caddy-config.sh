@@ -12,7 +12,6 @@ cat > "$t/etc/hosts.env" <<HOSTS
 HOST=api.benobody.app
 ALT_HOST=129-101-104-99.sslip.io
 SITE_HOST=benobody.app
-BOT_UPSTREAM=http://127.0.0.1:9090
 HOSTS
 export MASSOVKA_ETC="$t/etc" CADDY_DIR="$t/caddy" WEB_ROOT="$t/web" CADDY_LOCK="$t/lock" CADDY_DRY=1
 export CADDY_BIN=${CADDY_BIN:-$(command -v caddy || echo /usr/local/bin/caddy)}
@@ -34,11 +33,11 @@ for mode in legacy colors web eu relay; do
   # внутренние входы обязаны принимать любой Host (иначе через туннель — пустые ответы)
   if [ "$mode" != legacy ] && grep -q '^http://127.0.0.1:80[89]0' "$t/caddy/Caddyfile"; then echo "$mode: внутренний вход привязан к имени 127.0.0.1"; exit 1; fi
   [ "$mode" = relay ] && grep -q 'reverse_proxy 127.0.0.1:18090' "$t/caddy/Caddyfile"
-  # вход туннеля из Нидерландов (:8079) — только метрики, аналитика, ошибки, гардероб бота и состояние бота для сторожа, остальное 404 (M5)
+  # вход туннеля из Нидерландов (:8079) — только метрики, аналитика, ошибки и состояние бота для сторожа, остальное 404 (M5)
   if [ "$mode" != legacy ]; then
     blk=$(sed -n '/^http:\/\/:8079 {/,/^}/p' "$t/caddy/Caddyfile")
-    echo "$blk" | grep -q '@allowed path /metrics /v1/events /internal/errors /internal/shop /internal/sticker /tg/status$' && echo "$blk" | grep -q 'respond 404' \
-      || { echo "$mode: вход :8079 пускает не только метрики, аналитику, ошибки и гардероб"; exit 1; }
+    echo "$blk" | grep -q '@allowed path /metrics /v1/events /internal/errors /tg/status$' && echo "$blk" | grep -q 'respond 404' \
+      || { echo "$mode: вход :8079 пускает не только метрики, аналитику, ошибки и состояние бота"; exit 1; }
   fi
   grep -q 'reverse_proxy' "$t/caddy/Caddyfile"
   # папка отдельных сайтов подключена; в режиме web — с блоком Хрюны, остальные — пустая папка
@@ -97,71 +96,4 @@ LIVE
   echo "через Москву с подделкой: → «$spoof» (ждём адрес соединения 127.0.0.1)"
   [ "$direct" = 203.0.113.7 ] || { cat "$t/live.log"; echo "::error::Европа не берёт адрес игрока из X-Massovka-Client"; exit 1; }
   [ "$spoof" = 127.0.0.1 ] || { echo "::error::подделка адреса проходит через Москву"; exit 1; }
-
-  # Бот за туннелем (/tg/* игрового сервера → :8080 сервера бота → бот): те же строки, что в caddy.sh.
-  # 1) бот видит адрес игрока, а не 127.0.0.1 туннеля; подделать его заголовком нельзя;
-  # 2) «кривые» пути (/tg/..\internal, %2e%2e, %2f) не доходят до бота так, чтобы Node схлопнул их в /internal/*.
-  # Игрок ходит с 127.0.0.2 (curl --interface), туннель — с 127.0.0.1: так их видно по отдельности.
-  cat > "$t/echo2.py" <<'PY'
-import http.server
-class H(http.server.BaseHTTPRequestHandler):
-    def do_GET(self):
-        b = ((self.headers.get('X-Forwarded-For') or '-') + '|' + (self.headers.get('X-Massovka-Client') or '-') + '|' + self.path).encode()
-        self.send_response(200); self.send_header('Content-Length', str(len(b))); self.end_headers(); self.wfile.write(b)
-    def log_message(self, *a): pass
-http.server.HTTPServer(('127.0.0.1', 18998), H).serve_forever()
-PY
-  python3 "$t/echo2.py" &
-  echo_pid=$!
-  hdr_front=$(grep -A3 'handle /tg/\* {' "$here/infra/game/caddy.sh" | grep -m1 'header_up X-Massovka-Client' | xargs)
-  hdr_bot=$(sed -n '/^http:\/\/:8080 {/,/^}/p' "$here/infra/game/caddy.sh" | grep 'header_up' | sed 's/^[[:space:]]*//')
-  [ -n "$hdr_front" ] && [ -n "$hdr_bot" ] || { echo "::error::не нашёл строки header_up бота в caddy.sh"; exit 1; }
-  cat > "$t/bot.caddy" <<LIVE
-{
-	admin off
-	auto_https off
-}
-http://:18981 {
-	handle /tg/* {
-		reverse_proxy 127.0.0.1:18991 {
-			$hdr_front
-		}
-	}
-	handle {
-		respond 404
-	}
-}
-http://:18991 {
-	bind 127.0.0.1
-	reverse_proxy 127.0.0.1:18998 {
-$hdr_bot
-	}
-}
-LIVE
-  "$CADDY_BIN" run --config "$t/bot.caddy" --adapter caddyfile >"$t/bot.log" 2>&1 &
-  caddy_pid=$!
-  for _ in $(seq 1 50); do curl -fs -o /dev/null http://127.0.0.1:18981/tg/info 2>/dev/null && break; sleep 0.2; done
-  player=$(curl -fsS --interface 127.0.0.2 -H 'X-Massovka-Client: 6.6.6.6' -H 'X-Forwarded-For: 7.7.7.7' http://127.0.0.2:18981/tg/info)
-  inside=$(curl -fsS http://127.0.0.1:18991/tg/status)
-  echo "бот: игрок с подделкой → «$player»; изнутри машины → «$inside»"
-  [ "${player%%|*}" = 127.0.0.2 ] || { kill "$caddy_pid" "$echo_pid"; cat "$t/bot.log"; echo "::error::бот не видит адрес игрока (или его можно подделать)"; exit 1; }
-  case "$inside" in 127.0.0.1\|* | \|* | -\|*) ;; *) kill "$caddy_pid" "$echo_pid"; echo "::error::запрос изнутри машины пришёл с чужим адресом"; exit 1 ;; esac
-  bad=0
-  for path in '/tg/../internal/drain' '/tg/%2e%2e/internal/drain' '/tg/..%2finternal/drain' '/tg/..%5cinternal/drain' '/tg/..\internal/drain' '/tg/%2E%2E%2Finternal/drain'; do
-    got=$(curl -s --path-as-is --interface 127.0.0.2 "http://127.0.0.2:18981$path" || true)
-    fwd=${got##*|}
-    [ "$got" = "$fwd" ] && fwd=''  # не дошло до бота (404 Caddy)
-    # то же, что делает сервер: badPath (server.ts) — отказ; иначе маршрут по new URL(...).pathname
-    verdict=$(node -e '
-      const raw = process.argv[1];
-      if (!raw) { console.log("blocked"); process.exit(0); }
-      const bad = /(^|\/)\.\.?(\/|$)|\\|%2e|%2f|%5c/i.test(raw.split("?")[0]);
-      const p = new URL(raw, "http://x").pathname;
-      console.log(bad ? "rejected" : p.startsWith("/internal") ? "LEAK " + p : "ok " + p);
-    ' "$fwd")
-    echo "  $path → бот получил «${fwd:--}» → $verdict"
-    case "$verdict" in LEAK*) bad=1 ;; esac
-  done
-  kill "$caddy_pid" "$echo_pid" 2>/dev/null || true
-  [ "$bad" = 0 ] || { echo "::error::кривой путь доходит до /internal/* бота"; exit 1; }
 fi

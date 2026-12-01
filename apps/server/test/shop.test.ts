@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { Bot } from '../src/bot';
 import { silentLogger } from '../src/log';
 import { GameServer } from '../src/server';
-import { RemoteLedger, Shop, boughtText, localLedger, packName, shopLedgerOp, wantedStickers } from '../src/shop';
+import { Shop, boughtText, localLedger, packName, wantedStickers } from '../src/shop';
 import { MemoryStore } from '../src/store';
 import { MY_MAX, NO_STATS, STICKER_LIST, PREMIERE_BADGE, mySlots, SHOP_ITEMS, buyItem, shopItem, auraOf, badgesOf, skinOf } from '@kto/game-core';
 
@@ -62,7 +62,7 @@ function makeBot(opts: { result?: (method: string) => unknown; fail?: (method: s
 /** Чат поддержки по умолчанию (bot.ts › SUPPORT_CHAT). */
 const SUPPORT = '-5387784292';
 const ANYA = { id: 77, first_name: 'Аня @spam', language_code: 'ru' };
-/** Сервер засчитал игроку сыгранный матч (бесплатный пак — после матча и подписки на канал). */
+/** Сервер засчитал игроку сыгранный матч (бесплатный пак — после первого матча, любого). */
 const played = (bot: Bot, id = 77) => bot.shop.earn({ users: [{ tgUser: id, name: 'Аня @spam', lang: 'ru', stickers: [] }] });
 /** Стартовые стикеры бесплатного пака открываются по одному за матч: три матча — открыты все. */
 const openStarters = async (bot: Bot, id = 77) => {
@@ -724,34 +724,13 @@ describe('гардероб', () => {
     expect(ids).toEqual(SHOP_ITEMS.map((x) => x.id));
   });
 
-  it('безопасность: без подписи initData — 401; чужой payload не выдаёт набор; учёт снаружи закрыт и проверяет вход', async () => {
+  it('безопасность: без подписи initData — 401; чужой payload не выдаёт набор; поддельный счёт ничего не выдаёт', async () => {
     const { bot, store } = makeBot();
     expect((await bot.handle('POST', '/shop/claim', {}, { initData: 'user=%7B%22id%22%3A77%7D&hash=00' })).status).toBe(401);
     // оплата пришла от 77, а в payload — другой игрок (подделанный счёт): ничего не выдаём
     await hook(bot, payment({ invoice_payload: 'kotBanan:78' }));
     expect(await store.shopUser(77)).toBeNull();
     expect(await store.shopUser(78)).toBeNull();
-
-    expect((await shopLedgerOp(localLedger(store), { op: 'save', user: { userId: 1, lang: 'ru', name: 'x', items: ['kotBanan'], pack: 'evil pack', issued: [] } })).status).toBe(400);
-    expect((await shopLedgerOp(localLedger(store), { op: 'save', user: { userId: 1, lang: 'ru', name: 'x', items: [], pack: null, issued: ['nope'] } })).status).toBe(400);
-    expect((await shopLedgerOp(localLedger(store), { op: 'pay', payment: { charge: 'c', userId: 1, item: 'nope', stars: 1 } })).status).toBe(400);
-    expect((await shopLedgerOp(localLedger(store), { op: 'drop' })).status).toBe(400);
-
-    const srv = new GameServer({ authSecret: 'x'.repeat(32), log: silentLogger, trustProxy: true, store });
-    const port = await srv.listen(0, '127.0.0.1');
-    try {
-      const body = JSON.stringify({ op: 'save', user: { userId: 5, lang: 'ru', name: 'x', items: ['kotBanan'], pack: null, issued: [] } });
-      expect((await fetch(`http://127.0.0.1:${port}/internal/shop`, { method: 'POST', headers: { 'x-forwarded-for': '1.2.3.4' }, body })).status).toBe(404);
-      expect(await store.shopUser(5)).toBeNull();
-      // сервер бота (по туннелю — изнутри) — через RemoteLedger
-      const remote = new RemoteLedger(`http://127.0.0.1:${port}`);
-      await remote.saveShopUser({ userId: 5, lang: 'en', name: 'x', items: ['starter'], pack: null, issued: [] });
-      expect((await remote.shopUser(5))?.items).toEqual(['starter']);
-      expect(await remote.saveShopPayment({ charge: 'c1', userId: 5, item: 'kotBanan', stars: 199, refunded: false })).toBe(true);
-      expect(await remote.saveShopPayment({ charge: 'c1', userId: 5, item: 'kotBanan', stars: 199, refunded: false })).toBe(false);
-    } finally {
-      await srv.close();
-    }
   });
 
   it('положенные стикеры и имя пака', () => {
@@ -765,12 +744,12 @@ describe('гардероб', () => {
 
   it('связь с Telegram: игрок сервера по своему токену; чужой или поддельный токен — отказ', async () => {
     const store = new MemoryStore();
-    const srv = new GameServer({ authSecret: 'x'.repeat(32), log: silentLogger, trustProxy: true, store });
+    // бот в процессе игрового сервера: учёт — серверный (useLedger), связь проверяет его ключ токенов
+    const { bot } = makeBot({ store });
+    const srv = new GameServer({ authSecret: 'x'.repeat(32), log: silentLogger, trustProxy: true, store, bot });
     const port = await srv.listen(0, '127.0.0.1');
     try {
       const me = (await (await fetch(`http://127.0.0.1:${port}/v1/auth/anon`, { method: 'POST' })).json()) as { userId: string; token: string };
-      // бот на другом сервере: связь проверяет и пишет игровой (/internal/shop)
-      const { bot } = makeBot({ ledger: new RemoteLedger(`http://127.0.0.1:${port}`) });
       const link = (token: unknown, init = initData(ANYA)) => bot.handle('POST', '/shop/link', {}, { initData: init, token });
       expect((await link(me.token)).status).toBe(200);
       expect(await store.telegramOf([me.userId])).toEqual([{ gameUser: me.userId, tgUser: 77, name: 'Аня spam', lang: 'ru' }]);
@@ -779,9 +758,6 @@ describe('гардероб', () => {
       expect((await link(`${h}.${b}.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA`)).status).toBe(403);
       expect((await link('not a token')).status).toBe(400);
       expect((await bot.handle('POST', '/shop/link', {}, { initData: 'user=%7B%22id%22%3A78%7D&hash=00', token: me.token })).status).toBe(401);
-      // снаружи учёт закрыт
-      const ext = await fetch(`http://127.0.0.1:${port}/internal/shop`, { method: 'POST', headers: { 'x-forwarded-for': '1.2.3.4' }, body: JSON.stringify({ op: 'link', token: me.token, link: { tgUser: 99, name: 'x', lang: 'ru' } }) });
-      expect(ext.status).toBe(404);
       expect((await store.telegramOf([me.userId]))[0].tgUser).toBe(77);
     } finally {
       await srv.close();
@@ -790,14 +766,15 @@ describe('гардероб', () => {
 
   it('матч на сайте до входа через Telegram: при входе засчитан (бесплатный пак) и стикеры открываются', async () => {
     const store = new MemoryStore();
-    const srv = new GameServer({ authSecret: 'x'.repeat(32), log: silentLogger, trustProxy: true, store });
+    // бот в процессе игрового сервера: учёт — серверный (useLedger), связь проверяет его ключ токенов
+    const { bot } = makeBot({ store });
+    const srv = new GameServer({ authSecret: 'x'.repeat(32), log: silentLogger, trustProxy: true, store, bot });
     const port = await srv.listen(0, '127.0.0.1');
     try {
       const me = (await (await fetch(`http://127.0.0.1:${port}/v1/auth/anon`, { method: 'POST' })).json()) as { userId: string; token: string };
       // так пишет server.ts › stickersToBot, когда связи ещё нет
       await store.savePendingEarn(me.userId, ['cut']);
       await store.savePendingEarn(me.userId, ['cut', 'nope']);
-      const { bot } = makeBot({ ledger: new RemoteLedger(`http://127.0.0.1:${port}`) });
       expect((await bot.handle('POST', '/shop/link', {}, { initData: initData(ANYA), token: me.token })).status).toBe(200);
       expect((await store.shopUser(77))?.items).toContain('played');
       // отложенное забрано: второй вход ничего не добавляет
@@ -809,11 +786,12 @@ describe('гардероб', () => {
 
   it('вход через Telegram на сайте: подпись виджета, 30 дней; связь с игроком — как из Mini App; покупка — ссылкой на счёт', async () => {
     const store = new MemoryStore();
-    const srv = new GameServer({ authSecret: 'x'.repeat(32), log: silentLogger, trustProxy: true, store });
+    // бот в процессе игрового сервера: учёт — серверный (useLedger), связь проверяет его ключ токенов
+    const { bot } = makeBot({ store });
+    const srv = new GameServer({ authSecret: 'x'.repeat(32), log: silentLogger, trustProxy: true, store, bot });
     const port = await srv.listen(0, '127.0.0.1');
     try {
       const me = (await (await fetch(`http://127.0.0.1:${port}/v1/auth/anon`, { method: 'POST' })).json()) as { userId: string; token: string };
-      const { bot } = makeBot({ ledger: new RemoteLedger(`http://127.0.0.1:${port}`) });
       const login = webLogin({ id: 77, first_name: 'Аня', username: 'anya' });
       expect(bot.verifyLogin(login, 'ru')?.user).toEqual({ id: 77, first_name: 'Аня', username: 'anya', language_code: 'ru' });
       // подмена id, лишнее поле, старый вход, мусор — отказ
@@ -1137,44 +1115,52 @@ describe('гардероб', () => {
     }
   });
 
-  it('бесплатный пак: нужен и сыгранный матч, и подписка на канал', async () => {
+  it('бесплатный пак: после первого матча, любого — подписка на канал не нужна, а даёт бонус +1 стикер', async () => {
     let status = 'left';
     const { bot, calls, store } = makeBot({ result: (m) => (m === 'getChatMember' ? { status } : undefined) });
-    // по ссылке без матча — «сыграй дубль» и кнопка «Играть», пака нет (даже с подпиской)
-    status = 'member';
+    // по ссылке без матча — «сыграй дубль» и кнопка «Играть», пака нет
     await hook(bot, { message: { chat: { id: 77, type: 'private' }, from: ANYA, text: '/start stickers' } });
     expect(await store.shopUser(77)).toBeNull();
     expect(JSON.stringify(calls.find((c) => c.method === 'sendMessage')!.body.reply_markup)).toContain('web_app');
     expect((await bot.handle('POST', '/shop/claim', {}, { initData: initData(ANYA) })).body).toMatchObject({ error: 'need_match' });
 
-    // первый матч без подписки — бот просит подписаться: кнопки канала и «Я подписался»
-    status = 'left';
+    // первый матч без подписки — сразу «Забрать стикерпак», без просьбы подписаться
     calls.length = 0;
     await played(bot);
-    expect(calls.find((c) => c.method === 'getChatMember')?.body).toEqual({ chat_id: '@benobody_app', user_id: 77 });
-    const ask = JSON.stringify(calls.find((c) => c.method === 'sendMessage')!.body.reply_markup);
-    expect(ask).toContain('https://t.me/benobody_app');
-    expect(ask).toContain('free:claim');
-    expect((await bot.handle('POST', '/shop/claim', {}, { initData: initData(ANYA) })).body).toMatchObject({ error: 'need_sub', channel: 'https://t.me/benobody_app' });
-    // «Я подписался», а подписки нет — всплывашка, пака нет
-    calls.length = 0;
-    await hook(bot, { callback_query: { id: 'cb', from: ANYA, data: 'free:claim' } });
-    expect(calls.find((c) => c.method === 'answerCallbackQuery')?.body.show_alert).toBe(true);
-    expect(calls.some((c) => c.method === 'createNewStickerSet')).toBe(false);
-    // подписался — пак; второй матч ничего не предлагает
-    status = 'member';
-    await hook(bot, { callback_query: { id: 'cb', from: ANYA, data: 'free:claim' } });
-    expect((await store.shopUser(77))?.issued).toHaveLength(2);
-    calls.length = 0;
-    await played(bot);
-    expect(calls.filter((c) => c.method === 'sendMessage')).toHaveLength(0);
-
-    // подписан заранее — после первого матча сразу «Забрать стикерпак»
-    calls.length = 0;
-    await played(bot, 88);
     const offer = calls.find((c) => c.method === 'sendMessage')!.body;
     expect(offer.text).toContain('Первый дубль снят');
     expect(JSON.stringify(offer.reply_markup)).toContain('free:claim');
+    expect(JSON.stringify(offer.reply_markup)).not.toContain('t.me/benobody_app');
+    // экран-замок старых вкладок не держит кнопку серой
+    const st = (await bot.handle('POST', '/shop', {}, { initData: initData(ANYA) })).body as { free?: { played: boolean; sub: boolean } };
+    expect(st.free).toMatchObject({ played: true, sub: true });
+
+    // «Забрать» без подписки — пак; следом — предложение бонуса за подписку
+    calls.length = 0;
+    await hook(bot, { callback_query: { id: 'cb', from: ANYA, data: 'free:claim' } });
+    expect((await store.shopUser(77))?.issued).toHaveLength(2);
+    const bonus = calls.filter((c) => c.method === 'sendMessage').map((c) => JSON.stringify(c.body));
+    expect(bonus.some((b) => b.includes('free:bonus') && b.includes('https://t.me/benobody_app'))).toBe(true);
+
+    // «Я подписался», а подписки нет — всплывашка, стикера нет
+    calls.length = 0;
+    await hook(bot, { callback_query: { id: 'cb', from: ANYA, data: 'free:bonus' } });
+    expect(calls.find((c) => c.method === 'answerCallbackQuery')?.body.show_alert).toBe(true);
+    expect((await store.shopUser(77))?.items).not.toContain('subbonus');
+    // подписался — +1 стартовый стикер вне очереди, один раз
+    status = 'member';
+    await hook(bot, { callback_query: { id: 'cb', from: ANYA, data: 'free:bonus' } });
+    const u = (await store.shopUser(77))!;
+    expect(u.items).toContain('subbonus');
+    expect(u.issued).toHaveLength(3);
+    await hook(bot, { callback_query: { id: 'cb', from: ANYA, data: 'free:bonus' } });
+    expect((await store.shopUser(77))?.issued).toHaveLength(3);
+
+    // подписан заранее — пак без предложения бонуса
+    calls.length = 0;
+    await played(bot, 88);
+    await hook(bot, { callback_query: { id: 'cb', from: { id: 88, first_name: 'Петя', language_code: 'ru' }, data: 'free:claim' } });
+    expect(calls.some((c) => c.method === 'sendMessage' && JSON.stringify(c.body).includes('free:bonus'))).toBe(false);
   });
 
   it('проверить подписку нельзя (бот не админ канала) — пак всё равно выдаём', async () => {
@@ -1536,51 +1522,6 @@ describe('гардероб', () => {
     expect((await my('Шестой')).body).toEqual({ error: 'full' });
     for (let i = 0; i < 5; i++) await my(`Правка ${i}`);
     expect((await my('Хватит')).body).toEqual({ error: 'rate' });
-  });
-
-  it('учёт по туннелю: свои стикеры проверяются, чужие записи в issued — отказ', async () => {
-    const store = new MemoryStore();
-    const ledger = localLedger(store);
-    const user = { userId: 5, lang: 'ru', name: 'Аня', items: ['pack', 'starter', 'off:dance'], pack: null, issued: ['hi', 'my0.1'], my: [{ slot: 0, rev: 1, fig: 'actor', pose: 'wave', color: 0, text: ['Йо'] }] };
-    expect((await shopLedgerOp(ledger, { op: 'save', user })).status).toBe(200);
-    expect((await store.shopUser(5))?.my).toHaveLength(1);
-    expect((await shopLedgerOp(ledger, { op: 'save', user: { ...user, my: [{ ...user.my[0], text: ['@spam'] }] } })).status).toBe(400);
-    expect((await shopLedgerOp(ledger, { op: 'save', user: { ...user, my: [user.my[0], user.my[0]] } })).status).toBe(400);
-    expect((await shopLedgerOp(ledger, { op: 'save', user: { ...user, issued: ['my9.1'] } })).status).toBe(400);
-    // старый бот (без my) — свои стикеры не стираются
-    const { my: _drop, ...old } = user;
-    void _drop;
-    expect((await shopLedgerOp(ledger, { op: 'save', user: old })).status).toBe(200);
-    expect((await store.shopUser(5))?.my).toHaveLength(1);
-  });
-
-  it('рисование своего стикера (/internal/sticker): снаружи 404, изнутри — WEBM; кривой выбор — 400', async () => {
-    const looks: unknown[] = [];
-    const srv = new GameServer({
-      authSecret: 'x'.repeat(32),
-      log: silentLogger,
-      trustProxy: true,
-      store: new MemoryStore(),
-      stickers: {
-        render: async (look) => {
-          if ((look as { fig?: string }).fig !== 'actor') throw new Error('bad_sticker');
-          looks.push(look);
-          return Buffer.from('WEBM');
-        },
-      },
-    });
-    const port = await srv.listen(0, '127.0.0.1');
-    try {
-      const body = JSON.stringify({ fig: 'actor', pose: 'wave', color: 0, text: ['Йо'] });
-      expect((await fetch(`http://127.0.0.1:${port}/internal/sticker`, { method: 'POST', headers: { 'x-forwarded-for': '1.2.3.4' }, body })).status).toBe(404);
-      expect(looks).toHaveLength(0);
-      const r = await fetch(`http://127.0.0.1:${port}/internal/sticker`, { method: 'POST', body });
-      expect(r.headers.get('content-type')).toBe('video/webm');
-      expect(Buffer.from(await r.arrayBuffer()).toString()).toBe('WEBM');
-      expect((await fetch(`http://127.0.0.1:${port}/internal/sticker`, { method: 'POST', body: '{"fig":"x"}' })).status).toBe(400);
-    } finally {
-      await srv.close();
-    }
   });
 });
 

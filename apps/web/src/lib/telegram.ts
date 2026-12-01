@@ -61,6 +61,7 @@ export interface TgWebApp {
   setBackgroundColor(c: string): void;
   setBottomBarColor?(c: string): void;
   openTelegramLink(url: string): void;
+  close(): void;
   shareMessage?(id: string, cb?: (sent: boolean) => void): void;
   shareToStory?(mediaUrl: string, params?: { text?: string; widget_link?: { url: string; name?: string } }): void;
   openInvoice?(url: string, cb?: (status: 'paid' | 'cancelled' | 'failed' | 'pending') => void): void;
@@ -313,7 +314,33 @@ export function telegramStartTarget(): string | null {
   // карточка бота «Собрать комнату»: первый нажавший создаёт лобби, остальные попадают в него же
   const invite = /^g_([A-Za-z0-9]{8,32})$/.exec(start);
   if (invite) return `/?invite=${invite[1]}&src=tg`;
+  // ссылка из поста или ролика (короткий код или s_<метка>): метка уходит в аналитику, игрок — на главную
+  if (startSource(start)) return null;
   return start === 'daily' && featureOn('casting') ? '/daily?src=tg' : null;
+}
+
+/**
+ * Короткие ссылки для постов и роликов: `t.me/be_nobody_bot/play?startapp=<код>` → метка источника (analytics.ts › src).
+ * Коды случайные (7 знаков, заглавные и цифры), чтобы по ссылке не было видно площадки и коды не путались
+ * с другими параметрами запуска (r_, c_, g_, daily…). Новая площадка — строка здесь; длинная форма `s_<метка>`
+ * работает для любой метки без правки кода.
+ */
+export const SOURCE_CODES: Readonly<Record<string, string>> = {
+  '6XE9FW6': 'threads',
+  'P4VT4F2': 'pikabu',
+  'CPTJTL8': 'dtf',
+  'X727883': 'vc',
+  '8KHWTL6': 'vk',
+  'CGLGUJ2': 'shorts',
+  'R67T9LK': 'tiktok',
+  'JX29E33': 'club',
+  'H5GH3FZ': 'tgpost',
+};
+
+/** Метка источника из параметра запуска: короткий код или `s_<метка>`; иначе null. */
+export function startSource(start: string | null): string | null {
+  if (!start) return null;
+  return SOURCE_CODES[start] ?? /^s_([a-z0-9_-]{1,24})$/.exec(start)?.[1] ?? null;
 }
 
 /** Метка карточки бота «Собрать комнату», если игру открыли с неё (g_МЕТКА) — для «Реванша» в чат. */
@@ -802,6 +829,29 @@ export async function shopBuy(item: string): Promise<'paid' | 'cancelled' | 'fai
       res('failed');
     }
   });
+}
+
+/**
+ * Открыть чат с ботом самой игры (например, t.me/<бот>?start=support). openTelegramLink на чат, из которого
+ * открыта игра, Telegram на iOS открывает ПОД мини-аппом — игрок ничего не видит. Поэтому после ссылки игру
+ * закрываем: игрок попадает в чат, где бот уже ответил на /start. Посреди матча Telegram сначала спросит
+ * подтверждение (setClosingConfirmation). Вне Telegram — обычная вкладка.
+ */
+export function openBotChat(url: string): void {
+  const w = tg();
+  if (!w) {
+    window.open(url, '_blank', 'noopener');
+    return;
+  }
+  w.openTelegramLink(url);
+  // дать Telegram принять ссылку, потом закрыть игру
+  setTimeout(() => {
+    try {
+      w.close();
+    } catch {
+      /* старый клиент */
+    }
+  }, 300);
 }
 
 /** Открыть ссылку Telegram (пак стикеров, бот) поверх игры. */

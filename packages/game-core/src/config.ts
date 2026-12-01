@@ -223,6 +223,12 @@ export const DEFAULT_CONFIG = {
   kidsMode: false,
   // «Жёсткие съёмки» (настройка комнаты): весь матч как «Жёсткий дубль» — не повторил названный жест толпы — вырезан
   strictCrowd: false,
+  // Первый матч новичка (решение владельца 01.12.2026, отзыв из Threads): без условий съёмки, стоп-кадр первых
+  // команд матча длиннее (newbiePauseMs, дальше — обычный), ИИ не подаёт «Хлопушку» в дублях 1–2 и дольше
+  // не бьёт в первом (newbieAiWarmupSec). Очки до победы и тему первого дубля задаёт сервер (room.ts › start).
+  newbie: false,
+  newbiePauseMs: [2500, 2000] as number[],
+  newbieAiWarmupSec: 25,
 };
 
 export type GameConfig = typeof DEFAULT_CONFIG;

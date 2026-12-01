@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 import { ANIMATED_BADGES, BADGE_IDS, STAR_MS, badgeEmoji, slotHits } from '@kto/game-core';
 import { BadgeSet } from '../src/badges';
 import { silentLogger } from '../src/log';
-import { localLedger, shopLedgerOp } from '../src/shop';
 import { MemoryStore } from '../src/store';
 
 /** Значки для эмодзи-статуса: счётчики игрока Telegram и набор эмодзи у бота (badges.ts). */
@@ -126,13 +125,6 @@ describe('значки: счётчики игрока', () => {
     expect(await store.tgStats(77)).toEqual({ matches: 3, wins: 2, rooms: 1, lastWin: 5_000, jackpots: 2, skulls: 1, cuts: 2 });
     expect(await store.tgStats(78)).toEqual({ matches: 0, wins: 0, rooms: 0, lastWin: null, jackpots: 0, skulls: 0, cuts: 0 });
     expect(STAR_MS).toBe(24 * 3600_000);
-  });
-
-  it('учёт по туннелю: op stats — только с числовым id игрока', async () => {
-    const store = new MemoryStore();
-    await store.bumpTgStats(77, { matches: 2, wins: 0, rooms: 0, winAt: null });
-    expect(await shopLedgerOp(localLedger(store), { op: 'stats', userId: 77 })).toEqual({ status: 200, body: { result: { matches: 2, wins: 0, rooms: 0, lastWin: null, jackpots: 0, skulls: 0, cuts: 0 } } });
-    expect((await shopLedgerOp(localLedger(store), { op: 'stats', userId: '77; drop' })).status).toBe(400);
   });
 
   it('значки-слоты: 777 и черепа — только свои вращения, по связке игрок ↔ сущность из итогов дубля', () => {
