@@ -43,7 +43,7 @@ export const en: Dict = {
     },
     party: {
       intro: 'Blend in. Party on.',
-      twistOn: 'Lights out! Sparkle!',
+      twistOn: 'Lights out!',
       twistOff: 'Lights back on',
       crowd: { freeze: 'Cheers!', jump: 'Gift!', dance: 'Conga!' },
       twistCrowd: { freeze: 'Make a wish!', jump: 'Fireworks!', dance: 'Sparklers!' },
@@ -155,6 +155,8 @@ export const en: Dict = {
     modTitle: 'Shooting rules:',
     withCrowd: 'Blended in!',
     late: 'You’re late!',
+    lateSpot: 'Too late! Spotlit',
+    wrongMove: 'Wrong move!',
     watchLate: 'Who’ll slip up?',
     findYourself: 'Where are you?',
     roundTheme: 'Take {n} · {theme}',

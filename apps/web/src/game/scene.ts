@@ -382,6 +382,8 @@ export class GameScene extends Phaser.Scene {
   private flashes: { x: number; y: number; t: number }[] = [];
   private musicResumeAt = 0;
   private crowdChoice: CrowdKind | null = null;
+  /** Своё нажатие на последнюю команду: опоздал ли (после стоп-кадра — сервер высветит, match.ts › judgeTick). */
+  private crowdPress: { warnAt: number; late: boolean } | null = null;
   private tut: Tutorial | null = null;
   private coachG!: Phaser.GameObjects.Graphics;
   private focusG!: Phaser.GameObjects.Graphics;
@@ -874,6 +876,7 @@ export class GameScene extends Phaser.Scene {
           const c = this.sim.world.crowd;
           if (c && this.me()?.crowdAnswered === c.warnAt) return;
           this.crowdChoice = kind;
+          if (c) this.crowdPress = { warnAt: c.warnAt, late: this.sim.world.time >= c.resumeAt };
           this.sim.intent({ k: 'crowd', kind });
         },
       });
@@ -1004,7 +1007,10 @@ export class GameScene extends Phaser.Scene {
       }
       if (b.id.startsWith('crowd-')) {
         const chosen = answered && b.id === 'crowd-' + this.crowdChoice;
-        this.drawPanel(b.x, b.y, b.w, b.h, chosen ? PAL.forest : PAL.dusk, b.pressed, chosen ? PAL.green : b.accent, this.crowdG);
+        // названный жест: не тот или с опозданием — рамка красная, как подпись (у «Толпа решает» ответ виден только после паузы)
+        const press = cr && this.crowdPress?.warnAt === cr.warnAt ? this.crowdPress : null;
+        const bad = chosen && !!cr && !cr.vote && !!press && (press.late || this.crowdChoice !== cr.kind);
+        this.drawPanel(b.x, b.y, b.w, b.h, chosen && !bad ? PAL.forest : PAL.dusk, b.pressed, bad ? PAL.red : chosen ? PAL.green : b.accent, this.crowdG);
         o?.icon?.setAlpha(answered && !chosen ? 0.35 : 1);
         if (o?.icon) o.icon.y = b.y + b.h / 2 + (b.pressed ? 1 : 0);
         continue;
@@ -1268,7 +1274,11 @@ export class GameScene extends Phaser.Scene {
           const inSpot = (m: { x: number; y: number }) => this.spots.some((p) => p.at === ev.at && Math.hypot(p.x - m.x, p.y - m.y) <= p.r);
           this.time.delayedCall(0, () => {
             const me = mine && this.sim.world.get(mine.eid);
-            this.showToast(me && me.alive && inSpot(me) ? this.t.game.spottedMe : this.t.game.spotted, 1500);
+            // «Ты в прожекторе!» — только если сбился сам: круг со смещённым центром задевает и соседей сбившегося бота
+            const c = this.sim.world.crowd;
+            const press = c && this.crowdPress?.warnAt === c.warnAt ? this.crowdPress : null;
+            const slipped = !c || !press || press.late || this.crowdChoice !== c.kind;
+            this.showToast(me && me.alive && inSpot(me) && slipped ? this.t.game.spottedMe : this.t.game.spotted, 1500);
           });
         }
         break;
@@ -3986,7 +3996,13 @@ export class GameScene extends Phaser.Scene {
         else if (cr.vote && answered) {
           const ok = this.crowdChoice === cr.kind;
           this.crowdText.setText(ok ? this.t.game.voteMajority : this.t.game.voteMinority).setFont(ok ? 'px-green' : 'px-red');
-        } else this.crowdText.setText(answered ? this.t.game.withCrowd : this.t.game.late).setFont(answered ? 'px-green' : 'px-red');
+        } else if (answered) {
+          // честно, как судит сервер: «Как все!» — только вовремя и тот жест; опоздал — луч всё равно будет
+          const press = this.crowdPress?.warnAt === cr.warnAt ? this.crowdPress : null;
+          const wrong = !!press && this.crowdChoice !== cr.kind;
+          const ok = !wrong && !press?.late;
+          this.crowdText.setText(wrong ? this.t.game.wrongMove : ok ? this.t.game.withCrowd : this.t.game.lateSpot).setFont(ok ? 'px-green' : 'px-red');
+        } else this.crowdText.setText(this.t.game.late).setFont('px-red');
       }
       this.crowdText.x = Math.round(90 - this.crowdText.width / 2);
       this.crowdText.setOrigin(0, 0);
