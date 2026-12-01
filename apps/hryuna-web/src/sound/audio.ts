@@ -9,14 +9,23 @@ import type { HSfx } from './synth';
  * звуком; та же починка звука iOS после фона), но без всего, что нужно только Массовке.
  */
 const KEY = 'hry:sound';
+const MUSIC_KEY = 'hry:music';
 /** Музыка относительно эффектов: ×3 (+9,5 дБ), как в Массовке — иначе на динамике её не слышно. */
 const MUSIC_GAIN = 3;
 
-function stored(): string | null {
+function stored(key = KEY): string | null {
   try {
-    return localStorage.getItem(KEY);
+    return localStorage.getItem(key);
   } catch {
     return null;
+  }
+}
+
+function save(key: string, on: boolean): void {
+  try {
+    localStorage.setItem(key, on ? 'on' : 'off');
+  } catch {
+    /* приватный режим */
   }
 }
 
@@ -42,7 +51,10 @@ export class HryAudio {
   private away = false;
   private broken = false;
   private probe: number | null = null;
+  /** Звуки (эффекты). */
   enabled = stored() !== 'off';
+  /** Музыка: своя настройка, по умолчанию — как звуки. */
+  musicOn = (stored(MUSIC_KEY) ?? stored()) !== 'off';
 
   constructor() {
     const away = () => {
@@ -51,7 +63,7 @@ export class HryAudio {
     };
     const back = () => {
       this.away = true; // подтвердит только касание
-      if (this.ctx && this.enabled) void this.ctx.resume().catch(() => undefined);
+      if (this.ctx && this.any) void this.ctx.resume().catch(() => undefined);
     };
     document.addEventListener('visibilitychange', () => (document.hidden ? away() : back()));
     window.addEventListener('pagehide', away);
@@ -90,18 +102,33 @@ export class HryAudio {
     this.player?.setIntensity(level);
   }
 
-  /** Кнопка звука: всё вкл/выкл. */
+  /** Хоть что-то звучит. */
+  get any(): boolean {
+    return this.enabled || this.musicOn;
+  }
+
+  /** Кнопка звука в игре: всё вкл/выкл. */
   toggle(): boolean {
-    this.enabled = !this.enabled;
-    try {
-      localStorage.setItem(KEY, this.enabled ? 'on' : 'off');
-    } catch {
-      /* приватный режим */
-    }
-    if (this.sfx) this.sfx.gain.value = this.enabled ? 1 : 0;
-    if (this.enabled) this.unlock();
+    const on = !this.any;
+    this.setSfxEnabled(on);
+    this.setMusicEnabled(on);
+    return on;
+  }
+
+  /** Звуки — лист настроек меню. */
+  setSfxEnabled(on: boolean): void {
+    this.enabled = on;
+    save(KEY, on);
+    if (this.sfx) this.sfx.gain.value = on ? 1 : 0;
+    if (on) this.unlock();
+  }
+
+  /** Музыка — лист настроек меню. */
+  setMusicEnabled(on: boolean): void {
+    this.musicOn = on;
+    save(MUSIC_KEY, on);
+    if (on) this.unlock();
     this.apply();
-    return this.enabled;
   }
 
   /** Правила смеси: одинаковый звук не чаще раза в 120 мс; важных одновременно не больше двух. */
@@ -124,7 +151,7 @@ export class HryAudio {
   unlock(): void {
     const ctx = this.ctx;
     if (!ctx) return this.build();
-    if (!this.enabled) return;
+    if (!this.any) return;
     if (ctx.state === 'closed' || this.broken) return this.rebuild();
     if (ctx.state === 'running' && !this.away) return;
     if (ctx.state !== 'running') void ctx.resume().catch(() => undefined);
@@ -135,7 +162,7 @@ export class HryAudio {
   private apply(): void {
     const p = this.player;
     if (!p) return;
-    if (this.wantMusic && this.enabled) {
+    if (this.wantMusic && this.musicOn) {
       if (!p.running) {
         p.start();
         p.setIntensity(this.intensity);

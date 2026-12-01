@@ -91,6 +91,8 @@ export interface HryInit {
   speed?: number;
   /** Без тумана (?dev&reveal) — смотреть бои ботов. */
   reveal?: boolean;
+  /** Выйти в главное меню (кнопка «Меню» в итогах). Нет — кнопки нет. */
+  onExit?: () => void;
 }
 
 /** Подсказка над панелью: имя и цена, что даёт, почему нельзя. */
@@ -261,7 +263,7 @@ export class HryScene extends Phaser.Scene {
     this.overlay.push(g);
     const t = this.text(W / 2, 22, this.d.title, 'yellow').setOrigin(0.5, 0).setScale(2).setDepth(Z_UI + 11);
     this.overlay.push(t);
-    const sub = this.text(W / 2, 48, this.init0.lang === 'ru' ? 'Выберите клан' : 'Pick a clan', 'mist').setOrigin(0.5, 0).setDepth(Z_UI + 11);
+    const sub = this.text(W / 2, 48, this.d.menu.pickClan, 'mist').setOrigin(0.5, 0).setDepth(Z_UI + 11);
     this.overlay.push(sub);
     this.d.clans.forEach((c, i) => {
       const y = 68 + i * 54;
@@ -322,14 +324,28 @@ export class HryScene extends Phaser.Scene {
     const i2 = this.add.image(98, 136, ICON_KEY('truffle')).setScrollFactor(0).setDepth(Z_UI + 11);
     const t2 = this.tiny(108, 133, String(Math.floor(p.st.harv)), 'white').setDepth(Z_UI + 11);
     const st = [i1, t1, i2, t2];
+    // «Ещё раз» и «Меню» рядом; без меню (превью одним файлом) — одна кнопка по центру
+    const exit = this.init0.onExit;
+    const ax = exit ? 52 : W / 2;
     const bg = this.add
-      .rectangle(W / 2, 160, 100, 22, Phaser.Display.Color.HexStringToColor(PAL.amber).color)
+      .rectangle(ax, 160, exit ? 68 : 100, 22, Phaser.Display.Color.HexStringToColor(PAL.amber).color)
       .setScrollFactor(0)
       .setDepth(Z_UI + 11)
       .setInteractive();
     bg.on('pointerup', () => this.scene.restart(this.init0));
-    const a = this.text(W / 2, 155, this.d.ui.again, 'ink').setOrigin(0.5, 0).setDepth(Z_UI + 12);
+    const a = this.text(ax, 155, this.d.ui.again, 'ink').setOrigin(0.5, 0).setDepth(Z_UI + 12);
     this.overlay.push(g, t, ...st, bg, a);
+    if (exit) {
+      const mb = this.add
+        .rectangle(128, 160, 66, 20, Phaser.Display.Color.HexStringToColor(PAL.night).color)
+        .setStrokeStyle(2, Phaser.Display.Color.HexStringToColor(PAL.amber).color)
+        .setScrollFactor(0)
+        .setDepth(Z_UI + 11)
+        .setInteractive();
+      mb.on('pointerup', exit);
+      const m = this.text(128, 155, this.d.menu.toMenu, 'sand').setOrigin(0.5, 0).setDepth(Z_UI + 12);
+      this.overlay.push(mb, m);
+    }
   }
 
   /* ---------- Мир ---------- */
@@ -1083,7 +1099,7 @@ export class HryScene extends Phaser.Scene {
     this.hudTime = this.tiny(W - 3, 3, '0:00', 'mist').setOrigin(1, 0);
     // звук и музыка: одна кнопка в шапке
     this.muteBtn = this.add
-      .image(W - 36, 1, ICON_KEY(this.audio.enabled ? 'sound' : 'mute'))
+      .image(W - 36, 1, ICON_KEY(this.audio.any ? 'sound' : 'mute'))
       .setOrigin(0)
       .setScale(0.75)
       .setScrollFactor(0)

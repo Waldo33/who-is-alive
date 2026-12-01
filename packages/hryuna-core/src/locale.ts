@@ -17,6 +17,24 @@ export interface HDict {
   /** Подсказки к кнопкам приказов. */
   tips: Record<TipId, { name: string; desc: string }>;
   msg: Record<MsgKey, string>;
+  /** Главное меню (как у Массовки) и лист настроек. */
+  menu: {
+    tagline: string;
+    play: string;
+    friends: string;
+    soon: string;
+    pickClan: string;
+    settings: string;
+    language: string;
+    music: string;
+    sfx: string;
+    on: string;
+    off: string;
+    howTo: string;
+    rules: string[];
+    close: string;
+    toMenu: string;
+  };
   ui: {
     build: string;
     army: string;
@@ -117,6 +135,29 @@ const ru: HDict = {
     bossSoon: 'Земля дрожит: скоро Матёрый Волк',
     bossOut: 'Матёрый Волк вышел на охоту!',
   },
+  menu: {
+    tagline: 'Три поросёнка, одна ферма. Строй дом, копай трюфели, отбивайся от волков и соседей.',
+    play: 'Играть',
+    friends: 'С друзьями',
+    soon: 'скоро',
+    pickClan: 'Выберите клан',
+    settings: 'Настройки',
+    language: 'Язык',
+    music: 'Музыка',
+    sfx: 'Звуки',
+    on: 'Вкл',
+    off: 'Выкл',
+    howTo: 'Как играть',
+    rules: [
+      'Тап по своим — выбрать, по земле — идти, по чужим — атаковать.',
+      'Хрюкомбайны копают трюфели: это деньги на стройку и армию.',
+      'Строй внизу экрана: заказ, ждёшь, тап по готовому — и ставишь у базы.',
+      'Улучшай дом: солома, хворост, кирпич открывают новые войска.',
+      'Победа — последний целый дом на ферме. Берегись Матёрого Волка.',
+    ],
+    close: 'Закрыть',
+    toMenu: 'Меню',
+  },
   ui: {
     build: 'Стройка',
     army: 'Армия',
@@ -216,6 +257,29 @@ const en: HDict = {
     cramped: 'Army is cramped: build a trough',
     bossSoon: 'The ground shakes: Alpha Wolf soon',
     bossOut: 'The Alpha Wolf is on the hunt!',
+  },
+  menu: {
+    tagline: 'Three little pigs, one farm. Build a house, dig truffles, fight off wolves and neighbours.',
+    play: 'Play',
+    friends: 'With friends',
+    soon: 'soon',
+    pickClan: 'Pick a clan',
+    settings: 'Settings',
+    language: 'Language',
+    music: 'Music',
+    sfx: 'Sounds',
+    on: 'On',
+    off: 'Off',
+    howTo: 'How to play',
+    rules: [
+      'Tap your pigs to select, ground to move, enemies to attack.',
+      'Harvesters dig truffles: money for buildings and troops.',
+      'Build from the bottom panel: order, wait, tap when ready and place near base.',
+      'Upgrade your house: straw, sticks, brick unlock new troops.',
+      'Win by having the last house standing. Beware the Alpha Wolf.',
+    ],
+    close: 'Close',
+    toMenu: 'Menu',
   },
   ui: {
     build: 'Build',

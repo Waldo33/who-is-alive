@@ -57,13 +57,13 @@ export async function mountHryuna(el: HTMLElement, init: HryInit): Promise<() =>
     document.removeEventListener('gesturestart', stop);
     document.removeEventListener('dblclick', stop);
     game.destroy(true);
+    stage.remove();
     getAudio().music(false);
   };
 }
 
-export function hryInitFromUrl(fontFamily: string): HryInit {
+export function hryInitFromUrl(fontFamily: string, lang: 'ru' | 'en'): HryInit {
   const q = new URLSearchParams(location.search);
-  const lang = q.get('lang') === 'en' || (!q.get('lang') && !/^(ru|uk|be|kk)/i.test(navigator.language)) ? 'en' : 'ru';
   const speed = Number(q.get('speed')) || 1;
   const dev = q.has('dev');
   return { fontFamily, lang, speed: dev ? speed : 1, reveal: dev && q.has('reveal') };
