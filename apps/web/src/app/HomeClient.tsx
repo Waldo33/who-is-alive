@@ -18,7 +18,7 @@ import { TG_APP } from '@/lib/env';
 import { Garland, Snow, useNewYear } from '@/ui/Festive';
 import { shareContent, withLang } from '@/lib/share';
 import { AuthError } from '@/lib/game-server';
-import { createRoom } from '@/net/room';
+import { DEFAULT_SETTINGS, createRoom } from '@/net/room';
 
 const CROWD = Array.from({ length: 11 }, (_, i) => i);
 const CODE_RE = /^[ABCDEFGHJKMNPQRSTUVWXYZ]{4}$/;
@@ -119,7 +119,14 @@ export default function HomeClient() {
     setBusy(true);
     setError('');
     try {
-      const c = await createRoom(playerName(t), undefined, lang, invite);
+      // ещё ни одного сыгранного матча на этом телефоне — первый матч комнаты мягкий (GameConfig.newbie)
+      let fresh = false;
+      try {
+        fresh = localStorage.getItem('kto:played') !== '1';
+      } catch {
+        /* приватный режим */
+      }
+      const c = await createRoom(playerName(t), fresh ? { ...DEFAULT_SETTINGS, newbie: true } : undefined, lang, invite);
       track('room_create', { code: c });
       // в Telegram — дождаться SDK до перехода: он сохранит параметры запуска (полный экран, профиль)
       if (inTelegram()) await bootTelegram();

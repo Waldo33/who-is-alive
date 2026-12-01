@@ -454,3 +454,30 @@ describe('Напряжение: новые механики', () => {
     expect(sim.world.boss).toBeNull();
   });
 });
+
+describe('Первый матч новичка (cfg.newbie)', () => {
+  it('стоп-кадр первых команд длиннее, потом обычный; условий съёмки нет', () => {
+    const cfg = makeConfig({ newbie: true, roundModChance: 1, leadTheme: 0 });
+    const sim = new MatchSim(cfg, players, 501);
+    expect(sim.theme).toBe(0);
+    const pauses: number[] = [];
+    sim.world.listeners.push((ev: WorldEvent) => {
+      if (ev.t === 'crowd' && !ev.slot && !ev.watchUntil) pauses.push(ev.resumeAt - ev.showAt);
+    });
+    runUntil(sim, () => sim.round >= 2 && sim.phase === 'play', 20 * 400);
+    expect(sim.round).toBeGreaterThanOrEqual(2);
+    expect(pauses.slice(0, 3)).toEqual([2500, 2000, cfg.crowdPauseMs]);
+    expect(inner(sim).mod).toBe(0);
+  });
+
+  it('обычный матч: условия съёмки со 2-го дубля бывают, стоп-кадр обычный', () => {
+    const sim = dayMatch(makeConfig({ roundModChance: 1 }), 501);
+    const pauses: number[] = [];
+    sim.world.listeners.push((ev: WorldEvent) => {
+      if (ev.t === 'crowd' && !ev.slot && !ev.watchUntil) pauses.push(ev.resumeAt - ev.showAt);
+    });
+    runUntil(sim, () => sim.round >= 2 && sim.phase === 'play', 20 * 400);
+    expect(pauses[0]).toBe(makeConfig().crowdPauseMs);
+    if (!hasSanity(sim.theme) && !hasSlots(sim.theme)) expect(inner(sim).mod).toBeGreaterThan(0);
+  });
+});

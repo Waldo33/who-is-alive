@@ -9,6 +9,9 @@ import { deathClipJob } from './death-clip';
 // только тип: код монтажа живёт в отдельном процессе (film-worker.ts) и в основную сборку не попадает
 import type { FilmTake } from '../../web/src/game/film';
 
+/** Первый матч новичка — до стольких очков (~3 минуты вместо ~5). */
+const NEWBIE_SCORE = 5;
+
 /** Сезонная тема первого дубля — по московской дате (игроки в основном из России). */
 function seasonLeadThemeNow(now = Date.now()): number {
   const d = new Date(now + 3 * 3600_000);
@@ -713,6 +716,8 @@ export class Room {
       strictCrowd: !!this.settings.strictCrowd,
       leadTheme: seasonLeadThemeNow(),
     };
+    // первый матч режиссёра-новичка (только первый матч комнаты): мягкие правила, до 5 очков, Парк первым
+    if (this.settings.newbie && !this.played) Object.assign(cfg, { newbie: true, scoreToWin: NEWBIE_SCORE, leadTheme: 0 });
     const seed = Math.floor(Math.random() * 2 ** 31);
     this.runner?.stop();
     this.status = 'playing';

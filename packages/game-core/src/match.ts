@@ -292,6 +292,8 @@ export class MatchSim {
   private forcedKind: CrowdKind | null = null;
   private moodOn = false;
   private crowdCount = 0;
+  /** Команд толпы за весь матч (первый матч новичка: стоп-кадр первых команд длиннее, cfg.newbiePauseMs). */
+  private matchCrowds = 0;
   /** Леший в этом дубле уже прошёл (тема с рассудком). */
   /** Какой приход Лешего следующий (sanity.ts › leshyVisits). */
   private leshyIdx = 0;
@@ -497,7 +499,7 @@ export class MatchSim {
   private pickMod(): void {
     const prev = this.mod;
     this.mod = 0;
-    if (this.round <= 1 || !this.cfg.roundMods || !this.rng.chance(this.cfg.roundModChance)) return;
+    if (this.round <= 1 || this.cfg.newbie || !this.cfg.roundMods || !this.rng.chance(this.cfg.roundModChance)) return;
     // «Купальская ночь» и «Казино» — свои режимы: условий съёмки в них нет (случайность берём всё равно — ход матча тот же)
     if (hasSanity(this.theme) || hasSlots(this.theme)) return;
     // «Один удар» в офисе не к месту: там удары и так выдаёт только подвал
@@ -694,7 +696,8 @@ export class MatchSim {
   private fireCrowd(kind: CrowdKind, vote: boolean, ghost = false, pauseMs?: number, watchMs?: number): void {
     const t = this.world.time;
     const cfg = this.cfg;
-    const pause = pauseMs ?? crowdPauseMs(cfg);
+    const pause = pauseMs ?? (cfg.newbie && !cfg.kidsMode ? (cfg.newbiePauseMs[this.matchCrowds] ?? crowdPauseMs(cfg)) : crowdPauseMs(cfg));
+    this.matchCrowds++;
     const resumeAt = t + pause;
     const windowEnd = resumeAt + cfg.crowdLateMs;
     // Леший смотрит и после окна ответа: приговор — в watchUntil (judgeTick)
@@ -1671,6 +1674,7 @@ export class MatchSim {
       this.matchKills[p.pid] = 0;
     }
     this.round = 0;
+    this.matchCrowds = 0;
     this.roundAwards = [];
     this.match = null;
     this.startRound();

@@ -99,7 +99,8 @@ export class AiPlayer implements AiAgent {
         const target = this.topSuspect(sim, Infinity) ?? (me.accused === null || !w.get(me.accused)?.alive ? this.randomOther(sim) : null);
         if (target !== null && target !== me.accused) sim.intent(this.pid, { k: 'accuse', eid: target });
       }
-      if (me.clapsLeft > 0 && t >= me.clapAt && sim.ghostCrowdAt(t) !== null && this.rng.chance(0.006)) {
+      // первый матч новичка: в дублях 1–2 ИИ жест не загадывает — сначала обычные команды
+      if (me.clapsLeft > 0 && t >= me.clapAt && !(sim.cfg.newbie && sim.round <= 2) && sim.ghostCrowdAt(t) !== null && this.rng.chance(0.006)) {
         sim.intent(this.pid, { k: 'clap', kind: this.rng.pick<CrowdKind>(['freeze', 'jump', 'dance']) });
       }
       return;
@@ -169,7 +170,9 @@ export class AiPlayer implements AiAgent {
     const cfg = sim.cfg;
     const lv = aiLevel(cfg);
     const need = cfg.aiSuspectMin[lv];
-    const warm = t < sim.playStart + cfg.aiWarmupSec[lv] * 1000;
+    // первый матч новичка: в первом дубле ИИ дольше не бьёт — новичок успевает понять, что происходит
+    const warmSec = cfg.newbie && sim.round <= 1 ? Math.max(cfg.aiWarmupSec[lv], cfg.newbieAiWarmupSec) : cfg.aiWarmupSec[lv];
+    const warm = t < sim.playStart + warmSec * 1000;
     // в офисе не дерутся — только в подвале (themes.ts › fight)
     const armed = me.attacksLeft > 0 && canFight(sim.theme, w.twist);
     if (armed && !warm) {
