@@ -75,5 +75,6 @@ export function planOf(st: ShopState | null, waiting = false): PlanTask[] {
     badges: st?.badges ?? badgesOf(NO_STATS, items, Date.now()),
     slotIn: st?.slotIn ?? null,
     career: c ? { matches: c.matches, wins: c.wins, cuts: c.cuts, taken: c.taken } : null,
+    later: st?.later ?? [],
   });
 }

@@ -227,7 +227,7 @@ export default function PlanClient({ initial = 'tasks' }: { initial?: PlanTab })
               {fmt(t.haul.take, { n: waitN })}
             </button>
           ) : st?.earnNext ? (
-            <p className="plan-note hot">{t.limit}</p>
+            <p className="plan-note hot">{st.later?.length ? t.limitLater : t.limit}</p>
           ) : !signed ? (
             <p className="plan-note">{t.noTg}</p>
           ) : null}
@@ -241,7 +241,7 @@ export default function PlanClient({ initial = 'tasks' }: { initial?: PlanTab })
                       <small>{stepText(DICTS[lang], x)}</small>
                       <Ladder n={x.step.n} of={x.step.of} part={(x.n ?? 0) / (x.of ?? 1)} />
                     </>
-                  ) : x.id === 'slot' ? <small>{t.slotSub}</small> : x.done ? <small>✓ {t.have}</small> : x.n !== null && x.of !== null ? <small>{fmt(t.page, { n: x.n, of: x.of })}</small> : null}
+                  ) : x.id === 'slot' ? <small>{t.slotSub}</small> : x.done ? <small>✓ {t.have}</small> : x.later ? <small>✓ {t.later}</small> : x.n !== null && x.of !== null ? <small>{fmt(t.page, { n: x.n, of: x.of })}</small> : null}
                 </span>
                 <span className="plan-rew">
                   {planShown(x).map((r) =>

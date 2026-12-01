@@ -23,6 +23,14 @@ describe('Съёмочный план', () => {
     expect(t.rewards.map((r) => `${r.kind}:${'id' in r ? r.id : ''}`)).toEqual(expect.arrayContaining(['sticker:busted', 'emoji:ev_clairvoyant']));
   });
 
+  it('стикер отложен дневным лимитом — задание помечено «завтра», но не выполнено', () => {
+    const win = (later: string[]) => planTasks(base({ items: ['starter', 'kotBanan'], later })).find((x) => x.id === 'win')!;
+    expect(win([]).later).toBeUndefined();
+    const t = win(['happyTears']);
+    expect(t.later).toBe(true);
+    expect(t.done).toBe(false);
+  });
+
   it('всё открыто — задание выполнено и уходит в конец', () => {
     const t = planTasks(base({ items: ['starter'], open: ['offscreen'], emoji: ['ev_accuse'] }));
     const accuse = t.find((x) => x.id === 'accuse')!;
