@@ -26,6 +26,10 @@ export function pickLang(): HLang {
 export interface MenuOptions {
   lang: HLang;
   onPlay: (lang: HLang) => void;
+  /** «С друзьями»: новая комната (code нет) или вход по коду. Нет — кнопка серая «скоро». */
+  onFriends?: (lang: HLang, code?: string) => void;
+  /** Ошибка с прошлого раза (нет комнаты, все места заняты) — показать под кнопками. */
+  error?: string;
 }
 
 /** Пиксельная шестерёнка 12×12 — та же, что у Массовки. */
@@ -43,7 +47,7 @@ const GEAR_ROWS = [
   '..#..##..#..',
   '.....##.....',
 ];
-const GEAR = `<svg viewBox="0 0 12 12" width="24" height="24" aria-hidden="true" shape-rendering="crispEdges" fill="currentColor">${GEAR_ROWS.flatMap(
+export const GEAR = `<svg viewBox="0 0 12 12" width="24" height="24" aria-hidden="true" shape-rendering="crispEdges" fill="currentColor">${GEAR_ROWS.flatMap(
   (r, y) => [...r].map((c, x) => (c === '#' ? `<rect x="${x}" y="${y}" width="1" height="1"/>` : '')),
 ).join('')}</svg>`;
 
@@ -59,12 +63,12 @@ const CROWD: [UnitKind, number][] = [
 ];
 
 let frames: string[][] | null = null;
-function crowdFrames(): string[][] {
+export function crowdFrames(): string[][] {
   frames ??= CROWD.map(([k, o]) => UNIT_FRAMES.map((f) => _draw.unit(k, o, f).toDataURL()));
   return frames;
 }
 
-const esc = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+export const esc = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 
 /** Показать меню в el; вернёт «убрать». */
 export function mountMenu(el: HTMLElement, opts: MenuOptions): () => void {
@@ -79,6 +83,7 @@ export function mountMenu(el: HTMLElement, opts: MenuOptions): () => void {
   sheet.setAttribute('aria-modal', 'true');
   el.append(root, sheet);
   const imgs: HTMLImageElement[] = [];
+  let codeOpen = false;
 
   const render = () => {
     const d = HRY_DICTS[lang];
@@ -92,9 +97,21 @@ export function mountMenu(el: HTMLElement, opts: MenuOptions): () => void {
       <p class="tag">${esc(m.tagline)}</p>
       <div class="hry-actions">
         <button type="button" class="btn" data-play>${esc(m.play)}</button>
-        <button type="button" class="btn alt" disabled>${esc(m.friends)} <small>${esc(m.soon)}</small></button>
+        ${
+          opts.onFriends
+            ? `<button type="button" class="btn alt" data-friends>${esc(m.friends)}</button>`
+            : `<button type="button" class="btn alt" disabled>${esc(m.friends)} <small>${esc(m.soon)}</small></button>`
+        }
       </div>
-      <button type="button" class="link" data-howto>${esc(m.howTo)}</button>`;
+      ${
+        opts.onFriends
+          ? codeOpen
+            ? `<form class="hry-code"><input class="hry-code-in" maxlength="4" autocapitalize="characters" autocomplete="off" inputmode="text" placeholder="ABCD" aria-label="${esc(m.room)}"><button class="btn small" disabled>${esc(m.join)}</button></form>`
+            : `<button type="button" class="link" data-code>${esc(m.haveCode)}</button>`
+          : ''
+      }
+      <button type="button" class="link" data-howto>${esc(m.howTo)}</button>
+      ${opts.error ? `<p class="hry-err" role="alert">${esc(m.errors[opts.error as keyof typeof m.errors] ?? m.errors.bad_msg)}</p>` : ''}`;
     const crowd = root.querySelector('.hry-crowd')!;
     imgs.length = 0;
     crowdFrames().forEach((fr, i) => {
@@ -109,6 +126,25 @@ export function mountMenu(el: HTMLElement, opts: MenuOptions): () => void {
       imgs.push(img);
     });
     root.querySelector('[data-play]')!.addEventListener('click', () => opts.onPlay(lang));
+    root.querySelector('[data-friends]')?.addEventListener('click', () => opts.onFriends?.(lang));
+    root.querySelector('[data-code]')?.addEventListener('click', () => {
+      codeOpen = true;
+      render();
+      root.querySelector<HTMLInputElement>('.hry-code-in')?.focus();
+    });
+    const form = root.querySelector<HTMLFormElement>('.hry-code');
+    if (form) {
+      const inp = form.querySelector('input')!;
+      const btn = form.querySelector('button')!;
+      inp.addEventListener('input', () => {
+        inp.value = inp.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);
+        btn.disabled = inp.value.length !== 4;
+      });
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        if (inp.value.length === 4) opts.onFriends?.(lang, inp.value);
+      });
+    }
     root.querySelector('.hry-gear')!.addEventListener('click', () => openSheet(false));
     root.querySelector('[data-howto]')!.addEventListener('click', () => openSheet(true));
   };
@@ -250,12 +286,16 @@ const CSS = `
 .hry-sheet-actions{display:flex;gap:10px;justify-content:flex-end;align-items:center;margin-top:16px}
 .hry-sheet-actions button{font:inherit;font-size:11px;min-height:48px;padding:0 16px;border:0;border-radius:0;cursor:pointer;background:#feae34;color:#181425;box-shadow:0 4px 0 #be4a2f,0 0 0 2px #181425}
 .hry-seg button:focus-visible,.hry-sheet-actions button:focus-visible,.hry-learn:focus-visible{outline:2px solid #fee761;outline-offset:2px}
+.hry-code{display:flex;gap:8px;align-items:stretch}
+.hry-code-in{font:inherit;font-size:18px;width:7ch;text-align:center;letter-spacing:4px;text-transform:uppercase;background:#262b44;color:#fee761;border:2px solid #3a4466;border-radius:0;padding:10px}
+.hry-home .btn.small{min-height:48px;padding:12px 16px;font-size:11px}
+.hry-err{color:#f6757a!important}
 .hry-credit{margin:0 auto 0 0;font-size:8px;color:#8b9bb4}
 @media (max-height:540px){.hry-sheet-box{padding-top:12px}.hry-sheet h2{margin-bottom:8px}.hry-set{margin-bottom:6px}.hry-learn{margin:2px 0 6px;min-height:44px}.hry-sheet-actions{margin-top:4px}}
 `;
 
 let cssAdded = false;
-function ensureCss(): void {
+export function ensureCss(): void {
   if (cssAdded) return;
   cssAdded = true;
   const s = document.createElement('style');

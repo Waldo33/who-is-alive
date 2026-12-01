@@ -111,6 +111,9 @@ export function makeServer(opts: { maxPlayers?: number; tick?: boolean } = {}): 
           if (e) err(e);
           return;
         }
+        case 'me':
+          room?.setMe(conn, cleanNick(m.nick, '?'), m.clan);
+          return;
         case 'cmd':
           room?.cmd(conn, toCmd(m.c));
           return;

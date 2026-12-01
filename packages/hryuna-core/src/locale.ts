@@ -34,6 +34,20 @@ export interface HDict {
     rules: string[];
     close: string;
     toMenu: string;
+    haveCode: string;
+    join: string;
+    room: string;
+    invite: string;
+    copied: string;
+    name: string;
+    start: string;
+    waitHost: string;
+    botsFill: string;
+    back: string;
+    host: string;
+    offline: string;
+    link: string;
+    errors: Record<'full' | 'no_room' | 'started' | 'bad_msg' | 'not_host' | 'net', string>;
   };
   ui: {
     build: string;
@@ -157,6 +171,27 @@ const ru: HDict = {
     ],
     close: 'Закрыть',
     toMenu: 'Меню',
+    haveCode: 'У меня есть код',
+    join: 'Войти',
+    room: 'Комната',
+    invite: 'Позвать друзей',
+    copied: 'Ссылка скопирована',
+    name: 'Имя',
+    start: 'Начать',
+    waitHost: 'Ждём, когда хозяин начнёт',
+    botsFill: 'Пустые места займут боты',
+    back: 'Назад',
+    host: 'хозяин',
+    offline: 'нет связи',
+    link: 'Связь пропала, возвращаемся…',
+    errors: {
+      full: 'Все места заняты, попробуйте позже',
+      no_room: 'Такой комнаты нет',
+      started: 'Матч в этой комнате уже идёт',
+      bad_msg: 'Что-то пошло не так',
+      not_host: 'Начать может только хозяин',
+      net: 'Нет связи с сервером',
+    },
   },
   ui: {
     build: 'Стройка',
@@ -280,6 +315,27 @@ const en: HDict = {
     ],
     close: 'Close',
     toMenu: 'Menu',
+    haveCode: 'I have a code',
+    join: 'Join',
+    room: 'Room',
+    invite: 'Invite friends',
+    copied: 'Link copied',
+    name: 'Name',
+    start: 'Start',
+    waitHost: 'Waiting for the host to start',
+    botsFill: 'Bots take the empty seats',
+    back: 'Back',
+    host: 'host',
+    offline: 'offline',
+    link: 'Connection lost, reconnecting…',
+    errors: {
+      full: 'All seats are taken, try later',
+      no_room: 'No such room',
+      started: 'A match is already on in this room',
+      bad_msg: 'Something went wrong',
+      not_host: 'Only the host can start',
+      net: 'No connection to the server',
+    },
   },
   ui: {
     build: 'Build',

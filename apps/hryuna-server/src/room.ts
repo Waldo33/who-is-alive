@@ -101,6 +101,15 @@ export class Room {
     this.lobby();
   }
 
+  /** Имя и клан в лобби (в матче — уже нельзя). */
+  setMe(conn: Conn, nick: string, clan: number): void {
+    const i = this.seatOf(conn);
+    if (i < 0 || (this.G && !this.G.over)) return;
+    this.seats[i].nick = nick;
+    this.seats[i].clan = clan;
+    this.lobby();
+  }
+
   seatOf(conn: Conn): number {
     return this.seats.findIndex((s) => s.conn === conn);
   }

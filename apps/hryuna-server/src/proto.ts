@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { BK, MH, MW, T, UK } from '@kto/hryuna-core';
-import type { Cmd, GameSettings, HFrame, PlayerSpec } from '@kto/hryuna-core';
+import type { Cmd } from '@kto/hryuna-core';
 
 /**
  * Протокол «Хрюны» поверх WebSocket (/ws). Всё, что прислал телефон, — чужое: форма проверяется здесь,
@@ -43,6 +43,8 @@ const code = z.string().regex(/^[A-Z]{4}$/);
 export const ClientMsg = z.discriminatedUnion('t', [
   /** Войти: в комнату по коду (нет кода — новая), или вернуться на своё место по ключу места. */
   z.object({ t: z.literal('join'), code: code.optional(), nick: z.string().max(64), clan: z.number().int().min(0).max(3), seat: z.string().regex(/^[a-z0-9]{16,32}$/).optional() }),
+  /** В лобби: сменить имя и клан. */
+  z.object({ t: z.literal('me'), nick: z.string().max(64), clan: z.number().int().min(0).max(3) }),
   /** Первый в комнате начинает матч; пустые места — боты. */
   z.object({ t: z.literal('start') }),
   z.object({ t: z.literal('cmd'), c: CmdSchema }),
@@ -50,23 +52,7 @@ export const ClientMsg = z.discriminatedUnion('t', [
 ]);
 export type ClientMsg = z.infer<typeof ClientMsg>;
 
-export interface LobbySeat {
-  nick: string;
-  clan: number;
-  bot: boolean;
-  online: boolean;
-}
-
-/** Сервер → телефон. */
-export type ServerMsg =
-  | { t: 'lobby'; code: string; you: number; host: number; seats: LobbySeat[] }
-  /** Ключ своего места: вернуться после обрыва (хранить в вкладке). */
-  | { t: 'seat'; code: string; seat: string }
-  /** Матч начался (или вернулись в идущий): из зерна телефон сам строит карту. */
-  | { t: 'start'; seed: number; players: PlayerSpec[]; settings: GameSettings; slot: number }
-  | ({ t: 'f' } & HFrame)
-  | { t: 'pong'; n: number }
-  | { t: 'error'; error: string };
+export type { LobbySeat, ServerMsg } from '@kto/hryuna-core';
 
 export function toCmd(c: z.infer<typeof CmdSchema>): Cmd {
   return c as Cmd;

@@ -7,3 +7,4 @@ export * from './bots';
 export * from './match';
 export * from './locale';
 export * from './view';
+export * from './wire';

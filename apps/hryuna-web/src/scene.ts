@@ -14,15 +14,17 @@ import {
   U,
   UPG,
   advance,
+  applyFrame,
   canPlaceRaw,
   harvCap,
   hfmt,
   msgText,
   newGame,
   ownBlds,
+  shadowGame,
   tileOf,
 } from '@kto/hryuna-core';
-import type { BldKind, Cmd, Ent, Game, GameEvent, HDict, MsgKey, TipId, Unit } from '@kto/hryuna-core';
+import type { BldKind, Cmd, Ent, Game, GameEvent, GameSettings, HDict, HFrame, MsgKey, PlayerSpec, TipId, Unit } from '@kto/hryuna-core';
 import { registerFonts } from './font';
 import { getAudio } from './sound/audio';
 import type { HSfx } from './sound/synth';
@@ -93,6 +95,16 @@ export interface HryInit {
   reveal?: boolean;
   /** Выйти в главное меню (кнопка «Меню» в итогах). Нет — кнопки нет. */
   onExit?: () => void;
+  /** Сетевой матч: считает сервер, сцена только рисует кадры и шлёт приказы (net.ts). */
+  net?: NetMatch;
+}
+
+/** Матч на сервере глазами сцены. */
+export interface NetMatch {
+  start: { seed: number; players: PlayerSpec[]; settings: GameSettings; slot: number };
+  /** Кадры с прошлого раза (10 в секунду). */
+  take(): HFrame[];
+  send(c: Cmd): void;
 }
 
 /** Подсказка над панелью: имя и цена, что даёт, почему нельзя. */
@@ -149,6 +161,9 @@ export class HryScene extends Phaser.Scene {
   private acc = 0;
   private prev = new Map<number, [number, number]>();
   private pending: [number, Cmd][] = [];
+  /** Сетевой матч: когда пришёл последний кадр (для плавного движения между кадрами), центрирован ли дом. */
+  private frameAt = 0;
+  private centered = false;
   private sprites = new Map<number, Phaser.GameObjects.Image>();
   private chunkTex: Phaser.Textures.CanvasTexture[] = [];
   private chunkDirty = new Set<number>();
@@ -238,7 +253,8 @@ export class HryScene extends Phaser.Scene {
     this.cameras.main.setBackgroundColor(PAL.ink);
     this.input.addPointer(1);
     this.buildUi();
-    this.showStart();
+    if (this.init0.net) this.startNet(this.init0.net);
+    else this.showStart();
     (window as unknown as { __hry: HryScene }).__hry = this;
   }
 
@@ -307,6 +323,21 @@ export class HryScene extends Phaser.Scene {
     this.audio.play('hReady');
   }
 
+  /** Сетевой матч: клан выбран в лобби, мир — из зерна, всё остальное — из кадров сервера. */
+  private startNet(net: NetMatch): void {
+    const st = net.start;
+    this.slot = st.slot;
+    this.clan = st.players[st.slot].clan;
+    this.G = shadowGame({ seed: st.seed, players: st.players, settings: st.settings });
+    this.buildWorld();
+    this.started = true;
+    this.toast(this.d.ui.hint, 'info', 5000);
+    this.audio.setSong(HRY_MUSIC);
+    this.audio.setIntensity(0);
+    this.audio.music(true);
+    this.audio.play('hReady');
+  }
+
   private showEnd(win: boolean): void {
     if (this.ended) return;
     this.ended = true;
@@ -332,7 +363,8 @@ export class HryScene extends Phaser.Scene {
       .setScrollFactor(0)
       .setDepth(Z_UI + 11)
       .setInteractive();
-    bg.on('pointerup', () => this.scene.restart(this.init0));
+    // сетевой матч заново — из лобби (этап 2); пока «Ещё раз» — тоже в меню
+    bg.on('pointerup', () => (this.init0.net ? exit?.() : this.scene.restart(this.init0)));
     const a = this.text(ax, 155, this.d.ui.again, 'ink').setOrigin(0.5, 0).setDepth(Z_UI + 12);
     this.overlay.push(g, t, ...st, bg, a);
     if (exit) {
@@ -479,6 +511,7 @@ export class HryScene extends Phaser.Scene {
 
   update(_t: number, delta: number): void {
     if (!this.started) return;
+    if (this.init0.net) return this.updateNet(this.init0.net);
     const G = this.G;
     this.acc += Math.min(250, delta) * this.speed;
     let stepped = 0;
@@ -513,6 +546,56 @@ export class HryScene extends Phaser.Scene {
     }
     const me = G.players[this.slot];
     if (!this.ended && (G.over || !me.alive)) this.showEnd(me.alive && G.winner === this.slot);
+  }
+
+  /**
+   * Сетевой матч: кадр сервера каждые 100 мс. Юниты идут от прошлого места к новому за эти 100 мс
+   * (картинка отстаёт на кадр, зато без рывков). Опоздали кадры пачкой — все, кроме последнего, сразу.
+   */
+  private updateNet(net: NetMatch): void {
+    const G = this.G;
+    const now = this.time.now;
+    const fresh = net.take();
+    for (let k = 0; k < fresh.length; k++) {
+      if (k === fresh.length - 1) {
+        this.prev.clear();
+        for (const e of G.ents.values()) if (e.cat === 'u') this.prev.set(e.id, [e.x, e.y]);
+      }
+      applyFrame(G, fresh[k], this.slot);
+      for (const ev of G.events) this.onEvent(ev);
+      G.events.length = 0;
+    }
+    const stepped = fresh.length;
+    if (stepped) {
+      this.frameAt = now;
+      for (const i of G.truDirty) {
+        const s = truffleStage(G.map.tru[i]);
+        if (s !== this.truStage[i]) {
+          this.truStage[i] = s;
+          this.markTile(i);
+        }
+      }
+      G.truDirty.clear();
+      this.computeVis();
+      if (!this.centered) {
+        const home = ownBlds(G, this.slot).find((b) => b.kind === 'home');
+        if (home) {
+          this.centerOn(home.x * SCALE, home.y * SCALE);
+          this.centered = true;
+        }
+      }
+      if (G.tick % 20 < 2) this.redrawChunks();
+    }
+    this.drawEnts(Math.min(1, (now - this.frameAt) / 100));
+    this.drawFx();
+    if (stepped) {
+      if (G.tick % 20 < 2) this.updateMood();
+      this.drawMini();
+      this.updateHud();
+      this.updatePanel();
+    }
+    const me = G.players[this.slot];
+    if (!this.ended && this.centered && (G.over || !me.alive)) this.showEnd(me.alive && G.winner === this.slot);
   }
 
   private onEvent(ev: GameEvent): void {
@@ -913,7 +996,8 @@ export class HryScene extends Phaser.Scene {
   }
 
   private send(c: Cmd): void {
-    this.pending.push([this.slot, c]);
+    if (this.init0.net) this.init0.net.send(c);
+    else this.pending.push([this.slot, c]);
   }
 
   private marker(x: number, y: number, c?: string): void {

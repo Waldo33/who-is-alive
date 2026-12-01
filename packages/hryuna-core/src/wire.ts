@@ -1,0 +1,33 @@
+import type { Cmd, GameSettings, PlayerSpec } from './types';
+import type { HFrame } from './view';
+
+/**
+ * Сообщения сетевой игры «Хрюны» (WebSocket /ws): общие для сервера (apps/hryuna-server, там же проверка
+ * формы zod) и телефона (apps/hryuna-web › net.ts). Менять только расширением: открытые вкладки живут на
+ * прошлой версии.
+ */
+export interface LobbySeat {
+  nick: string;
+  clan: number;
+  bot: boolean;
+  online: boolean;
+}
+
+/** Сервер → телефон. */
+export type ServerMsg =
+  | { t: 'lobby'; code: string; you: number; host: number; seats: LobbySeat[] }
+  /** Ключ своего места: вернуться после обрыва. */
+  | { t: 'seat'; code: string; seat: string }
+  /** Матч начался (или вернулись в идущий): из зерна телефон сам строит карту. */
+  | { t: 'start'; seed: number; players: PlayerSpec[]; settings: GameSettings; slot: number }
+  | ({ t: 'f' } & HFrame)
+  | { t: 'pong'; n: number }
+  | { t: 'error'; error: string };
+
+/** Телефон → сервер. */
+export type ClientMsgT =
+  | { t: 'join'; code?: string; nick: string; clan: number; seat?: string }
+  | { t: 'me'; nick: string; clan: number }
+  | { t: 'start' }
+  | { t: 'cmd'; c: Cmd }
+  | { t: 'ping'; n: number };
