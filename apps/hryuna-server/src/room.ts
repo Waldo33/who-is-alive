@@ -75,7 +75,8 @@ export class Room {
       i = this.seats.length - 1;
     }
     this.emptySince = 0;
-    conn.send({ t: 'seat', code: this.code, seat: this.seats[i].key });
+    // inst — свой экземпляр (синий/зелёный): после обрыва идущий матч ищут у него (/i/<цвет>/ws)
+    conn.send({ t: 'seat', code: this.code, seat: this.seats[i].key, inst: process.env.HRY_COLOR || undefined });
     if (this.result && !(this.G && !this.G.over)) conn.send(this.result);
     const slot = this.slotOf.get(i);
     if (this.G && slot !== undefined) {
@@ -102,6 +103,34 @@ export class Room {
     }
     if (!this.online) this.emptySince = this.now();
     this.lobby();
+  }
+
+  /** Матч идёт (переезжать нельзя — доигрывается здесь). */
+  get playing(): boolean {
+    return !!this.G && !this.G.over;
+  }
+
+  dump(): RoomDump {
+    return { code: this.code, host: this.host, seats: this.seats.map((s) => ({ key: s.key, nick: s.nick, clan: s.clan })), result: this.result };
+  }
+
+  static load(d: RoomDump, now: () => number = Date.now): Room {
+    const r = new Room(d.code, now);
+    const t = now();
+    for (const s of d.seats.slice(0, SEATS)) r.seats.push({ key: s.key, nick: s.nick, clan: s.clan, conn: null, lostAt: t });
+    r.host = d.host < r.seats.length ? d.host : 0;
+    r.result = d.result;
+    r.emptySince = t;
+    return r;
+  }
+
+  /** Всем в комнате: переезжайте (сосед уже знает комнату), соединение закрыть. */
+  moveOut(): void {
+    for (const s of this.seats) {
+      s.conn?.send({ t: 'move' });
+      s.conn?.close();
+      s.conn = null;
+    }
   }
 
   /** Имя и клан в лобби (в матче — уже нельзя). */
@@ -170,8 +199,20 @@ export class Room {
   /** Один шаг матча; через шаг — кадры игрокам на связи. */
   tick(): void {
     const G = this.G;
-    if (!G || G.over) return;
     const t = this.now();
+    if (!G || G.over) {
+      // лобби: место без связи (переехали и не вернулись) освобождается через 15 секунд
+      const before = this.seats.length;
+      for (let i = this.seats.length - 1; i >= 0; i--) {
+        const s = this.seats[i];
+        if (!s.conn && t - s.lostAt > GRACE_MS) this.seats.splice(i, 1);
+      }
+      if (this.seats.length !== before) {
+        if (this.host >= this.seats.length) this.host = 0;
+        this.lobby();
+      }
+      return;
+    }
     for (const [seat, slot] of this.slotOf) {
       const s = this.seats[seat];
       if (!s.conn && s.lostAt && t - s.lostAt > GRACE_MS) G.players[slot].bot = true;
@@ -222,6 +263,14 @@ export class Room {
   }
 }
 
+/** Комната в лобби — для переезда к соседу при выкладке (без соединений: телефоны переподключатся). */
+export interface RoomDump {
+  code: string;
+  host: number;
+  seats: { key: string; nick: string; clan: number }[];
+  result: ServerMsg | null;
+}
+
 /** Все комнаты процесса: коды, лимит людей, часы матчей. */
 export class Rooms {
   readonly rooms = new Map<string, Room>();
@@ -257,6 +306,17 @@ export class Rooms {
       return r;
     }
     return null;
+  }
+
+  /** Принять комнаты от соседа (выкладка без обрыва). Код занят — пропустить (такого почти не бывает). */
+  load(dumps: RoomDump[]): number {
+    let n = 0;
+    for (const d of dumps) {
+      if (this.rooms.has(d.code) || !/^[A-Z]{4}$/.test(d.code)) continue;
+      this.rooms.set(d.code, Room.load(d, this.now));
+      n++;
+    }
+    return n;
   }
 
   /** Все матчи на шаг; пустые комнаты — вон. */

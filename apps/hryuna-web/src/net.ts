@@ -57,6 +57,10 @@ export class HryNet {
   private retry = 0;
   private code = '';
   private seat = '';
+  /** Свой экземпляр сервера (синий/зелёный): после обрыва идущий матч — у него. */
+  private inst = '';
+  /** Сервер выкладывается: переподключиться сразу, к /ws. */
+  private moving = false;
   private frames: HFrame[] = [];
   private nick: string;
   /** Матч на экране: кадры нужны. Нет (вылетел и смотрит лобби) — выбрасываем, иначе копятся. */
@@ -71,10 +75,11 @@ export class HryNet {
     this.nick = nick;
     this.clan = clan;
     try {
-      const s = JSON.parse(sessionStorage.getItem(SEAT_KEY) ?? 'null') as { code: string; seat: string } | null;
+      const s = JSON.parse(sessionStorage.getItem(SEAT_KEY) ?? 'null') as { code: string; seat: string; inst?: string } | null;
       if (s) {
         this.code = s.code;
         this.seat = s.seat;
+        this.inst = /^(blue|green)$/.test(s.inst ?? '') ? s.inst! : '';
       }
     } catch {
       /* приватный режим */
@@ -83,9 +88,11 @@ export class HryNet {
 
   /** Войти в комнату (нет кода — создать). */
   join(code?: string): void {
-    if (code && code !== this.code) this.seat = '';
+    if (code !== this.code || !code) {
+      this.seat = '';
+      this.inst = '';
+    }
     this.code = code ?? '';
-    if (!code) this.seat = '';
     this.connect();
   }
 
@@ -117,7 +124,7 @@ export class HryNet {
   private connect(): void {
     this.ws?.close();
     const base = serverBase().replace(/^http/, 'ws');
-    const ws = new WebSocket(base + '/ws');
+    const ws = new WebSocket(base + (this.inst ? `/i/${this.inst}/ws` : '/ws'));
     this.ws = ws;
     ws.onopen = () => {
       this.retry = 0;
@@ -136,8 +143,9 @@ export class HryNet {
     ws.onclose = () => {
       if (this.ws !== ws || this.closed) return;
       this.on.link(false);
-      // назад с ключом места: 0,5 → 1 → 2 → … 8 секунд
-      const ms = Math.min(8000, 500 * 2 ** this.retry++);
+      // назад с ключом места: 0,5 → 1 → 2 → … 8 секунд; переезд при выкладке — сразу
+      const ms = this.moving ? 0 : Math.min(8000, 500 * 2 ** this.retry++);
+      this.moving = false;
       setTimeout(() => {
         if (!this.closed && this.ws === ws) this.connect();
       }, ms);
@@ -149,8 +157,9 @@ export class HryNet {
       case 'seat':
         this.code = m.code;
         this.seat = m.seat;
+        this.inst = /^(blue|green)$/.test(m.inst ?? '') ? m.inst! : '';
         try {
-          sessionStorage.setItem(SEAT_KEY, JSON.stringify({ code: m.code, seat: m.seat }));
+          sessionStorage.setItem(SEAT_KEY, JSON.stringify({ code: m.code, seat: m.seat, inst: this.inst }));
         } catch {
           /* приватный режим */
         }
@@ -189,6 +198,11 @@ export class HryNet {
           }
         }
         return this.on.error(m.error);
+      case 'move':
+        this.inst = '';
+        this.moving = true;
+        this.ws?.close();
+        return;
       case 'result':
         return this.on.result({ winner: m.winner, rows: m.rows });
       case 'pong':

@@ -29,12 +29,14 @@ export interface ResultRow {
 export type ServerMsg =
   | { t: 'lobby'; code: string; you: number; host: number; seats: LobbySeat[] }
   /** Ключ своего места: вернуться после обрыва. */
-  | { t: 'seat'; code: string; seat: string }
+  | { t: 'seat'; code: string; seat: string; inst?: string }
   /** Матч начался (или вернулись в идущий): из зерна телефон сам строит карту. */
   | { t: 'start'; seed: number; players: PlayerSpec[]; settings: GameSettings; slot: number }
   | ({ t: 'f' } & HFrame)
   /** Итоги матча — всем в комнате (публичное: кто как сыграл). */
   | { t: 'result'; winner: number; rows: ResultRow[] }
+  /** Сервер выкладывается заново: переподключиться к /ws с тем же ключом места (комната уже там). */
+  | { t: 'move' }
   | { t: 'pong'; n: number }
   | { t: 'error'; error: string };
 

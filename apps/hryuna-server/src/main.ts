@@ -1,9 +1,18 @@
 import { makeServer, VERSION } from './server';
 
-/** Запуск: HRY_PORT (по умолчанию 8190), только 127.0.0.1. */
+/**
+ * Запуск: HRY_PORT (по умолчанию 8190), только 127.0.0.1. На сервере — синий/зелёный (служба hryuna@blue :8191,
+ * hryuna@green :8192, HRY_COLOR): новая версия встаёт рядом, старая по POST /internal/drain отдаёт лобби
+ * соседу, доигрывает матчи и выходит сама (infra/hryuna/site.sh).
+ */
 const port = Number(process.env.HRY_PORT) || 8190;
-const server = makeServer();
-server.http.listen(port, '127.0.0.1', () => console.log(`hryuna-server ${VERSION} :${port}`));
+const server = makeServer({
+  onDrained: () => {
+    console.log('выкладка: матчи доиграны, лобби у соседа — выхожу');
+    void server.close().then(() => process.exit(0));
+  },
+});
+server.http.listen(port, '127.0.0.1', () => console.log(`hryuna-server ${VERSION} ${process.env.HRY_COLOR ?? ''} :${port}`));
 // раз в минуту — самый долгий шаг матча (журнал; потом — метрики и тревога, этап 4)
 setInterval(() => {
   if (server.rooms.slowest > 50) console.log(`долгий шаг матча: ${server.rooms.slowest.toFixed(1)} мс`);

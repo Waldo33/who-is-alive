@@ -169,3 +169,66 @@ describe('hryuna-server: лимит игроков', () => {
     for (const p of [a, b, c, d]) p.close();
   });
 });
+
+describe('hryuna-server: выкладка без обрыва (синий/зелёный)', () => {
+  it('drain: лобби переезжает к соседу, телефоны переподключаются и находят свои места; без матчей — уходит', async () => {
+    let drained = false;
+    const blue = makeServer({ onDrained: () => (drained = true) });
+    const green = makeServer();
+    await new Promise<void>((r) => blue.http.listen(0, '127.0.0.1', r));
+    await new Promise<void>((r) => green.http.listen(0, '127.0.0.1', r));
+    const bp = (blue.http.address() as AddressInfo).port;
+    const gp = (green.http.address() as AddressInfo).port;
+    const a = new Phone(`ws://127.0.0.1:${bp}/ws`);
+    await a.open();
+    a.send({ t: 'join', nick: 'Аня', clan: 0 });
+    const seat = await a.wait('seat');
+    await a.wait('lobby');
+    // снаружи (через Caddy, с X-Forwarded-For) внутренние маршруты не открываются
+    const ext = await fetch(`http://127.0.0.1:${bp}/internal/drain`, { method: 'POST', headers: { 'X-Forwarded-For': '1.2.3.4' }, body: '{}' });
+    expect(ext.status).toBe(404);
+    const r = await fetch(`http://127.0.0.1:${bp}/internal/drain`, { method: 'POST', body: JSON.stringify({ to: `http://127.0.0.1:${gp}` }) });
+    expect(r.status).toBe(200);
+    await a.wait('move');
+    expect(green.rooms.get(seat.code)?.seats[0].nick).toBe('Аня');
+    // телефон переподключается к новому экземпляру с ключом места
+    const a2 = new Phone(`ws://127.0.0.1:${gp}/ws`);
+    await a2.open();
+    a2.send({ t: 'join', code: seat.code, seat: seat.seat, nick: 'Аня', clan: 0 });
+    const lob = await a2.wait('lobby');
+    expect(lob.seats.map((s) => s.nick)).toEqual(['Аня']);
+    expect(lob.you).toBe(0);
+    // на уходящем новых комнат нет — «переезжай»
+    const late = new Phone(`ws://127.0.0.1:${bp}/ws`);
+    await late.open();
+    late.send({ t: 'join', nick: 'x', clan: 1 });
+    await late.wait('move');
+    await new Promise((res) => setTimeout(res, 1200));
+    expect(drained).toBe(true);
+    for (const p of [a, a2, late]) p.close();
+    await blue.close();
+    await green.close();
+  });
+
+  it('drain: идущий матч доигрывается на старом экземпляре', async () => {
+    let drained = false;
+    const blue = makeServer({ onDrained: () => (drained = true) });
+    await new Promise<void>((r) => blue.http.listen(0, '127.0.0.1', r));
+    const bp = (blue.http.address() as AddressInfo).port;
+    const a = new Phone(`ws://127.0.0.1:${bp}/ws`);
+    await a.open();
+    a.send({ t: 'join', nick: 'Аня', clan: 0 });
+    await a.wait('seat');
+    a.send({ t: 'start' });
+    await a.wait('start');
+    const r = await fetch(`http://127.0.0.1:${bp}/internal/drain`, { method: 'POST', body: JSON.stringify({ to: 'http://127.0.0.1:19999' }) });
+    expect(await r.json()).toMatchObject({ ok: true, playing: 1 });
+    const f1 = await a.wait('f');
+    await new Promise((res) => setTimeout(res, 1200));
+    const f2 = await a.wait('f', (f) => f.tick > f1.tick + 10);
+    expect(f2.tick).toBeGreaterThan(f1.tick);
+    expect(drained).toBe(false);
+    a.close();
+    await blue.close();
+  });
+});

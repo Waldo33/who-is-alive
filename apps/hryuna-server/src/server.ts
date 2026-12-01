@@ -5,7 +5,7 @@ import type { WebSocket } from 'ws';
 import { ClientMsg, cleanNick, toCmd } from './proto';
 import type { ServerMsg } from './proto';
 import { Room, Rooms } from './room';
-import type { Conn } from './room';
+import type { Conn, RoomDump } from './room';
 
 /**
  * Игровой сервер «Хрюны» — отдельный процесс и отдельная служба, с Массовкой (apps/server) не делит
@@ -26,8 +26,41 @@ const MSG_PER_SEC = 30;
 export interface HryServer {
   http: Server;
   rooms: Rooms;
+  /** Выкладка: сосед принял новые соединения, этот доигрывает матчи и уходит (onDrained). */
+  draining: boolean;
   close(): Promise<void>;
 }
+
+/** Внутренние маршруты — только изнутри машины и не через Caddy (он ставит X-Forwarded-For). */
+function internal(req: IncomingMessage): boolean {
+  const a = req.socket.remoteAddress ?? '';
+  return (a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1') && !req.headers['x-forwarded-for'];
+}
+
+function body(req: IncomingMessage, max = 256 * 1024): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const parts: Buffer[] = [];
+    req.on('data', (c: Buffer) => {
+      size += c.length;
+      if (size > max) {
+        reject(new Error('too_big'));
+        req.destroy();
+      } else parts.push(c);
+    });
+    req.on('end', () => {
+      try {
+        resolve(JSON.parse(Buffer.concat(parts).toString('utf8') || 'null'));
+      } catch {
+        reject(new Error('bad_json'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+/** Сколько ждать, пока доиграются матчи, при выкладке (матч — до ~25 минут). */
+export const DRAIN_MAX_MS = 30 * 60_000;
 
 /** Адрес игрока — из X-Forwarded-For, который ставит Caddy (сервер слушает только 127.0.0.1). */
 function ipOf(req: IncomingMessage): string {
@@ -36,15 +69,69 @@ function ipOf(req: IncomingMessage): string {
   return first || req.socket.remoteAddress || '-';
 }
 
-export function makeServer(opts: { maxPlayers?: number; tick?: boolean } = {}): HryServer {
+export function makeServer(opts: { maxPlayers?: number; tick?: boolean; onDrained?: () => void } = {}): HryServer {
   const rooms = new Rooms(opts.maxPlayers ?? MAX_PLAYERS);
   const perIp = new Map<string, number>();
+  let drainTimer: ReturnType<typeof setInterval> | null = null;
+  const self: HryServer = {
+    http: null as unknown as Server,
+    rooms,
+    draining: false,
+    close: () => Promise.resolve(),
+  };
+  /** Раз в секунду: лобби — к соседу, матчи доигрываются; всё переехало — выйти. */
+  const drainStep = async (to: string, until: number) => {
+    for (const r of [...rooms.rooms.values()]) {
+      if (r.playing || !r.humans) continue;
+      try {
+        const res = await fetch(`${to}/internal/import`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify([r.dump()]) });
+        if (!res.ok) continue;
+      } catch {
+        continue;
+      }
+      r.moveOut();
+      rooms.rooms.delete(r.code);
+    }
+    const playing = [...rooms.rooms.values()].some((r) => r.playing);
+    if (!playing || Date.now() > until) {
+      if (drainTimer) clearInterval(drainTimer);
+      drainTimer = null;
+      opts.onDrained?.();
+    }
+  };
   const http = createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://local');
     res.setHeader('Content-Type', 'application/json');
     res.setHeader('Cache-Control', 'no-store');
+    const send = (code: number, j: unknown) => {
+      res.statusCode = code;
+      res.end(JSON.stringify(j));
+    };
     if (req.method === 'GET' && url.pathname === '/health') {
-      res.end(JSON.stringify({ ok: true, version: VERSION, players: rooms.players, rooms: rooms.rooms.size }));
+      return send(200, { ok: true, version: VERSION, players: rooms.players, rooms: rooms.rooms.size, draining: self.draining });
+    }
+    if (req.method === 'POST' && url.pathname.startsWith('/internal/') && internal(req)) {
+      void body(req).then(
+        (j) => {
+          if (url.pathname === '/internal/import') {
+            if (!Array.isArray(j)) return send(400, { error: 'bad_msg' });
+            return send(200, { ok: true, n: rooms.load(j as RoomDump[]) });
+          }
+          if (url.pathname === '/internal/drain') {
+            const to = (j as { to?: unknown } | null)?.to;
+            if (typeof to !== 'string' || !/^http:\/\/127\.0\.0\.1:\d{2,5}$/.test(to)) return send(400, { error: 'bad_msg' });
+            if (!self.draining) {
+              self.draining = true;
+              const until = Date.now() + DRAIN_MAX_MS;
+              drainTimer = setInterval(() => void drainStep(to, until), 1000);
+              void drainStep(to, until);
+            }
+            return send(200, { ok: true, playing: [...rooms.rooms.values()].filter((r) => r.playing).length });
+          }
+          send(404, { error: 'not_found' });
+        },
+        () => send(400, { error: 'bad_msg' }),
+      );
       return;
     }
     res.statusCode = 404;
@@ -96,7 +183,9 @@ export function makeServer(opts: { maxPlayers?: number; tick?: boolean } = {}): 
           return conn.send({ t: 'pong', n: m.n });
         case 'join': {
           if (room) room.drop(conn);
-          const r = m.code ? rooms.get(m.code) : rooms.create();
+          const r = m.code ? rooms.get(m.code) : self.draining ? undefined : rooms.create();
+          // уходящий экземпляр: комнаты уже у соседа — переподключиться к /ws
+          if (!r && self.draining) return conn.send({ t: 'move' });
           if (!r) return err(m.code ? 'no_room' : 'full');
           // место за возвращающимся уже числится — лимит считаем только для новых
           const back = !!m.seat && r.seats.some((x) => x.key === m.seat);
@@ -130,15 +219,14 @@ export function makeServer(opts: { maxPlayers?: number; tick?: boolean } = {}): 
   }
 
   if (opts.tick !== false) rooms.run();
-  return {
-    http,
-    rooms,
-    close: () =>
+  self.http = http;
+  self.close = () =>
       new Promise<void>((resolve) => {
+        if (drainTimer) clearInterval(drainTimer);
         rooms.stop();
         for (const c of wss.clients) c.terminate();
         wss.close();
         http.close(() => resolve());
-      }),
-  };
+      });
+  return self;
 }
