@@ -481,3 +481,29 @@ describe('Первый матч новичка (cfg.newbie)', () => {
     if (!hasSanity(sim.theme) && !hasSlots(sim.theme)) expect(inner(sim).mod).toBeGreaterThan(0);
   });
 });
+
+describe('Первый матч новичка: одно новое правило за дубль', () => {
+  const NEWBIE = { newbie: true, scoreToWin: 5, maxRounds: 3, roundSec: 50, leadTheme: 0 };
+  it('площадки без изнанки, без «Награды за голову», в первом дубле нет «Кто тут актёр?», ~4 минуты', () => {
+    for (const seed of [11, 12, 13, 14, 15]) {
+      const sim = new MatchSim(makeConfig(NEWBIE), players, seed, 'a');
+      players.forEach((p, i) => sim.addAgent(new AiPlayer(p.pid, seed * 10 + i)));
+      const phases: string[] = [];
+      const themes: number[] = [];
+      let guard = 0;
+      while (sim.phase !== 'match_end' && guard++ < 20 * 60 * 10) {
+        const prev = sim.phase;
+        sim.tick();
+        if (sim.phase !== prev) phases.push(`${sim.round}:${sim.phase}`);
+        if (sim.phase === 'countdown' && themes[sim.round - 1] === undefined) themes[sim.round - 1] = sim.theme;
+        expect(sim.bountyPid).toBeNull();
+      }
+      expect(sim.phase).toBe('match_end');
+      expect(sim.round).toBeLessThanOrEqual(3);
+      expect(themes[0]).toBe(0);
+      for (const th of themes) expect([0, 1, 2, 3]).toContain(th);
+      expect(phases).not.toContain('1:accuse');
+      expect(sim.now).toBeLessThan(4.5 * 60_000);
+    }
+  });
+});

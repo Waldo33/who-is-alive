@@ -108,6 +108,8 @@ export const en: Dict = {
       hard: 'Miss a crowd move — you’re cut',
     },
     play: 'Play with bots',
+    /** Home, first visit: the game in one line (DOM). */
+    pitch: 'Your friends hide in a crowd of bots. Spot them before they spot you.',
     quickPlay: 'Play',
     withFriends: 'With friends',
     playTelegram: 'Play in Telegram',
@@ -187,6 +189,8 @@ export const en: Dict = {
     spectatorLive: 'Match in progress',
     spectatorDelay: 'Delay: {n} s',
     spectatorWait: 'Waiting for next take',
+    /** End of a newcomer's first match (toast). */
+    newbieDone: 'First shift: wrapped!',
     youWon: 'Best Actor!',
     winner: 'Best Actor:',
     tooAlive: 'Overacting!',
@@ -236,6 +240,7 @@ export const en: Dict = {
       vote: ['No move named:', 'guess the majority'],
       spot: ['A circle: someone', 'missed the move'],
       star: ['Someone took a star:', 'bot or actor?'],
+      role: ['You are an extra.', 'Blend in!'],
       move: ['Walk like them:', 'tap the field'],
       crowd: ['Freeze-frame! Tap', 'the named move'],
       hunt: ['Spot who acts off,', 'walk up and tap them'],

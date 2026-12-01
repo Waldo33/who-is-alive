@@ -33,6 +33,8 @@ body { font-family: var(--font-pixel), monospace; overscroll-behavior: none; -we
   text-shadow: 3px 3px 0 var(--rust), 6px 6px 0 var(--ink); }
 .home p { margin: 0; font-size: 10px; line-height: 1.9; color: var(--mist); max-width: 36ch; }
 .home .tag { color: var(--coral); }
+/* суть игры под слоганом — только при первом заходе; прижата к слогану */
+.home .pitch { margin-top: -14px; color: var(--sand); }
 /* главная: три действия одной ширины — «Играть» (главное), «С друзьями», карточка «Кастинг дня» */
 .home-actions { display: flex; flex-direction: column; align-items: stretch; gap: 14px; width: min(280px, 82vw); }
 .home-actions .btn.alt { background: var(--night); color: var(--sand); box-shadow: inset 0 0 0 2px var(--amber), 0 4px 0 var(--ink); }
@@ -736,3 +738,4 @@ button.summary { color: var(--sand); cursor: pointer; }
 .lobby-sheet-box.solo-ask .btn { align-self: stretch; }
 .solo-ask-title { margin: 0; font-size: 12px; line-height: 1.5; }
 .solo-ask .muted { margin: 0; line-height: 1.6; }
+

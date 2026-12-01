@@ -384,6 +384,11 @@ export class GameScene extends Phaser.Scene {
   private crowdChoice: CrowdKind | null = null;
   /** Своё нажатие на последнюю команду: опоздал ли (после стоп-кадра — сервер высветит, match.ts › judgeTick). */
   private crowdPress: { warnAt: number; late: boolean } | null = null;
+  /** Команда толпы, которую ещё не посчитали для аналитики (round_end › crowd*): итог — на следующей или в конце дубля. */
+  private crowdSeen: { warnAt: number; kind: string; vote: boolean; alive: boolean } | null = null;
+  private crowdTally = { n: 0, ok: 0, late: 0, wrong: 0, miss: 0 };
+  /** Дублей матча, где у игрока больше всех очков (аналитика match_end). */
+  private bestTakes = 0;
   private tut: Tutorial | null = null;
   private coachG!: Phaser.GameObjects.Graphics;
   private focusG!: Phaser.GameObjects.Graphics;
@@ -1243,7 +1248,8 @@ export class GameScene extends Phaser.Scene {
         if (ev.eid === myEid) this.myStarsTaken = Math.min(3, this.myStarsTaken + 1);
         this.audio.play('starTake', ev.eid === myEid ? this.myStarsTaken : 0);
         if (ev.eid === myEid) haptic('success');
-        if (ev.eid !== myEid && this.sim.phase === 'play' && !hasSanity(this.sim.theme)) this.tip('star');
+        // новичку «звезду взял кто-то» — только после «актёр — кто не как все»: сначала роль, ходьба и стоп-кадр
+        if (ev.eid !== myEid && this.sim.phase === 'play' && !hasSanity(this.sim.theme) && !(this.newbie && !this.tipSeen('hunt'))) this.tip('star');
         if (themePack(this.sim.theme).starSiren && this.sim.phase === 'play') {
           this.audio.play('siren');
           this.siren = performance.now();
@@ -1290,6 +1296,8 @@ export class GameScene extends Phaser.Scene {
           this.musicResumeAt = ev.resumeAt + 600;
           break;
         }
+        this.settleCrowd();
+        if (!ev.ghost) this.crowdSeen = { warnAt: ev.at, kind: ev.kind, vote: !!ev.vote, alive: !!this.me()?.alive };
         if (ev.vote) this.tip('vote');
         else if (this.newbie) this.tip('crowd');
         this.audio.cutMusic();
@@ -1344,9 +1352,34 @@ export class GameScene extends Phaser.Scene {
   }
 
   /** Итог дубля для аналитики: что было со мной и откуда очки. */
+  /**
+   * Итог прошлой команды толпы для аналитики: успел ли новичок понять стоп-кадр (вовремя тот жест / опоздал /
+   * не тот / не нажал). Считаем только пока игрок в кадре и только названные жесты.
+   */
+  private settleCrowd(): void {
+    const c = this.crowdSeen;
+    this.crowdSeen = null;
+    if (!c || !c.alive || c.vote) return;
+    const press = this.crowdPress?.warnAt === c.warnAt ? this.crowdPress : null;
+    const t = this.crowdTally;
+    t.n++;
+    if (!press) t.miss++;
+    else if (this.crowdChoice !== c.kind) t.wrong++;
+    else if (press.late) t.late++;
+    else t.ok++;
+  }
+
   private trackRound(): void {
     const s = this.sim.summary;
     if (!s) return;
+    this.settleCrowd();
+    {
+      const totals = Object.values(s.points).map((x) => x.total);
+      const mine = s.points[this.sim.selfPid]?.total ?? 0;
+      if (mine > 0 && mine >= Math.max(...totals)) this.bestTakes++;
+    }
+    const ct = this.crowdTally;
+    this.crowdTally = { n: 0, ok: 0, late: 0, wrong: 0, miss: 0 };
     const self = this.sim.selfPid;
     const me = s.reveal.find((r) => r.pid === self);
     const pts = s.points[self];
@@ -1368,6 +1401,14 @@ export class GameScene extends Phaser.Scene {
       accuse: pts?.accuse ?? 0,
       stolen: pts?.stolen ?? 0,
       awards: s.awards.length,
+      // команды толпы в этом дубле (пока игрок в кадре): сколько было, вовремя, опоздал, не тот жест, не нажал
+      crowdN: ct.n,
+      crowdOk: ct.ok,
+      crowdLate: ct.late,
+      crowdWrong: ct.wrong,
+      crowdMiss: ct.miss,
+      // первый матч новичка (GameConfig.newbie) — отдельная воронка
+      ...(this.cfg.newbie ? { newbie: true } : {}),
     });
   }
 
@@ -1388,6 +1429,7 @@ export class GameScene extends Phaser.Scene {
 
   private onNotice(n: Notice): void {
     if (n.t === 'round_start') {
+      if (n.round <= 1) this.bestTakes = 0;
       this.clearDeath();
       this.clearGore();
       this.audio.setTwist(false);
@@ -1403,7 +1445,7 @@ export class GameScene extends Phaser.Scene {
         // реванш: новый матч — новые дубли для фильма и карточка
         this.takes = [];
         this.cardFile = null;
-        this.track('match_start', { players: this.sim.players.length, ai: this.sim.players.filter((p) => p.ai).length, level: this.cfg.strictCrowd ? 'hard' : this.cfg.kidsMode ? 'easy' : 'normal', kids: this.cfg.kidsMode, strict: this.cfg.strictCrowd, rounds: this.cfg.maxRounds, roundSec: this.cfg.roundSec });
+        this.track('match_start', { players: this.sim.players.length, ai: this.sim.players.filter((p) => p.ai).length, level: this.cfg.strictCrowd ? 'hard' : this.cfg.kidsMode ? 'easy' : 'normal', kids: this.cfg.kidsMode, strict: this.cfg.strictCrowd, rounds: this.cfg.maxRounds, roundSec: this.cfg.roundSec, ...(this.cfg.newbie ? { newbie: true } : {}) });
       }
     } else if (n.t === 'phase') {
       setErrorScene({ phase: n.phase });
@@ -1423,9 +1465,12 @@ export class GameScene extends Phaser.Scene {
         const hint = roundMod(this.sim.mod) === 'none' ? this.themeText()?.hint : undefined;
         if (hint) this.time.delayedCall(3500, () => this.sim.phase === 'play' && this.showToast(hint, 2400));
         // новичок без «Пробного дубля»: как ходить — сразу, как искать живого — когда осмотрелся
+        // порядок подсказок (казуальность, 02.12.2026): ты массовка → ходи → стоп-кадр → актёр не как все → звёзды
         if (this.newbie && !this.init0.spectator) {
-          this.time.delayedCall(1200, () => this.sim.phase === 'play' && !this.sim.world.isFrozen() && this.tip('move'));
-          this.huntTipAt = performance.now() + 14000 / (this.init0.timeScale ?? 1);
+          const ts = this.init0.timeScale ?? 1;
+          this.time.delayedCall(700, () => this.sim.phase === 'play' && !this.sim.world.isFrozen() && this.tip('role'));
+          this.time.delayedCall(4900, () => this.sim.phase === 'play' && !this.sim.world.isFrozen() && this.tip('move'));
+          this.huntTipAt = performance.now() + 18000 / ts;
         }
       }
       if (n.phase === 'accuse') this.audio.play('tick');
@@ -1461,6 +1506,8 @@ export class GameScene extends Phaser.Scene {
             /* приватный режим */
           }
         }
+        // первый матч новичка: похвала — «первая смена отснята», дальше обычные матчи
+        if (this.sim.cfg.newbie && !this.init0.spectator) this.time.delayedCall(600, () => this.showToast(this.t.game.newbieDone, 3500));
         // «Снято!»: хлопушка и логотип (общая фанфара была безлика); «Слишком живые!» — тромбон
         this.audio.play(this.sim.match?.tooAlive ? 'sad' : 'wrap');
         this.spawnConfetti();
@@ -1476,6 +1523,9 @@ export class GameScene extends Phaser.Scene {
             top: scores[0] ?? 0,
             margin: (scores[0] ?? 0) - (scores[1] ?? 0),
             kills: this.sim.myMatchKills,
+            // дублей, где был лучшим по очкам (похвала новичку: выиграл ли хоть один)
+            bestTakes: this.bestTakes,
+            ...(this.cfg.newbie ? { newbie: true } : {}),
           });
         }
       }
@@ -4125,7 +4175,16 @@ export class GameScene extends Phaser.Scene {
     return !this.tut && !tutorialDone();
   }
 
-  private tip(key: 'vote' | 'spot' | 'star' | 'move' | 'crowd' | 'hunt'): void {
+  /** Подсказку уже показывали на этом устройстве. */
+  private tipSeen(key: string): boolean {
+    try {
+      return (JSON.parse(localStorage.getItem('kto:tips') ?? '[]') as string[]).includes(key);
+    } catch {
+      return false;
+    }
+  }
+
+  private tip(key: 'vote' | 'spot' | 'star' | 'move' | 'crowd' | 'hunt' | 'role'): void {
     if (this.tut) return;
     let seen: string[] = [];
     try {
@@ -4255,7 +4314,8 @@ export class GameScene extends Phaser.Scene {
         // условие съёмки двумя строками; «где ты» показывают круги вокруг своего персонажа
         const mod = roundMod(sim.mod);
         // «Награда за голову»: имя лидера матча знают все (какой он человечек — нет)
-        const lead = bountyLeader(sim.scores);
+        // в первом матче новичка награды нет (match.ts › startRound)
+        const lead = sim.cfg.newbie ? null : bountyLeader(sim.scores);
         const leadInfo = lead ? sim.info(lead) : undefined;
         const by = AY + 126 + (mod !== 'none' ? 38 : 14);
         this.ovPlate(AY + 122, (mod !== 'none' ? 42 : 18) + (leadInfo ? 24 : 0));

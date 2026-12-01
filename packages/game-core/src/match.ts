@@ -416,7 +416,8 @@ export class MatchSim {
     this.theme = this.themeOrder[(this.round - 1) % this.themeOrder.length];
     if (this.finaleTheme >= 0 && this.round > 1 && Math.max(...Object.values(this.scores)) >= this.cfg.nightFinaleScore) this.theme = this.finaleTheme;
     this.pickMod();
-    this.bountyPid = bountyLeader(this.scores);
+    // первый матч новичка — без «Награды за голову»: правила по одному за дубль
+    this.bountyPid = this.cfg.newbie ? null : bountyLeader(this.scores);
     this.summary = null;
     const rng = this.rng;
     // случайные id, новые каждый раунд
@@ -1456,8 +1457,9 @@ export class MatchSim {
       if (this.bossRng) this.bossBack(this.world.time);
     }
     this.world.step(); // применить остановку
-    // живые тоже угадывают: короткий стоп-кадр «Кто ещё живой?» (в «Купальской ночи» — нет: там свой финал)
-    if (!hasSanity(this.theme) && this.pr.length >= 2 && this.pr.some((p) => p.alive)) {
+    // живые тоже угадывают: короткий стоп-кадр «Кто тут актёр?» (в «Купальской ночи» — нет: там свой финал;
+    // в первом дубле новичка — тоже нет: это правило он узнаёт со второго дубля)
+    if (!hasSanity(this.theme) && !(this.cfg.newbie && this.round <= 1) && this.pr.length >= 2 && this.pr.some((p) => p.alive)) {
       this.setPhase('accuse', (this.cfg.kidsMode ? this.cfg.kidsAccuseSec : this.cfg.accuseSec) * 1000);
     } else this.finishRound();
   }
@@ -1649,6 +1651,14 @@ export class MatchSim {
     if (lead >= 0 && lead < THEME_COUNT && order.includes(lead)) {
       order.splice(order.indexOf(lead), 1);
       order.splice(this.round > 0 && last === lead ? 1 : 0, 0, lead);
+    }
+    // первый матч новичка: только площадки без изнанки и своих режимов — новое правило каждый дубль, а не всё сразу.
+    // Порядок — из того же перемешивания (зерно расходуется так же), темы с изнанкой просто уходят в конец
+    if (this.cfg.newbie) {
+      const plain = (i: number) => !THEME_RULES[i].twist && !THEME_RULES[i].sanity && !THEME_RULES[i].slots;
+      this.themeOrder = [...order.filter(plain), ...order.filter((i) => !plain(i))];
+      this.finaleTheme = -1;
+      return;
     }
     this.themeOrder = order;
   }

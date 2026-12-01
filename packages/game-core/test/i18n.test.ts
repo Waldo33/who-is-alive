@@ -36,7 +36,7 @@ describe('i18n', () => {
         ...Object.values(t.mods).flatMap((m) => [m.name, m.desc]), g.withCrowd, g.late, g.lateSpot, g.wrongMove, g.watchLate, g.findYourself,
         g.spectator, g.spectatorLive, g.spectatorWait, g.spectatorDelay.replace('{n}', '10'), g.reveal, g.revealReplay, g.revealFinal, g.guessed, g.missed, fmt(g.caught, { n: 3 }), g.accuseTitle, g.accuseHint, g.bounty, g.bountyYou, g.headHunted, g.killedBy, g.noAccuse,
         tp(lang, g.resultsTitle, 5), ...Object.values(g.endReason), g.noAwards, tp(lang, g.nextIn, 10), fmt(g.nextTake, { n: 12, s: 10 }), fmt(g.toWin, { n: 12 }),
-        g.youWon, g.winner, g.tooAlive, g.withFriends, tp(lang, g.roundTheme, 5, { theme: t.themes.reduce((a, b) => (a.length > b.length ? a : b)) }),
+        g.youWon, g.winner, g.tooAlive, g.withFriends, g.newbieDone, tp(lang, g.roundTheme, 5, { theme: t.themes.reduce((a, b) => (a.length > b.length ? a : b)) }),
         ...Object.values(t.themeText).flatMap((x) =>
           Object.values(x ?? {}).flatMap((v) => (typeof v === 'string' ? [v] : (Object.values(v ?? {}) as string[]))),
         ),

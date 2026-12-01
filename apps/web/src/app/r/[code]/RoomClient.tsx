@@ -123,7 +123,8 @@ export default function RoomClient({ code, bot = false }: { code: string; bot?: 
   useEffect(() => {
     if (!inLobby || autoTut.current) return;
     autoTut.current = true;
-    if (!tutorialDone()) setTutOpen(true);
+    // «Играть» новичка с главной — сразу в дубль (Lobby › quickGo): обучение поверх лобби не открываем
+    if (!tutorialDone() && !quickGoPending(code)) setTutOpen(true);
   }, [inLobby]);
   // в лобби — музыка меню; в игре музыкой управляет сцена
   useEffect(() => {
@@ -169,7 +170,9 @@ export default function RoomClient({ code, bot = false }: { code: string; bot?: 
   }, []);
   // «Назад» и «Выйти в меню» сразу освобождают место в комнате
   const goHome = () => {
-    track(inGame ? 'match_exit' : 'room_leave');
+    // где бросают матч: фаза, дубль, в кадре или уже вырезан, первый ли это матч новичка
+    const ses = inGame ? roomRef.current?.session : null;
+    track(inGame ? 'match_exit' : 'room_leave', ses ? { phase: ses.phase, round: ses.round, alive: !!ses.me()?.alive, ...(ses.cfg.newbie ? { newbie: true } : {}) } : undefined);
     void roomRef.current?.quit();
     router.push('/');
   };
@@ -461,6 +464,16 @@ export function Lobby({
   const orchFlag = useMemo(() => featureOn('orchestra'), []);
   const [bigQr, setBigQr] = useState(false);
   const st = state.settings;
+  // «Играть» с главной у новичка (HomeClient › create): один тап — и сразу дубль с ИИ-актёрами, без лобби,
+  // обучения и вопроса «позвать друзей?» (казуальность, 02.12.2026). Друзей позовёт «С друзьями» после матча
+  const quickGone = useRef(false);
+  useEffect(() => {
+    if (quickGone.current || !canStart || !alone || !st.aiFill || !quickGoPending(state.code)) return;
+    quickGone.current = true;
+    quickGoClear();
+    track('quick_go', { members: state.members.length });
+    start();
+  }, [canStart, alone, st.aiFill, state.code]);
   const summary = [
     fmt(t.lobby.sec, { n: st.roundSec }),
     tp(lang, t.lobby.roundsN, st.maxRounds),
@@ -789,6 +802,23 @@ function Settings({ t, settings, onChange, orchestra = false }: { t: Dict; setti
       )}
     </section>
   );
+}
+
+/** Комната создана «Играть» новичка и ждёт автостарта (sessionStorage, ставит HomeClient). */
+function quickGoPending(code: string): boolean {
+  try {
+    return sessionStorage.getItem('kto:go') === code;
+  } catch {
+    return false;
+  }
+}
+
+function quickGoClear(): void {
+  try {
+    sessionStorage.removeItem('kto:go');
+  } catch {
+    /* приватный режим */
+  }
 }
 
 /** Напоминание «награды — с друзьями» перед матчем одного с ИИ-актёрами: первые 3 раза на устройстве. */

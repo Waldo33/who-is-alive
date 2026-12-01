@@ -127,7 +127,15 @@ export default function HomeClient() {
         /* приватный режим */
       }
       const c = await createRoom(playerName(t), fresh ? { ...DEFAULT_SETTINGS, newbie: true } : undefined, lang, invite);
-      track('room_create', { code: c });
+      track('room_create', { code: c, ...(fresh ? { first: true } : {}) });
+      // новичок: из лобби сразу в дубль (RoomClient › quickGo) — один тап от главной до «Мотор!»
+      if (fresh && !invite) {
+        try {
+          sessionStorage.setItem('kto:go', c);
+        } catch {
+          /* приватный режим — обычное лобби */
+        }
+      }
       // в Telegram — дождаться SDK до перехода: он сохранит параметры запуска (полный экран, профиль)
       if (inTelegram()) await bootTelegram();
       router.push(`/r/${c}`);
@@ -191,7 +199,10 @@ export default function HomeClient() {
       </div>
       <h1>{t.meta.title}</h1>
       <p className="tag">{t.meta.tagline}</p>
-      {ny && <p className="ny-line">{t.start.newYear}</p>}
+      {/* первый заход: суть игры одной строкой — кто прячется и что делать (казуальность, 02.12.2026) */}
+      {newbie && <p className="pitch">{t.start.pitch}</p>}
+      {/* у новичка на её месте — суть игры (иначе на iPhone SE не влезает без прокрутки) */}
+      {ny && !newbie && <p className="ny-line">{t.start.newYear}</p>}
       {/* один вход: «Играть» — лобби на сервере (друзья по ссылке, пустые места — ИИ-актёры; матч засчитывается
           для стикерпака). Матч с ботами без сети — только в дев-режиме (/sandbox?dev) */}
       <div className="home-actions">
