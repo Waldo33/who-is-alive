@@ -63,7 +63,7 @@ function game(lang: HLang, net?: NetMatch, exit?: () => void, again?: () => void
   };
 }
 
-function room(lang: HLang, code?: string): void {
+function room(lang: HLang, code?: string, tag?: string): void {
   const me = savedMe(lang);
   let lobby: LobbyView | null = null;
   let stopGame: (() => void) | null = null;
@@ -131,11 +131,12 @@ function room(lang: HLang, code?: string): void {
     me.clan,
   );
   showLobby();
-  net.join(code);
+  net.join(code, tag);
 }
 
 /**
  * Куда открыть: ?r=КОД (ссылка-приглашение, кнопка бота) или запуск из Telegram startapp=r_КОД — в комнату;
+ * ?g=МЕТКА или startapp=g_МЕТКА — общая комната карточки «Собрать комнату»;
  * ?friends=1 (кнопка бота «С друзьями») или startapp=friends — новая комната, если сервер на месте; иначе меню.
  */
 async function boot(): Promise<void> {
@@ -145,6 +146,9 @@ async function boot(): Promise<void> {
   const sp = startParam();
   const r = (q.get('r') ?? /^r_([A-Za-z]{4})$/.exec(sp ?? '')?.[1])?.toUpperCase();
   if (r && /^[A-Z]{4}$/.test(r)) return room(lang, r);
+  // карточка «Собрать комнату» из Telegram (inline): все, кто нажал, — в одну комнату
+  const g = q.get('g') ?? /^g_([A-Za-z0-9]{8,16})$/.exec(sp ?? '')?.[1];
+  if (g && /^[A-Za-z0-9]{8,16}$/.test(g)) return room(lang, undefined, g);
   if (q.get('friends') === '1' || sp === 'friends') {
     online ??= serverUp();
     if (await online) return room(lang);

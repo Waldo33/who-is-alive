@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { BOT_TEXT } from './bot-text';
 import type { BotLang } from './bot-text';
 
@@ -34,6 +34,7 @@ interface TgMessage {
 export interface TgUpdate {
   update_id: number;
   message?: TgMessage;
+  inline_query?: { id: string; query: string; from: TgUser };
 }
 
 type Button = { text: string; web_app: { url: string } } | { text: string; url: string };
@@ -91,7 +92,7 @@ export class HryBot {
   async setup(): Promise<void> {
     const me = await this.api<{ username: string }>('getMe');
     this.username = me.username;
-    await this.api('setWebhook', { url: this.hookUrl, secret_token: this.hookSecret, allowed_updates: ['message'], drop_pending_updates: false });
+    await this.api('setWebhook', { url: this.hookUrl, secret_token: this.hookSecret, allowed_updates: ['message', 'inline_query'], drop_pending_updates: false });
     const soft = async (what: string, fn: () => Promise<unknown>) => {
       try {
         await fn();
@@ -141,6 +142,7 @@ export class HryBot {
 
   /** Одно обновление от Telegram. Ошибки не бросает — вебхук всегда отвечает 200. */
   async onUpdate(u: TgUpdate): Promise<void> {
+    if (u?.inline_query) return this.onInline(u.inline_query);
     const msg = u?.message;
     const text = typeof msg?.text === 'string' ? msg.text : '';
     if (!msg || !text.startsWith('/') || msg.from?.is_bot) return;
@@ -158,7 +160,9 @@ export class HryBot {
     switch (cmd.toLowerCase()) {
       case 'start': {
         const code = /^r_([A-Za-z]{4})$/.exec(arg)?.[1]?.toUpperCase();
+        const tag = /^g_([A-Za-z0-9]{8,16})$/.exec(arg)?.[1];
         if (code) reply = { text: t.invite, rows: [[btn(t.inviteButton, { r: code })]] };
+        else if (tag) reply = { text: t.lobbyText, rows: [[btn(t.inviteButton, { g: tag })]] };
         else reply = { text: t.start, rows: [[btn(t.startButtons[0]), btn(t.startButtons[1], { friends: '1' })]] };
         break;
       }
@@ -181,6 +185,47 @@ export class HryBot {
     } catch (e) {
       // без чата и имени: только что не так (логи публичны через журнал Actions)
       this.log(`бот: ответ не ушёл: ${String((e as Error).message ?? e).slice(0, 200)}`);
+    }
+  }
+  /** Ссылка, открывающая игру прямо в Telegram (главный Mini App бота) с параметром запуска. */
+  private app(start: string): string {
+    return this.username ? `https://t.me/${this.username}?startapp=${start}` : this.url();
+  }
+
+  /**
+   * Inline-режим (@бот в любом чате, как у Массовки): «Собрать комнату» — карточка со своей меткой, все, кто
+   * нажал «Войти», попадают в одну комнату; набран код — карточка этой комнаты; «Позвать в Хрюну» — просто игра.
+   * В инлайн-сообщениях кнопки Mini App запрещены — кнопки-ссылки t.me/<бот>?startapp=… (нужен главный Mini App).
+   */
+  private async onInline(q: NonNullable<TgUpdate['inline_query']>): Promise<void> {
+    const t = BOT_TEXT[botLang(q.from?.language_code)];
+    const query = typeof q.query === 'string' ? q.query.trim() : '';
+    const code = /^[A-Za-z]{4}$/.test(query) ? query.toUpperCase() : '';
+    const tag = randomBytes(9).toString('base64').replace(/[^A-Za-z0-9]/g, '').slice(0, 12).padEnd(12, '0');
+    const card = (id: string, title: string, description: string, text: string, button: string, start: string) => ({
+      type: 'article',
+      id,
+      title,
+      description,
+      input_message_content: { message_text: text, parse_mode: 'HTML', link_preview_options: { is_disabled: true } },
+      reply_markup: { inline_keyboard: [[{ text: button, url: this.app(start) }]] },
+    });
+    const results = [
+      ...(code ? [card(`room-${code}`, t.roomTitle.replace('{code}', code), t.roomDesc, t.invite, t.inviteButton, `r_${code}`)] : []),
+      card(`lobby-${tag}`, t.lobbyTitle, t.lobbyDesc, t.lobbyText, t.inviteButton, `g_${tag}`),
+      card('play', t.playTitle, t.playDesc, t.playText, t.playButton, 'play'),
+    ];
+    try {
+      await this.api('answerInlineQuery', {
+        inline_query_id: q.id,
+        results,
+        // у каждой «Собрать комнату» своя метка — без кэша, иначе две компании попадут в одну комнату
+        cache_time: 0,
+        is_personal: true,
+        button: { text: t.openApp, web_app: { url: this.url() } },
+      });
+    } catch (e) {
+      this.log(`бот: inline не ответил: ${String((e as Error).message ?? e).slice(0, 200)}`);
     }
   }
 }

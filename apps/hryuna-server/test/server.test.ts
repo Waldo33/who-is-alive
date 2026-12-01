@@ -232,3 +232,34 @@ describe('hryuna-server: выкладка без обрыва (синий/зел
     await blue.close();
   });
 });
+
+describe('hryuna-server: карточка «Собрать комнату» из Telegram', () => {
+  const s = setup();
+  it('все с одной меткой — в одну комнату; другая метка — другая комната; кривая метка — отказ', async () => {
+    const a = await s.phone();
+    a.send({ t: 'join', nick: 'А', clan: 0, tag: 'abcDEF123456' });
+    const sa = await a.wait('seat');
+    const b = await s.phone();
+    b.send({ t: 'join', nick: 'Б', clan: 1, tag: 'abcDEF123456' });
+    const sb = await b.wait('seat');
+    expect(sb.code).toBe(sa.code);
+    await a.wait('lobby', (m) => m.seats.length === 2);
+    const c = await s.phone();
+    c.send({ t: 'join', nick: 'В', clan: 2, tag: 'zzzZZZ999999' });
+    expect((await c.wait('seat')).code).not.toBe(sa.code);
+    const d = await s.phone();
+    d.send({ t: 'join', nick: 'Г', clan: 3, tag: '../../x' });
+    expect((await d.wait('error')).error).toBe('bad_msg');
+    // матч начался — опоздавший по той же карточке попадает в новую комнату с этой меткой, а не в «started»
+    a.send({ t: 'start' });
+    await a.wait('start');
+    const e = await s.phone();
+    e.send({ t: 'join', nick: 'Д', clan: 0, tag: 'abcDEF123456' });
+    const se = await e.wait('seat');
+    expect(se.code).not.toBe(sa.code);
+    const f = await s.phone();
+    f.send({ t: 'join', nick: 'Е', clan: 1, tag: 'abcDEF123456' });
+    expect((await f.wait('seat')).code).toBe(se.code);
+    for (const p of [a, b, c, d, e, f]) p.close();
+  });
+});

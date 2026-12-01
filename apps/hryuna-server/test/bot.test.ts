@@ -133,3 +133,31 @@ describe('бот Хрюны', () => {
     expect(botFromEnv({ HRYUNA_BOT_TOKEN: TOKEN })).not.toBeNull();
   });
 });
+
+describe('бот Хрюны: inline', () => {
+  it('карточки: «Собрать комнату» со своей меткой каждый раз, код — карточка комнаты, кнопки — ссылки startapp', async () => {
+    const tg = fakeTg();
+    const bot = new HryBot({ token: TOKEN, site: 'https://dunesty.example', fetch: tg.f, log: () => undefined });
+    await bot.setup();
+    expect(tg.calls.find((c) => c.method === 'setWebhook')!.body.allowed_updates).toContain('inline_query');
+    const ask = async (query: string) => {
+      await bot.onUpdate({ update_id: 2, inline_query: { id: 'q1', query, from: { id: 1, language_code: 'ru' } } });
+      const c = tg.calls.at(-1)!;
+      expect(c.method).toBe('answerInlineQuery');
+      return c.body as { results: { id: string; reply_markup: { inline_keyboard: { url: string }[][] } }[]; cache_time: number };
+    };
+    const r1 = await ask('');
+    const r2 = await ask('');
+    expect(r1.cache_time).toBe(0);
+    expect(r1.results.map((r) => r.id.split('-')[0])).toEqual(['lobby', 'play']);
+    expect(r1.results[0].id).not.toBe(r2.results[0].id);
+    const url = r1.results[0].reply_markup.inline_keyboard[0][0].url;
+    expect(url).toMatch(/^https:\/\/t\.me\/DunestyBot\?startapp=g_[A-Za-z0-9]{12}$/);
+    const r3 = await ask('abcd');
+    expect(r3.results[0].id).toBe('room-ABCD');
+    expect(r3.results[0].reply_markup.inline_keyboard[0][0].url).toBe('https://t.me/DunestyBot?startapp=r_ABCD');
+    // /start g_МЕТКА (карточка открыта без главного Mini App) — кнопка в общую комнату
+    await bot.onUpdate(msg('/start g_abcDEF123456'));
+    expect(JSON.stringify(tg.calls.at(-1)!.body.reply_markup)).toContain('g=abcDEF123456');
+  });
+});

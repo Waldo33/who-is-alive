@@ -42,7 +42,8 @@ export type ServerMsg =
 
 /** Телефон → сервер. */
 export type ClientMsgT =
-  | { t: 'join'; code?: string; nick: string; clan: number; seat?: string }
+  /** tag — метка карточки «Собрать комнату» из Telegram: все, кто нажал её, попадают в одну комнату. */
+  | { t: 'join'; code?: string; nick: string; clan: number; seat?: string; tag?: string }
   | { t: 'me'; nick: string; clan: number }
   | { t: 'start' }
   | { t: 'cmd'; c: Cmd }

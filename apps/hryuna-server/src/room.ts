@@ -47,10 +47,18 @@ export class Room {
   private perTick = new Map<number, number>();
   emptySince = 0;
 
+  /** Метка карточки «Собрать комнату» (Telegram, inline): по ней сюда приходят все, кто нажал карточку. */
+  tag = '';
+
   constructor(
     readonly code: string,
     private readonly now: () => number = Date.now,
   ) {}
+
+  /** Можно войти новенькому: лобби (не матч) и есть место. */
+  get open(): boolean {
+    return !this.playing && this.seats.length < SEATS;
+  }
 
   get humans(): number {
     return this.seats.length;
@@ -111,7 +119,7 @@ export class Room {
   }
 
   dump(): RoomDump {
-    return { code: this.code, host: this.host, seats: this.seats.map((s) => ({ key: s.key, nick: s.nick, clan: s.clan })), result: this.result };
+    return { code: this.code, host: this.host, seats: this.seats.map((s) => ({ key: s.key, nick: s.nick, clan: s.clan })), result: this.result, tag: this.tag || undefined };
   }
 
   static load(d: RoomDump, now: () => number = Date.now): Room {
@@ -120,6 +128,7 @@ export class Room {
     for (const s of d.seats.slice(0, SEATS)) r.seats.push({ key: s.key, nick: s.nick, clan: s.clan, conn: null, lostAt: t });
     r.host = d.host < r.seats.length ? d.host : 0;
     r.result = d.result;
+    r.tag = typeof d.tag === 'string' && /^[A-Za-z0-9]{8,16}$/.test(d.tag) ? d.tag : '';
     r.emptySince = t;
     return r;
   }
@@ -269,6 +278,7 @@ export interface RoomDump {
   host: number;
   seats: { key: string; nick: string; clan: number }[];
   result: ServerMsg | null;
+  tag?: string;
 }
 
 /** Все комнаты процесса: коды, лимит людей, часы матчей. */
@@ -293,6 +303,12 @@ export class Rooms {
 
   get(code: string): Room | undefined {
     return this.rooms.get(code);
+  }
+
+  /** Комната по метке карточки, куда ещё можно войти (матч уже идёт или мест нет — новая комната с той же меткой). */
+  tagged(tag: string): Room | undefined {
+    for (const r of this.rooms.values()) if (r.tag === tag && r.open) return r;
+    return undefined;
   }
 
   create(): Room | null {

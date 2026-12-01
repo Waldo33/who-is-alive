@@ -62,6 +62,7 @@ export class HryNet {
   private retry = 0;
   private code = '';
   private seat = '';
+  private tag = '';
   /** Свой экземпляр сервера (синий/зелёный): после обрыва идущий матч — у него. */
   private inst = '';
   /** Сервер выкладывается: переподключиться сразу, к /ws. */
@@ -91,13 +92,14 @@ export class HryNet {
     }
   }
 
-  /** Войти в комнату (нет кода — создать). */
-  join(code?: string): void {
+  /** Войти в комнату (нет кода — создать; tag — карточка «Собрать комнату» из Telegram: её общая комната). */
+  join(code?: string, tag?: string): void {
     if (code !== this.code || !code) {
       this.seat = '';
       this.inst = '';
     }
     this.code = code ?? '';
+    this.tag = !code && tag && /^[A-Za-z0-9]{8,16}$/.test(tag) ? tag : '';
     this.connect();
   }
 
@@ -134,7 +136,7 @@ export class HryNet {
     ws.onopen = () => {
       this.retry = 0;
       this.on.link(true);
-      this.send({ t: 'join', code: this.code || undefined, nick: this.nick, clan: this.clan, seat: this.seat || undefined });
+      this.send({ t: 'join', code: this.code || undefined, nick: this.nick, clan: this.clan, seat: this.seat || undefined, tag: (!this.code && this.tag) || undefined });
     };
     ws.onmessage = (e) => {
       let m: ServerMsg;

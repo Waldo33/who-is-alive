@@ -42,7 +42,7 @@ const code = z.string().regex(/^[A-Z]{4}$/);
 /** Телефон → сервер. */
 export const ClientMsg = z.discriminatedUnion('t', [
   /** Войти: в комнату по коду (нет кода — новая), или вернуться на своё место по ключу места. */
-  z.object({ t: z.literal('join'), code: code.optional(), nick: z.string().max(64), clan: z.number().int().min(0).max(3), seat: z.string().regex(/^[a-z0-9]{16,32}$/).optional() }),
+  z.object({ t: z.literal('join'), code: code.optional(), nick: z.string().max(64), clan: z.number().int().min(0).max(3), seat: z.string().regex(/^[a-z0-9]{16,32}$/).optional(), tag: z.string().regex(/^[A-Za-z0-9]{8,16}$/).optional() }),
   /** В лобби: сменить имя и клан. */
   z.object({ t: z.literal('me'), nick: z.string().max(64), clan: z.number().int().min(0).max(3) }),
   /** Первый в комнате начинает матч; пустые места — боты. */

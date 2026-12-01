@@ -198,13 +198,19 @@ export function makeServer(opts: { maxPlayers?: number; tick?: boolean; onDraine
           return conn.send({ t: 'pong', n: m.n });
         case 'join': {
           if (room) room.drop(conn);
-          const r = m.code ? rooms.get(m.code) : self.draining ? undefined : rooms.create();
+          // по коду; по метке карточки из Telegram — в её комнату (или новую с этой меткой); иначе — новая
+          let r = m.code ? rooms.get(m.code) : self.draining ? undefined : m.tag ? rooms.tagged(m.tag) : undefined;
+          const fresh = !r && !m.code && !self.draining;
+          if (fresh) {
+            r = rooms.create() ?? undefined;
+            if (r && m.tag) r.tag = m.tag;
+          }
           // уходящий экземпляр: комнаты уже у соседа — переподключиться к /ws
           if (!r && self.draining) return conn.send({ t: 'move' });
           if (!r) return err(m.code ? 'no_room' : 'full');
           // место за возвращающимся уже числится — лимит считаем только для новых
           const back = !!m.seat && r.seats.some((x) => x.key === m.seat);
-          if (!back && m.code && rooms.players >= rooms.maxPlayers) return err('full');
+          if (!back && !fresh && rooms.players >= rooms.maxPlayers) return err('full');
           const res = r.join(conn, cleanNick(m.nick, '?'), m.clan, m.seat);
           if (typeof res === 'string') return err(res);
           room = r;
