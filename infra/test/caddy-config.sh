@@ -41,6 +41,12 @@ for mode in legacy colors web eu relay; do
       || { echo "$mode: вход :8079 пускает не только метрики, аналитику, ошибки и гардероб"; exit 1; }
   fi
   grep -q 'reverse_proxy' "$t/caddy/Caddyfile"
+  # папка отдельных сайтов подключена; в режиме web — с блоком Хрюны, остальные — пустая папка
+  grep -q "^import $t/caddy/sites/\*.caddy$" "$t/caddy/Caddyfile" || { echo "$mode: нет import sites"; exit 1; }
+  rm -f "$t/caddy/sites/"*.caddy
+  [ "$mode" = web ] && HRY_HOST=hryuna.benobody.app HRY_ROOT="$t/hry" bash "$here/infra/hryuna/caddy-site.sh" > "$t/caddy/sites/hryuna.caddy"
+  [ -x "$CADDY_BIN" ] && "$CADDY_BIN" validate --config "$t/caddy/Caddyfile" --adapter caddyfile >/dev/null 2>&1 \
+    || { [ -x "$CADDY_BIN" ] && { echo "$mode: конфиг с папкой sites не прошёл проверку"; "$CADDY_BIN" validate --config "$t/caddy/Caddyfile" --adapter caddyfile; exit 1; }; true; }
   [ -x "$CADDY_BIN" ] && echo "$mode: конфиг прошёл caddy validate" || echo "$mode: конфиг собран"
   # if, а не &&: без SHOW последней командой скрипта было бы «ложь» — и выход с кодом 1
   if [ -n "${SHOW:-}" ]; then cat "$t/caddy/Caddyfile"; fi

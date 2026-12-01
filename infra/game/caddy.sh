@@ -237,6 +237,13 @@ www.$SITE_HOST {
 CADDY
   fi
 fi
+# отдельные сайты рядом (Хрюна — infra/hryuna/site.sh пишет sites/hryuna.caddy): их можно вынести, не трогая этот конфиг.
+# Пустая папка — не ошибка (Caddy только предупреждает, что под шаблон ничего не попало)
+mkdir -p "$CADDY_DIR/sites"
+cat >> "$f" <<CADDY
+
+import $CADDY_DIR/sites/*.caddy
+CADDY
 [ -n "${CADDY_DRY:-}" ] || { chown root:caddy "$f"; chmod 640 "$f"; }
 # проверить до замены: кривой конфиг не должен уронить рабочий
 if [ -x "$CADDY_BIN" ] && ! "$CADDY_BIN" validate --config "$f" --adapter caddyfile >/tmp/caddy-validate.log 2>&1; then
