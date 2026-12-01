@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { DICTS, EMOJI_PACK, emojiIssued, emojiWanted, isRewardId, openRewards, rewardMark, STARTER_DRIP, MY_SLOT_EVERY, mySlots, mySlotIn, packGames, starterOpen, EFFECTS, EARN_PER_DAY, EARN_NOW, NO_STATS, badgesOf, EARN_PER_MATCH, MY_FIGS, MY_ISSUED, MY_MARKS, MY_MAX, MY_POSE_EMOJI, RETIRED_STICKERS, SHOP_ITEMS, STICKER_LIST, TEST_ITEM, buyItem, shopItem, priceOf, priceOk, canDrop, colMark, fmt, fxMark, isEffect, lookIssued, stdLook, MY_COLORS, issuedBase, stickerFx, isSkin, isStickerId, myFigOpen, myIssued, offSticker, parseMySticker, pickEarned, skinOf, wearItems, auraOf, auraItems, CAREER_STEPS, STEP_STICKER_EVENT, careerMark, careerOf, reachedSteps, takenSteps } from '@kto/game-core';
+import { DICTS, tp, EMOJI_PACK, emojiIssued, emojiWanted, isRewardId, openRewards, rewardMark, STARTER_DRIP, MY_SLOT_EVERY, mySlots, mySlotIn, packGames, starterOpen, EFFECTS, EARN_PER_DAY, EARN_NOW, NO_STATS, badgesOf, EARN_PER_MATCH, MY_FIGS, MY_ISSUED, MY_MARKS, MY_MAX, MY_POSE_EMOJI, RETIRED_STICKERS, SHOP_ITEMS, STICKER_LIST, TEST_ITEM, buyItem, shopItem, priceOf, priceOk, canDrop, colMark, fmt, fxMark, isEffect, lookIssued, stdLook, MY_COLORS, issuedBase, stickerFx, isSkin, isStickerId, myFigOpen, myIssued, offSticker, parseMySticker, pickEarned, skinOf, wearItems, auraOf, auraItems, CAREER_STEPS, STEP_STICKER_EVENT, careerMark, careerOf, reachedSteps, takenSteps } from '@kto/game-core';
 import { SKIN_BADGE_EMOJI } from '@kto/game-core';
 import { PREMIERE, PREMIERE_BADGE, PREMIERE_ENTRY, premierePhase } from '@kto/game-core';
 import type { MilestoneId, ShopItemId } from '@kto/game-core';
@@ -1648,6 +1648,34 @@ export class Shop {
         await this.notify(tgUser, u.lang, text, st.pack, true);
       })
       .catch((e: unknown) => this.d.log('warn', 'premiere_reward', errFields(e)));
+    this.queue.set(tgUser, run);
+    void run.finally(() => {
+      if (this.queue.get(tgUser) === run) this.queue.delete(tgUser);
+    });
+    return run;
+  }
+
+  /**
+   * «Смена»: отметка серии дней (3, 7, 14, 30 — game-core/shift.ts) — стикер «Смена: N дней!» в пак (решение
+   * владельца 02.12.2026). Отметку ставит сервер по своему учёту смены; пака ещё нет — стикер придёт вместе с ним.
+   */
+  shiftReward(tgUser: number, days: number): Promise<void> {
+    const id = `shift${days}`;
+    if (!STICKER_LIST.some((s) => s.id === id)) return Promise.resolve();
+    const prev = this.queue.get(tgUser) ?? Promise.resolve();
+    const run = prev
+      .then(async () => {
+        const u = await this.user({ id: tgUser, language_code: 'ru' });
+        const mark = `st:${id}`;
+        if (u.items.includes(mark)) return;
+        u.items.push(mark);
+        await this.d.ledger.saveShopUser(u);
+        this.d.log('info', 'shift_reward', { days });
+        if (u.items.includes('starter')) await this.issueRun(tgUser).catch((e: unknown) => this.d.log('warn', 'shop_issue', errFields(e)));
+        const st = await this.state(tgUser, false);
+        await this.notify(tgUser, u.lang, fmt(DICTS[u.lang].shop.botShiftSticker, { days: tp(u.lang, DICTS[u.lang].shift.days, days) }), st.pack, true);
+      })
+      .catch((e: unknown) => this.d.log('warn', 'shift_reward', errFields(e)));
     this.queue.set(tgUser, run);
     void run.finally(() => {
       if (this.queue.get(tgUser) === run) this.queue.delete(tgUser);

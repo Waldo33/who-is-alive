@@ -51,4 +51,14 @@ describe('«Смена» на сервере', () => {
     expect(await shiftRiskOf(store, 77, NOON + 48 * 3600_000)).toMatchObject({ streak: 2, risk: false });
     expect(await shiftRiskOf(store, 77, NOON + 72 * 3600_000)).toMatchObject({ streak: 2, risk: true });
   });
+
+  it('отметка серии (3 дня) — в ответе для выдачи стикера', async () => {
+    const store = new MemoryStore();
+    const D = 24 * 3600_000;
+    expect((await shiftAfterMatch(store, { g: facts() }, NOON)).milestones).toEqual([]);
+    await shiftAfterMatch(store, { g: facts() }, NOON + D);
+    expect((await shiftAfterMatch(store, { g: facts() }, NOON + 2 * D)).milestones).toEqual([{ pid: 'g', days: 3 }]);
+    // второй матч того же дня — отметки нет
+    expect((await shiftAfterMatch(store, { g: facts() }, NOON + 2 * D + 3600_000)).milestones).toEqual([]);
+  });
 });

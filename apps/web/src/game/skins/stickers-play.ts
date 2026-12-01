@@ -622,5 +622,24 @@ export const PLAY_ART: Art[] = [
       cap(g, 'premiere', lang, 84, PAL.yellow);
     },
   },
+  // «Смена» (game-core/shift.ts): отметки серии дней — 3, 7, 14, 30. Актёр машет, хлопушка щёлкает, звёзд — по отметке
+  ...([['shift3', 1], ['shift7', 2], ['shift14', 3], ['shift30', 4]] as const).map(
+    ([id, n]): Art => ({
+      id,
+      draw(g, t, lang) {
+        const fr = [F.WAVE, F.WAVE + 1, F.WAVE + 2, F.WAVE + 1][Math.floor(t / 2) % 4];
+        put(g, actorFrame(fr), 4, 20, 3);
+        const ang = t % 10 < 5 ? 0.35 : t % 10 === 5 ? 0.15 : 0;
+        // хлопушка в натуральную величину справа сверху, под ней — звёзды отметки
+        put(g, clapper(ang), 44, 4 + (t % 10 === 6 ? 1 : 0), 1);
+        for (let k = 0; k < n; k++) {
+          const x = 54 + k * 9;
+          const y = 56 + (k % 2) * 5 + (Math.floor((t + k * 3) / 3) % 2 ? -1 : 0);
+          star(g, x, y, (t + k) % 6 === 0 ? PAL.white : PAL.yellow);
+        }
+        cap(g, id, lang, 76, PAL.yellow);
+      },
+    }),
+  ),
 ];
 

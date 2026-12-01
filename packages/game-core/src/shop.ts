@@ -144,7 +144,9 @@ export type EarnId =
   /** Сыграл дубль на площадке `theme`. */
   | 'theme'
   /** «Новогодняя премьера»: 10 контрамарок (выдаёт сервер по учёту премьеры, не матч — earnedEvents его не даёт). */
-  | 'premiere';
+  | 'premiere'
+  /** «Смена»: отметка серии дней (3, 7, 14, 30) — выдаёт сервер по учёту смены (shift.ts), не матч. */
+  | 'shift';
 
 /** Порядок — порядок в паке. Индексы не уходят в сеть: стикер называют по id. */
 export const STICKER_LIST: StickerMeta[] = [
@@ -213,6 +215,11 @@ export const STICKER_LIST: StickerMeta[] = [
   { id: 'kupala', set: 'play', emoji: ['🔥', '🌿'], now: false, earn: 'theme', theme: 'kupala' },
   { id: 'casino', set: 'play', emoji: ['🎲', '💰'], now: false, earn: 'theme', theme: 'casino' },
   { id: 'premiere', set: 'play', emoji: ['🎟', '🎄'], now: false, earn: 'premiere' },
+  // «Смена»: стикеры за дни подряд на площадке (решение владельца 02.12.2026)
+  { id: 'shift3', set: 'play', emoji: ['📅', '🎬'], now: false, earn: 'shift' },
+  { id: 'shift7', set: 'play', emoji: ['🗓', '🎬'], now: false, earn: 'shift' },
+  { id: 'shift14', set: 'play', emoji: ['💪', '🎬'], now: false, earn: 'shift' },
+  { id: 'shift30', set: 'play', emoji: ['🏆', '🎬'], now: false, earn: 'shift' },
 ];
 
 /**
