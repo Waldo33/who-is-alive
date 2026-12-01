@@ -6,3 +6,4 @@ export * from './sim';
 export * from './bots';
 export * from './match';
 export * from './locale';
+export * from './view';
