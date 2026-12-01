@@ -83,6 +83,8 @@ export interface PlayerRound {
   kills: number;
   killTimes: number[];
   botHits: number;
+  /** Сколько раз за дубль попал в прожектор (сбился на команде толпы). */
+  slips: number;
   accused: number | null;
   accusedAsGhost: boolean;
   crowdAnswered: number;
@@ -117,6 +119,8 @@ export interface PlayerRound {
   peek: { eid: number; until: number } | null;
   /** «Казино», «777»: столько очков матча прибавится в итогах дубля. */
   slotPts: number;
+  /** Своя «Хлопушка» поймала в луч кого-то из игроков. */
+  clapCatch: boolean;
 }
 
 /** Кикимора — кошмар одного игрока: появляется из воды (`at` — когда вылезет), идёт к нему, касание — вырезан. */
@@ -130,6 +134,9 @@ export interface Kiki {
   hp: number;
 }
 
+/** «Досъёмка»: сколько доснимается дубль, когда в кадре остались одни ИИ-актёры. */
+export const WRAP_MS = 12_000;
+
 export interface PointsLine {
   kill: number;
   survive: number;
@@ -141,6 +148,10 @@ export interface PointsLine {
   bounty?: number;
   /** «Казино»: «777» на автомате. */
   slot?: number;
+  /** «Хлопушка» вырезанного поймала в луч кого-то из игроков (не больше +1 за дубль). */
+  clap?: number;
+  /** «Месть»: выбил того, кто вырезал тебя в прошлом дубле. */
+  revenge?: number;
   total: number;
 }
 
@@ -158,6 +169,11 @@ export interface RoundSummary {
   kills?: { by: number; victim: number; at: number }[];
   /** Удары по ботам за дубль по игрокам (только у кого были) — для задания «Ударь двух ботов» (shop.ts › earnedEvents). */
   botHits?: Record<string, number>;
+  /**
+   * Сколько раз каждый игрок попал в прожектор за дубль (только у кого было). После разоблачения не секрет:
+   * на нём под именем актёра — «в луче ×N», чтобы игроки учились, чем актёр выдаёт себя.
+   */
+  slips?: Record<string, number>;
   /** «Казино»: что выпало каждому игроку на каждой «Крутке» (at — начало «Крутки»). После дубля не секрет — для клипа. */
   slots?: SlotRecord[];
 }
@@ -280,6 +296,8 @@ export class MatchSim {
   /** Кого шеф уже поймал за этот взгляд. */
   private bossCaught = new Set<number>();
   plannedPlayEnd = 0;
+  /** «Досъёмка»: людей в кадре не осталось — дубль доснимается коротко (WRAP_MS), вырезанным не ждать. */
+  wrapUp = false;
   playEnd = 0;
   endReason: RoundSummary['endReason'] = 'time';
   starWinner: string | null = null;
@@ -288,6 +306,10 @@ export class MatchSim {
   private nextVote: CrowdKind | null = null;
   /** Следующий «не названный» жест загадал вырезанный («Хлопушка»). */
   private nextGhost = false;
+  /** Кто подал «Хлопушку», что сейчас в очереди или на поле (её суд даёт ему очко за пойманного). */
+  private ghostBy: string | null = null;
+  /** Кто кого вырезал в прошлом дубле (pid → pid): «Месть». */
+  private cutBy = new Map<string, string>();
   /** Жест следующей обычной команды задан сценарием (обучение), иначе — случайный. */
   private forcedKind: CrowdKind | null = null;
   private moodOn = false;
@@ -442,6 +464,7 @@ export class MatchSim {
     this.world.init(spawns, t0);
     this.posHist = [];
     this.roundKills = [];
+    this.ghostBy = null;
     this.roundSpins = [];
     const playerEids = rng.shuffle(spawns.map((s) => s.eid)).slice(0, this.players.length);
     this.pr = this.players.map((p, i) => ({
@@ -457,6 +480,7 @@ export class MatchSim {
       kills: 0,
       killTimes: [],
       botHits: 0,
+      slips: 0,
       accused: null,
       accusedAsGhost: false,
       crowdAnswered: -1,
@@ -476,6 +500,7 @@ export class MatchSim {
       slot: null,
       peek: null,
       slotPts: 0,
+      clapCatch: false,
     }));
     this.bots = new BotBrain(this.world, this.cfg, new Rng(rng.fork()), (ev) => this.emit(ev), themeRules(this.theme).twist);
     const pset = new Set(playerEids);
@@ -566,6 +591,7 @@ export class MatchSim {
     this.setPhase('play', playLenSec(this.cfg, this.theme) * 1000);
     this.playStart = this.world.time;
     this.plannedPlayEnd = this.playStart + playLenSec(this.cfg, this.theme) * 1000;
+    this.wrapUp = false;
     this.crowdCount = 0;
     this.leshyIdx = 0;
     this.leshyWarn = -1;
@@ -803,7 +829,16 @@ export class MatchSim {
         if (p.autopilot) this.bots.remove(p.eid);
         this.emit({ t: 'hit', target: p.eid, result: 'player', x: e.x, y: e.y, at: t });
         this.emit({ t: 'remove', eid: p.eid, cause: 'player', at: t });
-      } else slips.push(p.eid);
+      } else {
+        slips.push(p.eid);
+        p.slips++;
+      }
+    }
+    // «Хлопушка» с отдачей: жест вырезанного поймал в луч кого-то из игроков — ему очко в итогах дубля
+    if (c.ghost && this.ghostBy) {
+      const by = this.playerRound(this.ghostBy);
+      if (by && slips.some((eid) => eid !== by.eid)) by.clapCatch = true;
+      this.ghostBy = null;
     }
     // забрал — остальным одна провинность прощается, иначе к концу ночи обречены все
     if (prey) for (const p of this.pr) if (p.alive && p.sins > 0) p.sins--;
@@ -1135,11 +1170,30 @@ export class MatchSim {
     this.world.step();
     this.recordPositions();
 
+    this.wrapUpCheck(t);
     const aliveCount = this.pr.filter((p) => p.alive).length;
     // «Купальская ночь» — до последнего: ночь кончается, только когда сгинули все
     const lastAlive = cfg.endWhenLastAlive && this.players.length >= 2 && aliveCount <= (hasSanity(this.theme) ? 0 : 1);
     if (lastAlive && this.endReason === 'time') this.endReason = 'last_alive';
     if (this.starWinner || lastAlive || this.world.time >= this.plannedPlayEnd) this.endPlay();
+  }
+
+  /** Место играет ИИ: добранный режиссёром, подменивший ушедшего или ИИ песочницы. */
+  isAi(pid: string): boolean {
+    return !!this.players.find((p) => p.pid === pid)?.ai || this.agents.some((a) => a.pid === pid);
+  }
+
+  /**
+   * «Досъёмка» (казуальность, 02.12.2026): люди в матче есть, но в кадре остались только ИИ-актёры — до конца дубля
+   * не больше WRAP_MS. Вырезанные люди не ждут минуту, пока доиграют боты. В «Купальской ночи» — нет: там место
+   * считается по времени, кто сколько продержался.
+   */
+  private wrapUpCheck(t: number): void {
+    if (this.wrapUp || hasSanity(this.theme) || this.plannedPlayEnd - t <= WRAP_MS) return;
+    if (!this.pr.some((p) => !this.isAi(p.pid))) return;
+    if (this.pr.some((p) => p.alive && !this.isAi(p.pid))) return;
+    this.wrapUp = true;
+    this.plannedPlayEnd = t + WRAP_MS;
   }
 
   private starTouched = new Set<number>();
@@ -1525,7 +1579,25 @@ export class MatchSim {
       const died = (p: PlayerRound) => p.diedAt ?? Infinity;
       for (const p of this.pr) this.addScore(p.pid, this.pr.filter((q) => died(q) < died(p)).length, 'survive', pts);
     }
-    for (const p of this.pr) pts[p.pid].total = pts[p.pid].kill + pts[p.pid].survive + pts[p.pid].stars + pts[p.pid].accuse + (pts[p.pid].stolen ?? 0) + (pts[p.pid].bounty ?? 0) + (pts[p.pid].slot ?? 0);
+    // очки за кадром (казуальность, 02.12.2026): «Хлопушка» поймала игрока — +1; «Месть» — выбил того, кто
+    // вырезал тебя в прошлом дубле, — +1. Кто кого вырезал, после разоблачения не секрет (kills в итогах).
+    for (const p of this.pr) if (p.clapCatch) this.addScore(p.pid, cfg.points.clap, 'clap', pts);
+    const pidOf = (eid: number) => this.pr.find((q) => q.eid === eid)?.pid;
+    const avenged = new Set<string>();
+    for (const k of this.roundKills) {
+      const hunter = pidOf(k.by);
+      const victim = pidOf(k.victim);
+      if (!hunter || !victim || avenged.has(hunter) || this.cutBy.get(hunter) !== victim) continue;
+      avenged.add(hunter);
+      this.addScore(hunter, cfg.points.revenge, 'revenge', pts);
+    }
+    this.cutBy = new Map();
+    for (const k of this.roundKills) {
+      const hunter = pidOf(k.by);
+      const victim = pidOf(k.victim);
+      if (hunter && victim) this.cutBy.set(victim, hunter);
+    }
+    for (const p of this.pr) pts[p.pid].total = pts[p.pid].kill + pts[p.pid].survive + pts[p.pid].stars + pts[p.pid].accuse + (pts[p.pid].stolen ?? 0) + (pts[p.pid].bounty ?? 0) + (pts[p.pid].slot ?? 0) + (pts[p.pid].clap ?? 0) + (pts[p.pid].revenge ?? 0);
 
     const stats: RoundStats[] = this.pr.map((p) => ({
       pid: p.pid,
@@ -1564,6 +1636,7 @@ export class MatchSim {
       replayFrom,
       replayTo,
       kills: [...this.roundKills],
+      ...(this.pr.some((p) => p.slips > 0) ? { slips: Object.fromEntries(this.pr.filter((p) => p.slips > 0).map((p) => [p.pid, p.slips])) } : {}),
       ...(stats.some((x) => x.botHits > 0) ? { botHits: Object.fromEntries(stats.filter((x) => x.botHits > 0).map((x) => [x.pid, x.botHits])) } : {}),
       ...(this.roundSpins.length ? { slots: [...this.roundSpins] } : {}),
     };
@@ -1687,6 +1760,7 @@ export class MatchSim {
     this.matchCrowds = 0;
     this.roundAwards = [];
     this.match = null;
+    this.cutBy = new Map();
     this.startRound();
   }
 
@@ -1742,6 +1816,7 @@ export class MatchSim {
       // жест встаёт в очередь: заменяет ближайшую команду (разогрев толпы начнётся сам, когда можно)
       this.planCrowd(it.kind, at - t, true);
       this.nextGhost = true;
+      this.ghostBy = pid;
       return;
     }
     if (this.phase !== 'play' || !p.alive) return;

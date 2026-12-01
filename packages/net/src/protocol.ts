@@ -26,8 +26,8 @@ export type RoomMsg =
   | { t: 'ev'; wt: number; run: boolean; ev: WorldEvent[] }
   /** Ключевой кадр: позиции всех сущностей в момент wt (×100, целые). */
   | { t: 'snap'; wt: number; p: [number, number, number][] }
-  /** Фаза, таймеры, счёт. tl — сколько мс осталось в фазе на момент отправки; ppe — плановый конец игры (время мира). */
-  | { t: 'st'; phase: Phase; round: number; theme: number; mod?: number; tl: number; ppe: number; scores: Record<string, number>; played: number; wt?: number }
+  /** Фаза, таймеры, счёт. tl — сколько мс осталось в фазе на момент отправки; ppe — плановый конец игры (время мира); wr — «Досъёмка» (в кадре одни ИИ, дубль короче). */
+  | { t: 'st'; phase: Phase; round: number; theme: number; mod?: number; tl: number; ppe: number; scores: Record<string, number>; played: number; wt?: number; wr?: 1 }
   | { t: 'reveal'; summary: RoundSummary; awards: AwardCard[][] }
   | { t: 'match_end'; match: MatchSummary }
   | { t: 'pong_all'; hostNow: number }

@@ -78,6 +78,8 @@ export interface ClientView {
   readonly phase: Phase;
   readonly round: number;
   readonly theme: number;
+  /** «Досъёмка»: людей в кадре не осталось, дубль доснимается коротко (match.ts › WRAP_MS). */
+  readonly wrapUp?: boolean;
   /** «Условия съёмки» дубля (индекс в ROUND_MODS, 0 — обычный). */
   readonly mod: number;
   /** Монотонное время клиента, мс (для анимаций фаз). */
@@ -135,6 +137,7 @@ export class LocalSession implements ClientSession {
   get phase() { return this.sim.phase; }
   get round() { return this.sim.round; }
   get theme() { return this.sim.theme; }
+  get wrapUp() { return this.sim.wrapUp; }
   get mod() { return this.sim.mod; }
   get now() { return this.sim.now; }
   get scores() { return this.sim.scores; }

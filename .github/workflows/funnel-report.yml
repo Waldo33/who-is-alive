@@ -83,8 +83,20 @@ jobs:
           from analytics_events where name = 'match_exit' and created_at > now() - interval '$DAYS days'
           group by 1, 2, 3, 4 order by n desc limit 20;
 
+          \echo '── Угадывание: метка «?» за дубль — вырезанным (alive=false) и в стоп-кадре «Кто тут актёр?» (alive=true)'
+          select coalesce(props->>'alive', '?') as alive, coalesce(props->>'accused', '?') as accused, count(*) as n,
+            round(100.0 * count(*) / sum(count(*)) over (partition by props->>'alive')) as pct
+          from analytics_events where name = 'round_end' and created_at > now() - interval '$DAYS days'
+          group by 1, 2 order by 1, 2;
+
+          \echo '── Удары за дубль: выбил актёра (kill) и сколько дублей без единого'
+          select count(*) as takes, sum(coalesce((props->>'kill')::int, 0)) as kills,
+            count(*) filter (where coalesce((props->>'kill')::int, 0) = 0) as no_kill,
+            sum(coalesce((props->>'clap')::int, 0)) as clap_pts, sum(coalesce((props->>'revenge')::int, 0)) as revenge_pts
+          from analytics_events where name = 'round_end' and created_at > now() - interval '$DAYS days';
+
           \echo '── Привычка: «Смена» (серия дней) и «План на день»'
           select name, count(*) as n, count(distinct device_id) as dev
-          from analytics_events where name in ('shift_day', 'shift_saved', 'shift_lost', 'day_task', 'day_plan_done', 'quick_go') and created_at > now() - interval '$DAYS days'
+          from analytics_events where name in ('shift_day', 'shift_saved', 'shift_lost', 'day_task', 'day_plan_done', 'quick_go', 'wrap_up') and created_at > now() - interval '$DAYS days'
           group by 1 order by 1;
           SQL

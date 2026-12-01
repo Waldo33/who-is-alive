@@ -27,9 +27,20 @@
 
 Награда за план дня (решение владельца 02.12.2026): выполнил весь план — +1 дублёр в запас (не больше двух; `shiftMatch › planDubler`), за самый первый выполненный план — стикер «План выполнен!» (`planDone`, `earn: 'plan'`, `shop.ts › planReward`, отметка `st:planDone`). Плашка итогов говорит о том и другом.
 
+## За кадром и угадывание
+
+| Что | Где |
+|---|---|
+| «Досъёмка»: люди в матче есть, но в кадре остались только ИИ-актёры — дубль доснимается за 12 с (`WRAP_MS`), подпись «Без людей — досъёмка»; не в «Купальской ночи» | `match.ts › wrapUpCheck`, `st.wr`, `scene.ts` |
+| Очки за кадром (до +2 за дубль): метка «?» на актёре +1, «Хлопушка» поймала в луч кого-то из игроков +1 (`PointsLine.clap`) | `match.ts › judgeTick, finishRound` |
+| «Месть»: выбил того, кто вырезал тебя в прошлом дубле, — +1 (`PointsLine.revenge`) | `match.ts › cutBy` |
+| На разоблачении под именем актёра — «в луче ×N»: учимся, чем актёр выдаёт себя (`RoundSummary.slips`) | `scene.ts` (reveal) |
+| Прожектор точнее и дольше: смещение круга 11 → 8, держится 2,5 → 3,5 с | `config.ts › spotJitter, spotSec` |
+
 ## Замеры
 
 - `round_end`: `crowdN/crowdOk/crowdLate/crowdWrong/crowdMiss` — понимает ли игрок стоп-кадр; `newbie` — первый матч.
 - `match_exit`: `phase`, `round`, `alive` — где бросают матч.
+- `round_end`: `accused` (right/wrong/none), `clap`, `revenge`, `slips`; `wrap_up` — сработала «Досъёмка».
 - `match_end`: `bestTakes`, `newbie`; `quick_go`; `shift_day`, `day_task`, `day_plan_done`, `shift_risk_seen`.
 - Отчёт: Actions → `funnel-report` (только агрегаты, через `redact.py`): новые устройства по дням → «Играть» → матч → дубль → конец матча → второй матч → D1, D7.

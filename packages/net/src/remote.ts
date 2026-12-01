@@ -84,6 +84,8 @@ export class RemoteSession implements ClientSession {
   private tl = 0;
   private tlAt = 0;
   private ppe = 0;
+  /** «Досъёмка» (st.wr): в кадре одни ИИ — дубль доснимается коротко. */
+  wrapUp = false;
   private lastHostWt = 0;
   private running = false;
   private offsets: number[] = [];
@@ -415,6 +417,7 @@ export class RemoteSession implements ClientSession {
     this.tl = st.tl;
     this.tlAt = this.clock();
     this.ppe = st.ppe;
+    this.wrapUp = !!st.wr;
     this.scores = st.scores;
     this.roundsPlayed = st.played;
   }

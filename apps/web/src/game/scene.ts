@@ -358,6 +358,10 @@ export class GameScene extends Phaser.Scene {
   private crowdText!: Phaser.GameObjects.BitmapText;
   private toast!: Phaser.GameObjects.BitmapText;
   private toastUntil = 0;
+  /** Итоги дубля, по которым уже показали очки за кадром и «Месть». */
+  private bonusFor: object | null = null;
+  /** «Досъёмка» уже объявлена в этом дубле. */
+  private wasWrap = false;
   private acc = 0;
   private hitStop = 0;
   private replay: World | null = null;
@@ -1309,7 +1313,8 @@ export class GameScene extends Phaser.Scene {
         break;
       case 'zone':
         this.audio.play('hedge');
-        this.showToast(this.t.game.hedge, 1800);
+        // «Досъёмка» сужает кадр сразу — подпись про неё, а не про сужение
+        this.showToast(this.sim.wrapUp ? this.t.game.wrapUp : this.t.game.hedge, this.sim.wrapUp ? 3000 : 1800);
         break;
       case 'boss':
         this.onBossEvent(ev, myEid);
@@ -1399,6 +1404,10 @@ export class GameScene extends Phaser.Scene {
       survive: pts?.survive ?? 0,
       stars: pts?.stars ?? 0,
       accuse: pts?.accuse ?? 0,
+      // очки за кадром и «Месть» (казуальность, 02.12.2026); в луче — сколько раз за дубль
+      ...(pts?.clap ? { clap: pts.clap } : {}),
+      ...(pts?.revenge ? { revenge: pts.revenge } : {}),
+      ...(s.slips?.[self] ? { slips: s.slips[self] } : {}),
       stolen: pts?.stolen ?? 0,
       awards: s.awards.length,
       // команды толпы в этом дубле (пока игрок в кадре): сколько было, вовремя, опоздал, не тот жест, не нажал
@@ -3106,6 +3115,13 @@ export class GameScene extends Phaser.Scene {
       if (l1.text !== a) l1.setText(a);
       if (l2.text !== b) l2.setText(b);
     }
+    // «Досъёмка»: людей в кадре не осталось — дубль доснимается коротко (match.ts › WRAP_MS)
+    const wrap = phase === 'play' && !!this.sim.wrapUp;
+    if (wrap && !this.wasWrap) {
+      this.showToast(this.t.game.wrapUp, 3000);
+      this.track('wrap_up', { round: this.sim.round });
+    }
+    this.wasWrap = wrap;
     this.renderProps();
     this.renderSlotFx(phase === 'reveal' && this.replay ? this.replay : this.sim.world, phase === 'reveal' ? 1 : alpha);
     this.slotScreen?.update(this.sim);
@@ -4368,6 +4384,12 @@ export class GameScene extends Phaser.Scene {
           if (!info) return;
           this.ovDyn['name' + i] = this.txt(0, 0, info.name, COLOR_FONT[info.color]).setVisible(false);
           this.ov(this.ovDyn['name' + i], 2100);
+          // чем актёр выдал себя: сколько раз был в луче прожектора — учимся, на что смотреть
+          const n = s.slips?.[r.pid] ?? 0;
+          if (n > 0) {
+            this.ovDyn['tell' + i] = this.txt(0, 0, fmt(this.t.game.slipTell, { n }), 'mist').setVisible(false);
+            this.ov(this.ovDyn['tell' + i], 2100);
+          }
         });
         break;
       }
@@ -4628,24 +4650,37 @@ export class GameScene extends Phaser.Scene {
       if (inReplay) this.ovDyn.title?.setText(this.t.game.revealReplay);
       if (final) {
         this.ovDyn.title?.setText(this.t.game.revealFinal);
+        // очки за кадром и «Месть» — один раз за дубль, подписью внизу поля
+        if (this.bonusFor !== s) {
+          this.bonusFor = s;
+          const my = s.points[this.sim.selfPid];
+          const b = my?.clap && my?.revenge ? this.t.game.bothBonus : my?.clap ? this.t.game.clapCatch : my?.revenge ? this.t.game.revenge : '';
+          if (b) this.showToast(b, 3500);
+        }
         // имена над живыми; если подписи налезают друг на друга — верхнюю поднимаем
-        const placed: { x: number; y: number; w: number }[] = [];
+        const placed: { x: number; y: number; w: number; h: number }[] = [];
         const order = s.reveal.map((r, i) => ({ r, i })).sort((a, b) => b.r.y - a.r.y);
         for (const { r, i } of order) {
           const t = this.ovDyn['name' + i];
           if (!t) continue;
+          const tell = this.ovDyn['tell' + i];
           t.setVisible(r.alive);
+          tell?.setVisible(r.alive);
           if (!r.alive) continue;
-          const x = Math.round(Math.min(178 - t.width, Math.max(2, r.x - t.width / 2)));
+          // под именем — «в луче ×N» (между именем и головой как раз строка)
+          const w = Math.max(t.width, tell?.width ?? 0);
+          const x = Math.round(Math.min(178 - w, Math.max(2, r.x - w / 2)));
           let y = AY + r.y - CH_H - 16;
+          const h = tell ? 18 : 10;
           for (let k = 0; k < 4; k++) {
-            const hit = placed.find((q) => x < q.x + q.w && q.x < x + t.width && Math.abs(q.y - y) < 10);
+            const hit = placed.find((q) => x < q.x + q.w && q.x < x + w && y < q.y + q.h && q.y < y + h);
             if (!hit) break;
-            y = hit.y - 10;
+            y = hit.y - h;
           }
           y = Math.max(AY + 18, y);
-          placed.push({ x, y, w: t.width });
-          t.setPosition(x, y);
+          placed.push({ x, y, w, h });
+          t.setPosition(Math.round(x + (w - t.width) / 2), y);
+          tell?.setPosition(Math.round(x + (w - tell.width) / 2), y + 8);
         }
         const mine = s.accusations.find((a) => a.pid === this.sim.selfPid);
         const meR = s.reveal.find((r) => r.pid === this.sim.selfPid);
