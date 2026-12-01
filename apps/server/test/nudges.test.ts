@@ -3,6 +3,7 @@ import { STAR_MS } from '@kto/game-core';
 import { Bot } from '../src/bot';
 import { silentLogger } from '../src/log';
 import { Nudges, localHour, mayWrite } from '../src/nudges';
+import { shiftAfterMatch } from '../src/shift';
 import { MemoryStore } from '../src/store';
 
 /** Напоминания бота (nudges.ts): «звезда дубля гаснет», «стикер недели» — кому, когда и как часто. */
@@ -140,5 +141,28 @@ describe('напоминания бота', () => {
     expect((await store.nudgeOf(44))?.off).toBe(true);
     await hook({ message: { message_id: 2, chat: { id: 44, type: 'private' }, from: { id: 44 }, text: '/start' } });
     expect((await store.nudgeOf(44))?.off).toBe(false);
+  });
+
+  it('«Смена под угрозой»: вечером, один раз в день, только при серии от 2 дней и угрозе обрыва', async () => {
+    const { store, nudges, msgs } = setup();
+    const f = { won: false, clean: 0, accused: 0, cuts: 0, survived: 0, stars: false, awards: [], themes: [] };
+    // играл 2 и 3 декабря (по Москве), 4-го пропустил — дублёр спасёт, 5-го без матча серия оборвётся
+    vi.setSystemTime(new Date('2026-12-02T09:00:00Z'));
+    await win(store, 55);
+    await shiftAfterMatch(store, { g55: f }, Date.now());
+    vi.setSystemTime(new Date('2026-12-03T09:00:00Z'));
+    await store.bumpTgStats(55, { matches: 1, wins: 0, rooms: 0, winAt: null });
+    await shiftAfterMatch(store, { g55: f }, Date.now());
+    // 4-го вечером: дублёр ещё есть — не угроза
+    vi.setSystemTime(new Date('2026-12-04T16:00:00Z'));
+    expect(await nudges.shiftAll()).toBe(0);
+    // 5-го днём — рано, вечером — пишем; второй раз за день — нет
+    vi.setSystemTime(new Date('2026-12-05T10:00:00Z'));
+    expect(await nudges.shiftAll()).toBe(0);
+    vi.setSystemTime(new Date('2026-12-05T16:00:00Z'));
+    expect(await nudges.shiftAll()).toBe(1);
+    expect(String(msgs().at(-1)?.body.text)).toContain('2 дня');
+    vi.setSystemTime(new Date('2026-12-05T18:30:00Z'));
+    expect(await nudges.shiftAll()).toBe(0);
   });
 });

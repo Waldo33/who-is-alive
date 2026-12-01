@@ -3,7 +3,7 @@ import pg from 'pg';
 import type { ErrorRow } from './errors';
 import type { Logger } from './log';
 import { NO_STATS } from '@kto/game-core';
-import type { BadgeStats, Gain, MySticker, PremiereState, StatsDelta } from '@kto/game-core';
+import type { BadgeStats, Gain, MySticker, PremiereState, ShiftState, StatsDelta } from '@kto/game-core';
 
 /** Запись журнала «Новогодней премьеры»: что и за что начислено (для проверки перед розыгрышем). */
 export type PremiereLogRow = Pick<Gain, 'reason' | 'n' | 'ref'>;
@@ -74,6 +74,15 @@ export interface Store {
   premiereUpdate(tgUser: number, fn: (s: PremiereState | null) => { state: PremiereState; log: PremiereLogRow[] } | null): Promise<PremiereState | null>;
   /** Учёт игрока (нет — null). */
   premiere(tgUser: number): Promise<PremiereState | null>;
+  /**
+   * «Смена» и «План на день» (game-core/shift.ts): изменить учёт игрока (анонимный id игры) под блокировкой строки.
+   * `fn` получает текущее состояние (нет — null) и возвращает новое; null — ничего не менять.
+   */
+  shiftUpdate(gameUser: string, fn: (s: ShiftState | null) => ShiftState | null): Promise<ShiftState | null>;
+  /** Учёт «Смены» игроков (нет учёта — игрока нет в ответе). */
+  shifts(gameUsers: string[]): Promise<Map<string, ShiftState>>;
+  /** Все игры, привязанные к аккаунту Telegram (для напоминания «смена под угрозой»). */
+  gameUsersOf(tgUser: number): Promise<string[]>;
   /** Участники розыгрыша: у кого не меньше `min` контрамарок, по возрастанию id Telegram. */
   premiereEntrants(min: number): Promise<{ tgUser: number; tickets: number }[]>;
   /** Жеребьёвка сезона (premiere-draw.ts): заморозка списка, раунд, победители, выданные подарки. */
@@ -138,6 +147,8 @@ export interface NudgeState {
   week: string | null;
   /** Когда писали (мс), за последнюю неделю — для потолка. */
   sent: number[];
+  /** «Смена под угрозой»: за какой день (сутки по Москве) уже напомнили. Старые записи — без поля. */
+  shift?: string | null;
 }
 
 export interface NudgeRow {
@@ -343,6 +354,14 @@ const MIGRATIONS: string[] = [
    )`,
   // «Карьера» (лесенка «Вырежи N актёров»): счёт вырезанных с 29.11.2026
   `alter table tg_stats add column if not exists cuts integer not null default 0`,
+  // «Смена» и «План на день» (казуальность, 02.12.2026): учёт по анонимному id игры (JSON — game-core/shift.ts)
+  `create table if not exists shift (
+     game_user text primary key,
+     state jsonb not null,
+     updated_at timestamptz not null default now()
+   )`,
+  // напоминание «Смена под угрозой» (nudges.ts › shiftAll): за какой день уже написали
+  `alter table tg_nudges add column if not exists shift text`,
 ];
 
 function nudgeFrom(x: Record<string, unknown>): NudgeState {
@@ -354,6 +373,7 @@ function nudgeFrom(x: Record<string, unknown>): NudgeState {
     star: x.star === null || x.star === undefined ? null : Number(x.star),
     week: typeof x.week === 'string' ? x.week : null,
     sent: Array.isArray(x.sent) ? x.sent.map(Number) : [],
+    shift: typeof x.shift === 'string' ? x.shift : null,
   };
 }
 
@@ -585,6 +605,43 @@ export class PgStore implements Store {
     return r.rows[0] ? (r.rows[0].state as PremiereState) : null;
   }
 
+  async shiftUpdate(gameUser: string, fn: (s: ShiftState | null) => ShiftState | null): Promise<ShiftState | null> {
+    const c = await this.pool.connect();
+    try {
+      await c.query('begin');
+      const r = await c.query(`select state from shift where game_user = $1 for update`, [gameUser]);
+      const cur = r.rows[0] ? (r.rows[0].state as ShiftState) : null;
+      const next = fn(cur);
+      if (!next) {
+        await c.query('rollback');
+        return cur;
+      }
+      await c.query(
+        `insert into shift (game_user, state) values ($1, $2)
+         on conflict (game_user) do update set state = excluded.state, updated_at = now()`,
+        [gameUser, JSON.stringify(next)],
+      );
+      await c.query('commit');
+      return next;
+    } catch (e) {
+      await c.query('rollback').catch(() => {});
+      throw e;
+    } finally {
+      c.release();
+    }
+  }
+
+  async shifts(gameUsers: string[]): Promise<Map<string, ShiftState>> {
+    if (!gameUsers.length) return new Map();
+    const r = await this.pool.query(`select game_user, state from shift where game_user = any($1::text[])`, [gameUsers]);
+    return new Map(r.rows.map((x) => [x.game_user as string, x.state as ShiftState]));
+  }
+
+  async gameUsersOf(tgUser: number): Promise<string[]> {
+    const r = await this.pool.query(`select game_user from tg_links where tg_user = $1 order by updated_at desc limit 20`, [tgUser]);
+    return r.rows.map((x) => x.game_user as string);
+  }
+
   async premiereEntrants(min: number): Promise<{ tgUser: number; tickets: number }[]> {
     const r = await this.pool.query(`select tg_user, tickets from premiere where tickets >= $1 order by tg_user`, [min]);
     return r.rows.map((x) => ({ tgUser: Number(x.tg_user), tickets: Number(x.tickets) }));
@@ -615,7 +672,7 @@ export class PgStore implements Store {
     const r = await this.pool.query(
       `select s.tg_user, extract(epoch from s.last_win) * 1000 as last_win, extract(epoch from s.updated_at) * 1000 as played,
          (select lang from tg_links l where l.tg_user = s.tg_user order by l.updated_at desc limit 1) as lang,
-         n.tg_user as n_user, n.off, n.dead, n.tz, n.star, n.week, n.sent
+         n.tg_user as n_user, n.off, n.dead, n.tz, n.star, n.week, n.sent, n.shift
        from tg_stats s left join tg_nudges n on n.tg_user = s.tg_user
        where ${where} limit ${limit}`,
       args,
@@ -638,16 +695,16 @@ export class PgStore implements Store {
   }
 
   async nudgeOf(tgUser: number): Promise<NudgeState | null> {
-    const r = await this.pool.query(`select tg_user, off, dead, tz, star, week, sent from tg_nudges where tg_user = $1`, [tgUser]);
+    const r = await this.pool.query(`select tg_user, off, dead, tz, star, week, sent, shift from tg_nudges where tg_user = $1`, [tgUser]);
     return r.rows[0] ? nudgeFrom(r.rows[0]) : null;
   }
 
   async saveNudge(s: NudgeState): Promise<void> {
     await this.pool.query(
-      `insert into tg_nudges (tg_user, off, dead, tz, star, week, sent) values ($1, $2, $3, $4, $5, $6, $7)
+      `insert into tg_nudges (tg_user, off, dead, tz, star, week, sent, shift) values ($1, $2, $3, $4, $5, $6, $7, $8)
        on conflict (tg_user) do update set off = excluded.off, dead = excluded.dead, tz = excluded.tz, star = excluded.star,
-         week = excluded.week, sent = excluded.sent, updated_at = now()`,
-      [s.tgUser, s.off, s.dead, s.tz, s.star, s.week, s.sent],
+         week = excluded.week, sent = excluded.sent, shift = excluded.shift, updated_at = now()`,
+      [s.tgUser, s.off, s.dead, s.tz, s.star, s.week, s.sent, s.shift ?? null],
     );
   }
 
@@ -850,6 +907,24 @@ export class MemoryStore implements Store {
   async premiere(tgUser: number): Promise<PremiereState | null> {
     const s = this.premiereRows.get(tgUser);
     return s ? structuredClone(s) : null;
+  }
+
+  shiftRows = new Map<string, ShiftState>();
+
+  async shiftUpdate(gameUser: string, fn: (s: ShiftState | null) => ShiftState | null): Promise<ShiftState | null> {
+    const cur = this.shiftRows.get(gameUser) ?? null;
+    const next = fn(cur ? structuredClone(cur) : null);
+    if (!next) return cur;
+    this.shiftRows.set(gameUser, structuredClone(next));
+    return next;
+  }
+
+  async shifts(gameUsers: string[]): Promise<Map<string, ShiftState>> {
+    return new Map(gameUsers.flatMap((g) => (this.shiftRows.has(g) ? [[g, structuredClone(this.shiftRows.get(g)!)] as const] : [])));
+  }
+
+  async gameUsersOf(tgUser: number): Promise<string[]> {
+    return [...this.links.values()].filter((l) => l.tgUser === tgUser).map((l) => l.gameUser);
   }
 
   async premiereEntrants(min: number): Promise<{ tgUser: number; tickets: number }[]> {

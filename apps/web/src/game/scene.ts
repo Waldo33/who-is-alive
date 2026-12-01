@@ -1506,8 +1506,6 @@ export class GameScene extends Phaser.Scene {
             /* приватный режим */
           }
         }
-        // первый матч новичка: похвала — «первая смена отснята», дальше обычные матчи
-        if (this.sim.cfg.newbie && !this.init0.spectator) this.time.delayedCall(600, () => this.showToast(this.t.game.newbieDone, 3500));
         // «Снято!»: хлопушка и логотип (общая фанфара была безлика); «Слишком живые!» — тромбон
         this.audio.play(this.sim.match?.tooAlive ? 'sad' : 'wrap');
         this.spawnConfetti();
@@ -4175,6 +4173,12 @@ export class GameScene extends Phaser.Scene {
     return !this.tut && !tutorialDone();
   }
 
+  /** Этот дубль — последний в матче (лимит дублей или очков): на итогах — «Итоги матча», а не «Дубль N+1». */
+  private lastTake(): boolean {
+    const top = Math.max(0, ...Object.values(this.sim.scores));
+    return this.sim.round >= this.cfg.maxRounds || top >= this.cfg.scoreToWin;
+  }
+
   /** Подсказку уже показывали на этом устройстве. */
   private tipSeen(key: string): boolean {
     try {
@@ -4421,11 +4425,11 @@ export class GameScene extends Phaser.Scene {
     if (!this.init0.spectator) {
       const share: RowButton = { id: 'share', kind: 'secondary', icon: 'share', onTap: () => this.share(), release: true };
       this.addRow(AY + 214, this.amHost()
-        ? [share, { id: 'next', kind: 'primary', flex: true, label: night ? this.t.game.toFinal : fmt(this.t.game.next, { n }), fill, onTap: () => {
+        ? [share, { id: 'next', kind: 'primary', flex: true, label: night ? this.t.game.toFinal : this.lastTake() ? this.t.game.toEnd : fmt(this.t.game.next, { n }), fill, onTap: () => {
           this.track('next_tap', { round: sim.round });
           sim.intent({ k: 'next' });
         } }]
-        : [share, { id: 'next', kind: 'plate', flex: true, label: night ? fmt(this.t.game.toFinalIn, { s: Math.ceil(sim.timeLeft() / 1000) }) : fmt(this.t.game.nextTake, { n, s: Math.ceil(sim.timeLeft() / 1000) }) }]);
+        : [share, { id: 'next', kind: 'plate', flex: true, label: night ? fmt(this.t.game.toFinalIn, { s: Math.ceil(sim.timeLeft() / 1000) }) : this.lastTake() ? fmt(this.t.game.toEndIn, { s: Math.ceil(sim.timeLeft() / 1000) }) : fmt(this.t.game.nextTake, { n, s: Math.ceil(sim.timeLeft() / 1000) }) }]);
     }
   }
 
@@ -4667,7 +4671,7 @@ export class GameScene extends Phaser.Scene {
     const pt = plate && this.btnObjs.get('next')?.text;
     if (pt) {
       const sec = Math.max(0, Math.ceil(sim.timeLeft() / 1000));
-      const s = hasSanity(sim.theme) ? fmt(this.t.game.toFinalIn, { s: sec }) : fmt(this.t.game.nextTake, { n: sim.round + 1, s: sec });
+      const s = hasSanity(sim.theme) ? fmt(this.t.game.toFinalIn, { s: sec }) : this.lastTake() ? fmt(this.t.game.toEndIn, { s: sec }) : fmt(this.t.game.nextTake, { n: sim.round + 1, s: sec });
       if (pt.text !== s) {
         pt.setText(s);
         pt.x = Math.round(plate.x + (plate.w - pt.width) / 2);

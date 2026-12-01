@@ -47,6 +47,17 @@ export async function ensureGameUser(): Promise<GameUser> {
   return (cached = u);
 }
 
+/** Токен этого телефона, если вход уже был (без запроса к серверу). */
+export function storedToken(): string | null {
+  if (cached) return cached.token;
+  try {
+    const raw = localStorage.getItem(storageKey());
+    return raw ? ((JSON.parse(raw) as Partial<GameUser>).token ?? null) : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Токен сервер не признал (сменился ключ) — забыть и войти заново. */
 export function forgetGameUser(): void {
   cached = null;

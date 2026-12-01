@@ -1,7 +1,8 @@
-import { DICTS, STAR_MS, fmt } from '@kto/game-core';
+import { DICTS, STAR_MS, fmt, premiereDay, tp } from '@kto/game-core';
 import type { Lang } from '@kto/game-core';
 import { errFields, type Logger } from './log';
 import type { NudgeRow, NudgeState, Store } from './store';
+import { shiftRiskOf } from './shift';
 
 /**
  * Напоминания бота, которые зовут игрока обратно на площадку (решение владельца 28.11.2026):
@@ -14,12 +15,14 @@ import type { NudgeRow, NudgeState, Store } from './store';
  *   - не чаще одного сообщения в сутки и трёх в неделю на игрока;
  *   - ночью (23:00–9:00 по времени игрока: пояс с телефона, нет — Москва для ru, UTC для en) не пишем;
  *   - звезда — одно сообщение на одну победу и только если после неё игрок не играл; ночью — пропускаем;
- *   - стикер недели — одно объявление на стикер, тем, кто играл за последние 30 дней (ночью — утром).
+ *   - стикер недели — одно объявление на стикер, тем, кто играл за последние 30 дней (ночью — утром);
+ *   - «Смена под угрозой» (game-core/shift.ts, казуальность 02.12.2026) — вечером (с 18:00 у игрока) того дня,
+ *     когда серия от 2 дней оборвётся, если сегодня не сыграть; одно в день; кто не играл 30 дней — не пишем.
  *
  * Счётчики побед — в базе игрового сервера (tg_stats): работает там, где бот живёт в процессе игры.
  */
 
-export type NudgeStore = Pick<Store, 'nudgeWinners' | 'nudgeActive' | 'nudgeOf' | 'saveNudge'>;
+export type NudgeStore = Pick<Store, 'nudgeWinners' | 'nudgeActive' | 'nudgeOf' | 'saveNudge' | 'gameUsersOf' | 'shifts'>;
 
 export interface NudgeDeps {
   api: <R = unknown>(method: string, body: Record<string, unknown>) => Promise<R>;
@@ -52,6 +55,10 @@ const CANT_WRITE = /bot was blocked|user is deactivated|chat not found|PEER_ID_I
 export const isTz = (x: unknown): x is number => Number.isInteger(x) && (x as number) >= -840 && (x as number) <= 720;
 
 const fresh = (tgUser: number): NudgeState => ({ tgUser, off: false, dead: false, tz: null, star: null, week: null, sent: [] });
+/** «Смена под угрозой» — не раньше этого часа у игрока (до ночи остаётся вечер, чтобы сыграть). */
+const SHIFT_HOUR = 18;
+/** Серия короче — не напоминаем (один день — ещё не привычка). */
+const SHIFT_MIN = 2;
 
 /** Который час у игрока (0–23). */
 export function localHour(now: number, tz: number | null, lang: Lang): number {
@@ -135,6 +142,25 @@ export class Nudges {
     return sent;
   }
 
+  /**
+   * «Смена под угрозой»: игрок вчера (или с дублёром — позавчера) играл, сегодня ещё нет, и без матча сегодня
+   * серия оборвётся. Пишем вечером, один раз за день, тем, кто играл за последние 30 дней. Ответ — сколько написали.
+   */
+  async shiftAll(): Promise<number> {
+    const now = this.now();
+    const day = premiereDay(now);
+    let sent = 0;
+    for (const row of await this.d.store.nudgeActive(now - ACTIVE_MS)) {
+      if (row.nudge?.shift === day || !mayWrite(row.nudge, row.lang, now)) continue;
+      if (localHour(now, row.nudge?.tz ?? null, row.lang) < SHIFT_HOUR) continue;
+      const r = await shiftRiskOf(this.d.store, row.tgUser, now);
+      if (!r || !r.risk || r.streak < SHIFT_MIN) continue;
+      const text = fmt(DICTS[row.lang].shop.botShiftRisk, { days: tp(row.lang, DICTS[row.lang].shift.days, r.streak) });
+      if (await this.send(row, text, 'tg_shift', (s) => (s.shift = day))) sent++;
+    }
+    return sent;
+  }
+
   /** Кнопка «Не напоминать». true — это была она. */
   async onCallback(q: { id: string; from: { id: number; language_code?: string }; data?: string; message?: { chat: { id: number }; message_id: number } }): Promise<boolean> {
     if (q.data !== 'nudge:off') return false;
@@ -173,6 +199,8 @@ export class Nudges {
         if (this.d.lease && !(await this.d.lease('nudges', ms * 2))) return;
         const n = await this.starAll();
         if (n) this.d.log('info', 'nudge_star', { sent: n });
+        const sh = await this.shiftAll();
+        if (sh) this.d.log('info', 'nudge_shift', { sent: sh });
       } catch (e) {
         this.d.log('warn', 'nudge_sweep', errFields(e));
       } finally {

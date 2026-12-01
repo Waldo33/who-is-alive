@@ -19,6 +19,9 @@ import { Garland, Snow, useNewYear } from '@/ui/Festive';
 import { shareContent, withLang } from '@/lib/share';
 import { AuthError } from '@/lib/game-server';
 import { DEFAULT_SETTINGS, createRoom } from '@/net/room';
+import { fetchShift } from '@/lib/shift';
+import type { ShiftInfo } from '@/lib/shift';
+import { shiftHomeLine } from '@/ui/ShiftStrip';
 
 const CROWD = Array.from({ length: 11 }, (_, i) => i);
 const CODE_RE = /^[ABCDEFGHJKMNPQRSTUVWXYZ]{4}$/;
@@ -69,6 +72,14 @@ export default function HomeClient() {
       /* приватный режим */
     }
   }, []);
+  // «Смена» и «План на день»: серия и план — строкой под слоганом (учёт — на игровом сервере, lib/shift.ts)
+  const [shift, setShift] = useState<ShiftInfo | null>(null);
+  useEffect(() => {
+    void fetchShift().then((s) => {
+      setShift(s);
+      if (s?.risk) track('shift_risk_seen', { streak: s.streak });
+    });
+  }, []);
   const bar = useRef<Bar | null>(null);
   const ny = useNewYear();
   const creating = useRef(false);
@@ -112,6 +123,7 @@ export default function HomeClient() {
     }
   }, []);
   const t = DICTS[lang];
+  const shiftLine = shift && (shift.streak > 0 || shift.playedToday) ? shiftHomeLine(t, lang, shift) : '';
 
   const create = async (invite?: string) => {
     if (creating.current) return;
@@ -201,8 +213,12 @@ export default function HomeClient() {
       <p className="tag">{t.meta.tagline}</p>
       {/* первый заход: суть игры одной строкой — кто прячется и что делать (казуальность, 02.12.2026) */}
       {newbie && <p className="pitch">{t.start.pitch}</p>}
-      {/* у новичка на её месте — суть игры (иначе на iPhone SE не влезает без прокрутки) */}
-      {ny && !newbie && <p className="ny-line">{t.start.newYear}</p>}
+      {/* у новичка на её месте — суть игры (иначе на iPhone SE не влезает без прокрутки); идёт смена — она */}
+      {shiftLine ? (
+        <p className={`shift-line${shift?.risk ? ' risk' : ''}`}>{shiftLine}</p>
+      ) : (
+        ny && !newbie && <p className="ny-line">{t.start.newYear}</p>
+      )}
       {/* один вход: «Играть» — лобби на сервере (друзья по ссылке, пустые места — ИИ-актёры; матч засчитывается
           для стикерпака). Матч с ботами без сети — только в дев-режиме (/sandbox?dev) */}
       <div className="home-actions">

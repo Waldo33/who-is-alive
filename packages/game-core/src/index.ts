@@ -25,3 +25,4 @@ export * from './emoji-pack';
 export * from './premiere';
 export * from './plan';
 export * from './career';
+export * from './shift';

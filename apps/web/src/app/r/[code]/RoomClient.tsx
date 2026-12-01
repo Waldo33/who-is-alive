@@ -30,6 +30,7 @@ import { serverClipFile } from '@/lib/clips';
 import type { RemoteSession } from '@kto/net';
 import { LOBBY_WAIT_MS } from '@kto/net';
 import { MatchHaul } from '@/ui/MatchHaul';
+import { ShiftStrip } from '@/ui/ShiftStrip';
 import type { Audio as GameAudio, RoundMusic } from '@/game/audio';
 import type { RunningGame } from '@/game/boot';
 import type { RoomSettings, RoomState } from '@/net/room';
@@ -255,6 +256,8 @@ function GameView({
   const exitRef = useRef(onExit);
   exitRef.current = onExit;
   const ref = useRef<HTMLDivElement>(null);
+  /** Сколько раз показаны итоги матча: плашка «Смена» — заново на каждый матч. */
+  const [ends, setEnds] = useState(0);
   useEffect(() => {
     let running: RunningGame | null = null;
     let cancelled = false;
@@ -280,7 +283,12 @@ function GameView({
         // «Ещё дубль» у режиссёра: вошли новые игроки (досмотрели как зрители) — новый матч с ними
         onRematch: () => room.rematchWithNewcomers(),
         // после триумфа — «Снято за матч» поверх итогов: прогресс заданий и «Забрать»
-        onMatchEndShown: spectator ? undefined : () => room.afterTriumph(),
+        onMatchEndShown: spectator
+          ? undefined
+          : () => {
+              setEnds((n) => n + 1);
+              room.afterTriumph();
+            },
         onSave: (file: File) => download(file),
         // клип выбывшего монтирует игровой сервер (Rust); не умеет или занят — пишет телефон
         deathClip: spectator
@@ -315,7 +323,12 @@ function GameView({
       running?.destroy();
     };
   }, [room, lang, audio, spectator]);
-  return <div ref={ref} className="game-stage" aria-label={t.meta.title} />;
+  return (
+    <>
+      <div ref={ref} className="game-stage" aria-label={t.meta.title} />
+      {ends > 0 && !spectator && <ShiftStrip key={ends} t={t} lang={lang} newbie={!!room.session?.cfg.newbie} />}
+    </>
+  );
 }
 
 function ErrorScreen({ t, errorKey }: { t: Dict; errorKey: string }) {

@@ -35,8 +35,8 @@ describe('i18n', () => {
         ...Object.values(g.crowd), g.crowdVote, g.crowdGhost, g.voteMajority, g.voteMinority, g.spotted, g.spottedMe, g.clapHint, g.clapDone, g.noFight, g.bossLook, g.bossCatch, ...Object.values(g.bossCaughtMe), g.cutByCrowd, g.modTitle,
         ...Object.values(t.mods).flatMap((m) => [m.name, m.desc]), g.withCrowd, g.late, g.lateSpot, g.wrongMove, g.watchLate, g.findYourself,
         g.spectator, g.spectatorLive, g.spectatorWait, g.spectatorDelay.replace('{n}', '10'), g.reveal, g.revealReplay, g.revealFinal, g.guessed, g.missed, fmt(g.caught, { n: 3 }), g.accuseTitle, g.accuseHint, g.bounty, g.bountyYou, g.headHunted, g.killedBy, g.noAccuse,
-        tp(lang, g.resultsTitle, 5), ...Object.values(g.endReason), g.noAwards, tp(lang, g.nextIn, 10), fmt(g.nextTake, { n: 12, s: 10 }), fmt(g.toWin, { n: 12 }),
-        g.youWon, g.winner, g.tooAlive, g.withFriends, g.newbieDone, tp(lang, g.roundTheme, 5, { theme: t.themes.reduce((a, b) => (a.length > b.length ? a : b)) }),
+        tp(lang, g.resultsTitle, 5), ...Object.values(g.endReason), g.noAwards, tp(lang, g.nextIn, 10), fmt(g.nextTake, { n: 12, s: 10 }), g.toEnd, fmt(g.toEndIn, { s: 10 }), fmt(g.toWin, { n: 12 }),
+        g.youWon, g.winner, g.tooAlive, g.withFriends, tp(lang, g.roundTheme, 5, { theme: t.themes.reduce((a, b) => (a.length > b.length ? a : b)) }),
         ...Object.values(t.themeText).flatMap((x) =>
           Object.values(x ?? {}).flatMap((v) => (typeof v === 'string' ? [v] : (Object.values(v ?? {}) as string[]))),
         ),
@@ -84,6 +84,8 @@ describe('i18n', () => {
       expect(btn(fmt(g.next, { n: 9 })), g.next).toBeLessThanOrEqual(162 - 32);
       expect(btn(fmt(g.nextTake, { n: 9, s: 10 })), g.nextTake).toBeLessThanOrEqual(162 - 32);
       expect(btn(g.toFinal), g.toFinal).toBeLessThanOrEqual(162 - 32);
+      expect(btn(g.toEnd), g.toEnd).toBeLessThanOrEqual(162 - 32);
+      expect(btn(fmt(g.toEndIn, { s: 10 })), g.toEndIn).toBeLessThanOrEqual(162 - 32);
       expect(btn(fmt(g.toFinalIn, { s: 10 })), g.toFinalIn).toBeLessThanOrEqual(162 - 32);
       expect(btn(g.rematch) + 2 + btn(g.withFriends), `${g.rematch} + ${g.withFriends}`).toBeLessThanOrEqual(162);
       expect(btn(g.rematch), g.rematch).toBeLessThanOrEqual(162 - 32);
