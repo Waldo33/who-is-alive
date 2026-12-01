@@ -2,7 +2,7 @@ import { DICTS, LANGS } from '@kto/game-core';
 import type { Lang } from '@kto/game-core';
 import { LANG_KEY } from '../lib/lang';
 import { getAudio } from '../game/audio';
-import { openTelegram, setTelegramBack } from '../lib/telegram';
+import { openBotChat, setTelegramBack } from '../lib/telegram';
 import { TG_APP } from '../lib/env';
 import { track } from '../lib/analytics';
 
@@ -289,11 +289,11 @@ export function mountTopBar(parent: HTMLElement, init: TopBarOptions): TopBar {
         o.roomMusic?.onOwn?.(on);
       }),
     );
-    // «Поддержка» — чат с ботом, команда /support (тот же чат поддержки, что у /paysupport); в Telegram — поверх игры
+    // «Поддержка» — чат с ботом, команда /support (тот же чат поддержки, что у /paysupport); в Telegram игра закрывается, иначе чат остаётся под ней
     sheet.querySelector<HTMLAnchorElement>('.kto-support')?.addEventListener('click', (e) => {
       track('support_open');
       e.preventDefault();
-      openTelegram(SUPPORT_URL);
+      openBotChat(SUPPORT_URL);
     });
     sheet.querySelector('.kto-sheet-close')!.addEventListener('click', close);
     sheet.querySelector('.kto-sheet-exit')?.addEventListener('click', () => {

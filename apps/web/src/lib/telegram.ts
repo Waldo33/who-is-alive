@@ -61,6 +61,7 @@ export interface TgWebApp {
   setBackgroundColor(c: string): void;
   setBottomBarColor?(c: string): void;
   openTelegramLink(url: string): void;
+  close(): void;
   shareMessage?(id: string, cb?: (sent: boolean) => void): void;
   shareToStory?(mediaUrl: string, params?: { text?: string; widget_link?: { url: string; name?: string } }): void;
   openInvoice?(url: string, cb?: (status: 'paid' | 'cancelled' | 'failed' | 'pending') => void): void;
@@ -828,6 +829,29 @@ export async function shopBuy(item: string): Promise<'paid' | 'cancelled' | 'fai
       res('failed');
     }
   });
+}
+
+/**
+ * Открыть чат с ботом самой игры (например, t.me/<бот>?start=support). openTelegramLink на чат, из которого
+ * открыта игра, Telegram на iOS открывает ПОД мини-аппом — игрок ничего не видит. Поэтому после ссылки игру
+ * закрываем: игрок попадает в чат, где бот уже ответил на /start. Посреди матча Telegram сначала спросит
+ * подтверждение (setClosingConfirmation). Вне Telegram — обычная вкладка.
+ */
+export function openBotChat(url: string): void {
+  const w = tg();
+  if (!w) {
+    window.open(url, '_blank', 'noopener');
+    return;
+  }
+  w.openTelegramLink(url);
+  // дать Telegram принять ссылку, потом закрыть игру
+  setTimeout(() => {
+    try {
+      w.close();
+    } catch {
+      /* старый клиент */
+    }
+  }, 300);
 }
 
 /** Открыть ссылку Telegram (пак стикеров, бот) поверх игры. */
