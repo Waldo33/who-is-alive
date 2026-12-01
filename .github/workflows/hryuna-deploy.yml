@@ -83,7 +83,9 @@ jobs:
           scp $SSH_OPTS -q /tmp/hryuna-web.tar.gz root@$IP:/tmp/deploy-hryuna/web.tar.gz
           scp $SSH_OPTS -q apps/hryuna-server/dist/hryuna-server.mjs root@$IP:/tmp/deploy-hryuna/
           scp $SSH_OPTS -q infra/hryuna/site.sh infra/hryuna/caddy-site.sh infra/game/caddy.sh root@$IP:/tmp/deploy-hryuna/
-          # в выводе может оказаться журнал службы: через фильтр личных данных (логи Actions публичные)
+          # в выводе может оказаться журнал службы: через фильтр личных данных (логи Actions публичные);
+          # pipefail — иначе упавший site.sh молча «проходит» (фильтр в конце трубы всегда успешен)
+          set -o pipefail
           ssh $SSH_OPTS root@$IP "SHA=${GITHUB_SHA} bash /tmp/deploy-hryuna/site.sh" 2>&1 | python3 infra/redact.py
 
       - name: Проверка снаружи

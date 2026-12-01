@@ -18,7 +18,7 @@ test -s "$BASE/$SHA/index.html"
 chmod -R u=rwX,go=rX "$BASE/$SHA"
 ln -sfn "$BASE/$SHA" "$BASE/current.new" && mv -Tf "$BASE/current.new" "$BASE/current"
 # старые версии: оставить три последние (и текущую)
-ls -1dt "$BASE"/*/ 2>/dev/null | grep -v "/$SHA/$" | tail -n +3 | xargs -r rm -rf
+ls -1dt "$BASE"/*/ 2>/dev/null | { grep -v -e "/$SHA/$" -e "/current" || true; } | tail -n +3 | xargs -r rm -rf
 
 # сервер Хрюны — синий/зелёный, как у Массовки (выкладка без обрыва матчей): hryuna@blue :8191, hryuna@green :8192.
 # Новая версия встаёт в свободном цвете, Caddy ведёт новые соединения к ней, старая по /internal/drain отдаёт
@@ -32,7 +32,7 @@ if [ -s "$D/hryuna-server.mjs" ]; then
   mkdir -p "$SRV/$SHA" /etc/hryuna
   install -m 644 "$D/hryuna-server.mjs" "$SRV/$SHA/hryuna-server.mjs"
   # версии: оставить четыре последние — уходящий экземпляр ещё работает на своей
-  ls -1dt "$SRV"/*/ 2>/dev/null | grep -v "/$SHA/$" | tail -n +4 | xargs -r rm -rf
+  ls -1dt "$SRV"/*/ 2>/dev/null | { grep -v -e "/$SHA/$" -e "/current" || true; } | tail -n +4 | xargs -r rm -rf
   old=$(cat /etc/hryuna/active 2>/dev/null || true)
   case "$old" in blue | green) ;; *) old="" ;; esac
   new=$([ "$old" = blue ] && echo green || echo blue)
