@@ -1,6 +1,6 @@
 # «Хрюна» (docs/hryuna.md): статический клиент на dunesty.benobody.app. Отдельно от выкладок Массовки:
 # своя папка /opt/hryuna/web, свой блок Caddy (/etc/caddy/sites/hryuna.caddy) — вынести можно, не трогая их.
-# Сервер Хрюны (apps/hryuna-server) появится в выкладке с сетевой игрой (этап 1 плана).
+# Сервер Хрюны (apps/hryuna-server) — служба hryuna (одна, MemoryMax=256M, CPUQuota=50%), Caddy ведёт к ней /ws.
 name: hryuna-deploy
 
 on:
@@ -14,6 +14,7 @@ on:
     branches: [main]
     paths:
       - 'apps/hryuna-web/**'
+      - 'apps/hryuna-server/**'
       - 'packages/hryuna-core/**'
       - 'packages/assets/**'
       - 'infra/hryuna/**'
@@ -49,12 +50,13 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-      - run: pnpm install --frozen-lockfile --filter @kto/hryuna-web...
+      - run: pnpm install --frozen-lockfile --filter @kto/hryuna-web... --filter @kto/hryuna-server...
 
       - name: Сборка клиента
         run: |
           pnpm --filter @kto/hryuna-web build
           tar -czf /tmp/hryuna-web.tar.gz -C apps/hryuna-web/dist .
+          pnpm --filter @kto/hryuna-server build
           ls -la apps/hryuna-web/dist /tmp/hryuna-web.tar.gz
 
       - name: Дождаться зелёного CI
@@ -79,8 +81,10 @@ jobs:
         run: |
           ssh $SSH_OPTS root@$IP 'rm -rf /tmp/deploy-hryuna && mkdir -p /tmp/deploy-hryuna'
           scp $SSH_OPTS -q /tmp/hryuna-web.tar.gz root@$IP:/tmp/deploy-hryuna/web.tar.gz
+          scp $SSH_OPTS -q apps/hryuna-server/dist/hryuna-server.mjs root@$IP:/tmp/deploy-hryuna/
           scp $SSH_OPTS -q infra/hryuna/site.sh infra/hryuna/caddy-site.sh infra/game/caddy.sh root@$IP:/tmp/deploy-hryuna/
-          ssh $SSH_OPTS root@$IP "SHA=${GITHUB_SHA} bash /tmp/deploy-hryuna/site.sh"
+          # в выводе может оказаться журнал службы: через фильтр личных данных (логи Actions публичные)
+          ssh $SSH_OPTS root@$IP "SHA=${GITHUB_SHA} bash /tmp/deploy-hryuna/site.sh" 2>&1 | python3 infra/redact.py
 
       - name: Проверка снаружи
         if: steps.srv.outputs.ip != ''
@@ -106,6 +110,9 @@ jobs:
           done
           test "$(c -o /dev/null -w '%{http_code}' "https://$HOST/")" = 200
           test "$(c -o /dev/null -w '%{http_code}' "https://$HOST/$js")" = 200
+          # сервер за Caddy: версия этого коммита
+          c "https://$HOST/health"; echo
+          c "https://$HOST/health" | grep -q "\"version\":\"$GITHUB_SHA\""
 
       - name: Тревога о неудачной выкладке
         if: failure()

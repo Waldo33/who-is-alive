@@ -15,7 +15,7 @@ RTS на 2–4 игрока «битва за трюфели» из протот
 |---|---|---|
 | `packages/hryuna-core` | правила игры, детерминированно | ничего |
 | `apps/hryuna-web` | клиент: статический сайт без Next (esbuild → `dist/`), Caddy отдаёт файлами | `hryuna-core`, `@kto/assets` (палитра), Phaser |
-| `apps/hryuna-server` | свой игровой сервер: отдельный процесс и служба systemd, порт 8090, только 127.0.0.1 | `hryuna-core` |
+| `apps/hryuna-server` | свой игровой сервер: отдельный процесс и служба systemd, порт 8190 (8090 занят входом пересылки Caddy), только 127.0.0.1 | `hryuna-core` |
 
 Из кода Массовки Хрюна не берёт ничего: шрифт (`font.ts`, `pixels.ts`) и звук (`sound/`) — свои копии,
 сделанные по образцу `apps/web/src/game` (та же цепочка звука и починка iOS). Массовка Хрюну тоже не знает:
@@ -62,7 +62,7 @@ pnpm --filter @kto/hryuna-web dev       # http://localhost:3130 (пересбо�
 pnpm --filter @kto/hryuna-web build     # dist/index.html + app-<хеш>.js — для сервера
 pnpm --filter @kto/hryuna-web single    # dist/hryuna.html — один файл, превью на телефоне
 pnpm --filter @kto/hryuna-web sheet out.png       # лист спрайтов
-pnpm --filter @kto/hryuna-server dev    # сервер локально, :8090/health
+pnpm --filter @kto/hryuna-server dev    # сервер локально, :8190/health
 pnpm --filter @kto/hryuna-core sim -- --matches 4 # матчи ботов без экрана
 ```
 
