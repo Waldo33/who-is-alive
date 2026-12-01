@@ -52,7 +52,7 @@ export const ClientMsg = z.discriminatedUnion('t', [
 ]);
 export type ClientMsg = z.infer<typeof ClientMsg>;
 
-export type { LobbySeat, ServerMsg } from '@kto/hryuna-core';
+export type { LobbySeat, ResultRow, ServerMsg } from '@kto/hryuna-core';
 
 export function toCmd(c: z.infer<typeof CmdSchema>): Cmd {
   return c as Cmd;

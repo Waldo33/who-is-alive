@@ -1,8 +1,8 @@
-import { HRY_DICTS } from '@kto/hryuna-core';
+import { HRY_DICTS, hfmt } from '@kto/hryuna-core';
 import { _draw } from './art';
 import { ensureCss, esc } from './menu';
 import type { HLang } from './menu';
-import type { LobbyState } from './net';
+import type { LobbyState, ResultView } from './net';
 
 /**
  * Лобби комнаты «С друзьями» — по образцу лобби Массовки (код крупно, «Позвать», список, «Начать»):
@@ -21,6 +21,7 @@ export interface LobbyView {
   update(l: LobbyState): void;
   link(up: boolean): void;
   error(code: string): void;
+  result(r: ResultView): void;
   destroy(): void;
 }
 
@@ -52,6 +53,7 @@ export function mountLobby(el: HTMLElement, o: LobbyOptions): LobbyView {
   let nick = o.nick;
   let clan = o.clan;
   let note = '';
+  let res: ResultView | null = null;
   const root = document.createElement('main');
   root.className = 'hry-home hry-lobby';
   el.appendChild(root);
@@ -80,6 +82,16 @@ export function mountLobby(el: HTMLElement, o: LobbyOptions): LobbyView {
           return `<li${i === st!.you ? ' class="you"' : ''}><img src="${pigOf(s.clan)}" alt=""><span>${esc(s.nick)}</span>${tags ? `<small>${esc(tags)}</small>` : ''}</li>`;
         })
         .join('')}</ul>
+      ${
+        res
+          ? `<div class="hry-res"><h2>${esc(m.lastMatch)}: ${esc(res.winner >= 0 ? hfmt(m.winner, { nick: res.rows[res.winner]?.nick ?? '' }) : m.draw)}</h2><ul>${res.rows
+              .map(
+                (r, i) =>
+                  `<li${i === res!.winner ? ' class="win"' : r.alive ? '' : ' class="out"'}><img src="${pigOf(r.clan)}" alt=""><span>${esc(r.nick)}</span><small>${esc(hfmt(m.resLine, { k: r.killed, h: r.harv }))}</small></li>`,
+              )
+              .join('')}</ul></div>`
+          : ''
+      }
       ${host ? `<button type="button" class="btn" data-start>${esc(m.start)}</button>` : `<p class="tag">${esc(st ? m.waitHost : m.link)}</p>`}
       ${note ? `<p class="hry-err" role="status">${esc(note)}</p>` : ''}`;
     root.querySelector('.hry-back')!.addEventListener('click', o.onBack);
@@ -144,6 +156,10 @@ export function mountLobby(el: HTMLElement, o: LobbyOptions): LobbyView {
       note = up ? '' : m.link;
       render();
     },
+    result(r) {
+      res = r;
+      render();
+    },
     error(code) {
       note = m.errors[code as keyof typeof m.errors] ?? m.errors.bad_msg;
       render();
@@ -175,6 +191,14 @@ const CSS = `
 .hry-seats li.bot{color:#5a6988;font-size:8px}
 .hry-seats li i{width:32px;height:8px;display:block}
 .hry-seats small{margin-left:auto;font-size:8px;color:#8b9bb4}
+.hry-res{width:min(320px,92vw);background:#262b44;padding:12px;box-shadow:0 0 0 2px #181425,0 0 0 4px #68386c;text-align:left}
+.hry-res h2{font-size:9px;font-weight:normal;color:#fee761;margin:0 0 8px;line-height:1.6}
+.hry-res ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px}
+.hry-res li{display:flex;align-items:center;gap:8px;font-size:9px}
+.hry-res li.win span{color:#fee761}
+.hry-res li.out{opacity:.55}
+.hry-res img{image-rendering:pixelated;width:24px}
+.hry-res small{margin-left:auto;font-size:7px;color:#8b9bb4}
 .hry-lobby .btn{width:min(280px,82vw)}
 @media (max-height:620px){.hry-lobby{gap:8px;padding-top:calc(56px + env(safe-area-inset-top))}.hry-roomcode b{font-size:20px}.hry-clans button{min-height:48px}}
 `;

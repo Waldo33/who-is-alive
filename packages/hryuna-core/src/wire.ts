@@ -13,6 +13,18 @@ export interface LobbySeat {
   online: boolean;
 }
 
+/** Строка итогов: игрок матча (по номеру в матче). */
+export interface ResultRow {
+  nick: string;
+  clan: number;
+  bot: boolean;
+  alive: boolean;
+  killed: number;
+  lost: number;
+  built: number;
+  harv: number;
+}
+
 /** Сервер → телефон. */
 export type ServerMsg =
   | { t: 'lobby'; code: string; you: number; host: number; seats: LobbySeat[] }
@@ -21,6 +33,8 @@ export type ServerMsg =
   /** Матч начался (или вернулись в идущий): из зерна телефон сам строит карту. */
   | { t: 'start'; seed: number; players: PlayerSpec[]; settings: GameSettings; slot: number }
   | ({ t: 'f' } & HFrame)
+  /** Итоги матча — всем в комнате (публичное: кто как сыграл). */
+  | { t: 'result'; winner: number; rows: ResultRow[] }
   | { t: 'pong'; n: number }
   | { t: 'error'; error: string };
 

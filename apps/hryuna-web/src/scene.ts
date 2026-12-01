@@ -95,6 +95,8 @@ export interface HryInit {
   reveal?: boolean;
   /** Выйти в главное меню (кнопка «Меню» в итогах). Нет — кнопки нет. */
   onExit?: () => void;
+  /** Сетевой матч: «Ещё раз» — в лобби комнаты (итоги, хозяин начинает новый). */
+  onAgain?: () => void;
   /** Сетевой матч: считает сервер, сцена только рисует кадры и шлёт приказы (net.ts). */
   net?: NetMatch;
 }
@@ -363,8 +365,9 @@ export class HryScene extends Phaser.Scene {
       .setScrollFactor(0)
       .setDepth(Z_UI + 11)
       .setInteractive();
-    // сетевой матч заново — из лобби (этап 2); пока «Ещё раз» — тоже в меню
-    bg.on('pointerup', () => (this.init0.net ? exit?.() : this.scene.restart(this.init0)));
+    // сетевой матч: «Ещё раз» — в лобби комнаты, новый матч начинает хозяин
+    const again = this.init0.onAgain;
+    bg.on('pointerup', () => (this.init0.net ? (again ?? exit)?.() : this.scene.restart(this.init0)));
     const a = this.text(ax, 155, this.d.ui.again, 'ink').setOrigin(0.5, 0).setDepth(Z_UI + 12);
     this.overlay.push(g, t, ...st, bg, a);
     if (exit) {

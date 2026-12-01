@@ -3,6 +3,7 @@ import type { LobbyView } from './lobby';
 import { mountMenu, pickLang } from './menu';
 import type { HLang } from './menu';
 import { HryNet, serverUp } from './net';
+import type { LobbyState, ResultView } from './net';
 import type { NetMatch } from './scene';
 import { hryInitFromUrl, mountHryuna } from './shell';
 
@@ -37,12 +38,13 @@ function menu(lang: HLang, error?: string): void {
 }
 
 /** Матч на экране: с ботами (без net) или сетевой. Вернёт «убрать». */
-function game(lang: HLang, net?: NetMatch, exit?: () => void): () => void {
+function game(lang: HLang, net?: NetMatch, exit?: () => void, again?: () => void): () => void {
   let stop: (() => void) | null = null;
   let gone = false;
   void mountHryuna(el, {
     ...hryInitFromUrl(FONT, lang),
     net,
+    onAgain: again && (() => setTimeout(again, 0)),
     onExit: () => {
       // выход из обработчика Phaser: уничтожать игру — после текущего кадра
       setTimeout(() => {
@@ -65,17 +67,31 @@ function room(lang: HLang, code?: string): void {
   let lobby: LobbyView | null = null;
   let stopGame: (() => void) | null = null;
   let left = false;
+  let last: LobbyState | null = null;
+  let result: ResultView | null = null;
   const showLobby = () => {
-    lobby ??= mountLobby(el, {
-      lang,
-      nick: me.nick,
-      clan: me.clan,
-      onMe: (n, c) => net.setMe(n, c),
-      onStart: () => net.start(),
-      onBack: () => leave(),
-    });
+    if (!lobby) {
+      lobby = mountLobby(el, {
+        lang,
+        nick: me.nick,
+        clan: me.clan,
+        onMe: (n, c) => net.setMe(n, c),
+        onStart: () => net.start(),
+        onBack: () => leave(),
+      });
+      if (last) lobby.update(last);
+      if (result) lobby.result(result);
+    }
     return lobby;
   };
+  /** «Ещё раз» в итогах (или вылетел, а матч идёт): обратно в лобби комнаты. */
+  const toLobby = () => {
+    stopGame?.();
+    stopGame = null;
+    net.watching = false;
+    showLobby();
+  };
+
   const leave = (error?: string) => {
     if (left) return;
     left = true;
@@ -88,22 +104,27 @@ function room(lang: HLang, code?: string): void {
   const net = new HryNet(
     {
       lobby: (l) => {
-        if (stopGame) return;
+        last = l;
         history.replaceState(null, '', `${location.pathname}?r=${l.code}`);
-        showLobby().update(l);
+        if (!stopGame) showLobby().update(l);
       },
       start: (m) => {
         lobby?.destroy();
         lobby = null;
         // вернулись после обрыва — матч заново из полного кадра
         stopGame?.();
-        stopGame = game(lang, m, () => leave());
+        stopGame = game(lang, m, () => leave(), toLobby);
       },
       error: (e) => {
-        if (e === 'no_room' || e === 'full' || e === 'started') leave(e);
+        // не пустили в комнату — в меню с объяснением; уже в комнате (нажал «Начать», а матч идёт) — в лобби
+        if (e === 'no_room' || (!last && (e === 'full' || e === 'started'))) leave(e);
         else lobby?.error(e);
       },
       link: (up) => lobby?.link(up),
+      result: (r) => {
+        result = r;
+        lobby?.result(r);
+      },
     },
     me.nick,
     me.clan,

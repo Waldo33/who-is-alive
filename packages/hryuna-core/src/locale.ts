@@ -47,6 +47,11 @@ export interface HDict {
     host: string;
     offline: string;
     link: string;
+    lastMatch: string;
+    winner: string;
+    draw: string;
+    resLine: string;
+    still: string;
     errors: Record<'full' | 'no_room' | 'started' | 'bad_msg' | 'not_host' | 'net', string>;
   };
   ui: {
@@ -184,6 +189,11 @@ const ru: HDict = {
     host: 'хозяин',
     offline: 'нет связи',
     link: 'Связь пропала, возвращаемся…',
+    lastMatch: 'Прошлый матч',
+    winner: 'Победа: {nick}',
+    draw: 'Ничья',
+    resLine: 'разбил {k} · накопал {h}',
+    still: 'Матч ещё идёт',
     errors: {
       full: 'Все места заняты, попробуйте позже',
       no_room: 'Такой комнаты нет',
@@ -328,6 +338,11 @@ const en: HDict = {
     host: 'host',
     offline: 'offline',
     link: 'Connection lost, reconnecting…',
+    lastMatch: 'Last match',
+    winner: 'Winner: {nick}',
+    draw: 'Draw',
+    resLine: 'beat {k} · dug {h}',
+    still: 'The match is still on',
     errors: {
       full: 'All seats are taken, try later',
       no_room: 'No such room',

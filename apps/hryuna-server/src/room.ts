@@ -1,7 +1,7 @@
 import { randomBytes, randomInt } from 'node:crypto';
 import { advance, HRY_DICTS, newGame, TPS, viewer } from '@kto/hryuna-core';
 import type { Cmd, Game, PlayerSpec, Viewer } from '@kto/hryuna-core';
-import type { LobbySeat, ServerMsg } from './proto';
+import type { LobbySeat, ResultRow, ServerMsg } from './proto';
 
 /**
  * Комната и матч «Хрюны» на сервере. Матч считает сервер (20 шагов в секунду), телефону — кадр его поля
@@ -38,6 +38,8 @@ export class Room {
   readonly seats: Seat[] = [];
   host = 0;
   G: Game | null = null;
+  /** Итоги прошлого матча — новичкам в лобби тоже. */
+  result: ServerMsg | null = null;
   /** Место в комнате → номер игрока в матче. */
   private slotOf = new Map<number, number>();
   private viewers: Viewer[] = [];
@@ -74,6 +76,7 @@ export class Room {
     }
     this.emptySince = 0;
     conn.send({ t: 'seat', code: this.code, seat: this.seats[i].key });
+    if (this.result && !(this.G && !this.G.over)) conn.send(this.result);
     const slot = this.slotOf.get(i);
     if (this.G && slot !== undefined) {
       // вернулся в идущий матч: снова сам, кадр — полный
@@ -180,6 +183,29 @@ export class Room {
     for (const v of this.viewers) v.collect(G.events);
     G.events.length = 0;
     if (G.tick % 2 === 0 || G.over) this.frames();
+    if (G.over) this.finish();
+  }
+
+  /** Матч кончился: итоги всем, ушедшие освобождают места, лобби — для «Ещё раз». */
+  private finish(): void {
+    const G = this.G!;
+    const human = new Set(this.slotOf.values());
+    const rows: ResultRow[] = G.players.map((p) => ({
+      nick: p.nick,
+      clan: p.clan,
+      bot: !human.has(p.slot),
+      alive: p.alive,
+      killed: p.st.killed,
+      lost: p.st.lost,
+      built: p.st.built,
+      harv: Math.floor(p.st.harv),
+    }));
+    this.result = { t: 'result', winner: G.winner, rows };
+    for (const s of this.seats) s.conn?.send(this.result);
+    for (let i = this.seats.length - 1; i >= 0; i--) if (!this.seats[i].conn) this.seats.splice(i, 1);
+    if (this.host >= this.seats.length) this.host = 0;
+    this.slotOf = new Map();
+    this.lobby();
   }
 
   private frames(): void {

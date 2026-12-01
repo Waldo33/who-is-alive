@@ -1,4 +1,4 @@
-import type { ClientMsgT, Cmd, HFrame, LobbySeat, ServerMsg } from '@kto/hryuna-core';
+import type { ClientMsgT, Cmd, HFrame, LobbySeat, ResultRow, ServerMsg } from '@kto/hryuna-core';
 import type { NetMatch } from './scene';
 
 /**
@@ -13,11 +13,18 @@ export interface LobbyState {
   seats: LobbySeat[];
 }
 
+export interface ResultView {
+  winner: number;
+  rows: ResultRow[];
+}
+
 export interface NetEvents {
   lobby(l: LobbyState): void;
   /** Матч начался или вернулись в него после обрыва (тогда — заново с полным кадром). */
   start(m: NetMatch): void;
   error(code: string): void;
+  /** Итоги матча (и прошлого — при входе в комнату). */
+  result(r: ResultView): void;
   /** Связь: false — пропала, пытаемся вернуться. */
   link(up: boolean): void;
 }
@@ -52,6 +59,8 @@ export class HryNet {
   private seat = '';
   private frames: HFrame[] = [];
   private nick: string;
+  /** Матч на экране: кадры нужны. Нет (вылетел и смотрит лобби) — выбрасываем, иначе копятся. */
+  watching = false;
   private clan: number;
 
   constructor(
@@ -150,6 +159,7 @@ export class HryNet {
         return this.on.lobby({ code: m.code, you: m.you, host: m.host, seats: m.seats });
       case 'start': {
         this.frames = [];
+        this.watching = true;
         const net: NetMatch = {
           start: { seed: m.seed, players: m.players, settings: m.settings, slot: m.slot },
           take: () => this.frames.splice(0),
@@ -158,6 +168,7 @@ export class HryNet {
         return this.on.start(net);
       }
       case 'f': {
+        if (!this.watching) return;
         const { t: _t, ...f } = m;
         this.frames.push(f);
         // вкладка спала, кадры не разбирались: выбрасывать нельзя (в них — кто пропал), проще начать с полного
@@ -178,6 +189,8 @@ export class HryNet {
           }
         }
         return this.on.error(m.error);
+      case 'result':
+        return this.on.result({ winner: m.winner, rows: m.rows });
       case 'pong':
         return;
     }
