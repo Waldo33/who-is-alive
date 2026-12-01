@@ -25,6 +25,8 @@ interface Seat {
 }
 
 export const SEATS = 4;
+/** Передышка в начале матча (секунды игры). */
+export const PEACE_S = 300;
 /** Сколько ждать вернувшегося, прежде чем отдать его поросят боту. */
 export const GRACE_MS = 15_000;
 /** Пустая комната (никого на связи) живёт столько. */
@@ -178,7 +180,8 @@ export class Room {
     order.forEach((seat, slot) => {
       if (seat < this.seats.length) this.slotOf.set(seat, slot);
     });
-    this.G = newGame(randomInt(2 ** 31), players);
+    // передышка, как в игре с ботами: 5 минут боты и живые сами друг на друга не нападают
+    this.G = newGame(randomInt(2 ** 31), players, { peace: PEACE_S });
     const G = this.G;
     this.viewers = G.players.map((p) => viewer(G, p.slot));
     this.queue = [];

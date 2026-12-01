@@ -5,6 +5,9 @@ import type { Bld, Game, Player, Unit } from './types';
 
 /** ИИ ботов: строит базу по списку, копает, собирает волны и идёт на ближайший дом. Перенос прототипа. */
 
+/** Сколько секунд от начала боты обходят живых игроков стороной, выбирая цель волны. */
+export const HUMAN_SPARE_S = 900;
+
 /** Где поставить постройку: ближе к дому, сторожки — на 7 клеток к центру карты. */
 export function findSpot(G: Game, slot: number, k: BldKind): [number, number] | null {
   const own = ownBlds(G, slot);
@@ -115,7 +118,10 @@ export function botThink(G: Game, p: Player): void {
     let bd = Infinity;
     for (const e of G.ents.values())
       if (e.cat === 'b' && e.kind === 'home' && e.owner !== s && !truce(G, s, e.owner)) {
-        const d = Math.hypot(e.x - h.x, e.y - h.y) * (0.6 + G.R() * 0.8) * (e.owner === ai.foe ? 0.7 : 1);
+        // живой игрок — дальняя цель первые 15 минут, пока сам не полез (тогда он — «враг», ai.foe):
+        // боты сперва дерутся между собой, новичок успевает отстроиться
+        const human = !G.players[e.owner].bot && e.owner !== ai.foe && G.time < HUMAN_SPARE_S ? 2.5 : 1;
+        const d = Math.hypot(e.x - h.x, e.y - h.y) * (0.6 + G.R() * 0.8) * (e.owner === ai.foe ? 0.7 : 1) * human;
         if (d < bd) {
           bd = d;
           tgt = e;
