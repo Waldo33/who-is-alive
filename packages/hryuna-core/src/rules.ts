@@ -94,6 +94,12 @@ export const STRUCTS: readonly BldKind[] = ['silo', 'yard', 'trough', 'pen', 'sh
 export const POP_BASE = 10;
 export const POP_MAX = 120;
 export const TROUGH_POP = 8;
+/** Свинарник и мастерская сами дают место войску (корыто — сверх того), чтобы не упираться в лимит. */
+export const PEN_POP = 8;
+/** Хрюкомбайн погиб — вернётся такая доля цены. */
+export const HARV_REFUND = 1 / 3;
+/** Догоняющий: войско меньше половины, чем у лидера, — склад принимает трюфелей больше на эту долю. */
+export const CATCHUP_BONUS = 0.5;
 export const TIER_POP = [0, 0, 10, 20] as const;
 export const MAX_YARDS = 3;
 export const slotsOf = (nYards: number): number => 1 + Math.min(MAX_YARDS, nYards);

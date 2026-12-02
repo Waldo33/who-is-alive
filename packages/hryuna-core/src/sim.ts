@@ -23,6 +23,9 @@ import {
   TIER_POP,
   TRAIN,
   TROUGH_POP,
+  PEN_POP,
+  HARV_REFUND,
+  CATCHUP_BONUS,
   TURF_COST,
   U,
   UPG,
@@ -423,6 +426,11 @@ function removeEnt(G: Game, e: Ent): boolean {
 function kill(G: Game, e: Ent, by: number): void {
   if (!removeEnt(G, e)) return;
   if (e.owner >= 0) G.players[e.owner].st.lost++;
+  // потеря хрюкомбайна не ломает партию: треть цены назад
+  if (e.cat === 'u' && e.kind === 'harv' && e.owner >= 0) {
+    const p = G.players[e.owner];
+    p.credits = Math.min(p.cap, p.credits + U.harv.cost * HARV_REFUND);
+  }
   if (by >= 0 && by !== e.owner) G.players[by].st.killed++;
   if (e.cat === 'u' && e.kind === 'wolf') {
     if (G.wolf === e.id) G.wolf = 0;
@@ -750,8 +758,10 @@ function updHarv(G: Game, u: Unit): void {
       }
       const a = Math.min(u.load, (s.kind === 'home' ? 60 : 150) * DT, p.cap - p.credits);
       u.load -= a;
-      p.credits += a;
-      p.st.harv += a;
+      // отстающему склад даёт больше: партия реже решается на 5-й минуте
+      const got = Math.min(p.cap - p.credits, a * (p.behind ? 1 + CATCHUP_BONUS : 1));
+      p.credits += got;
+      p.st.harv += got;
       if (u.load <= 0.01) {
         u.load = 0;
         u.hs = u.stay || u.flee ? 'park' : 'seek';
@@ -1154,19 +1164,24 @@ export function recalcPop(G: Game): void {
     p.cap = STORE_BASE;
     p.harvs = 0;
   }
+  const army = G.players.map(() => 0);
   for (const e of G.ents.values()) {
     if (e.owner < 0) continue;
     const p = G.players[e.owner];
     if (e.cat === 'u') {
       p.popUsed += U[e.kind].pop;
       if (e.kind === 'harv') p.harvs++;
+      else army[e.owner] += U[e.kind].cost;
     } else if (e.kind === 'trough') p.popCap += TROUGH_POP;
+    else if (e.kind === 'pen' || e.kind === 'shop') p.popCap += PEN_POP;
     else if (e.kind === 'yard') p.yards++;
     else if (e.kind === 'silo') p.cap += STORE_SILO;
   }
+  const lead = Math.max(...G.players.map((p, i) => (p.alive ? army[i] : 0)));
   for (const p of G.players) {
     p.popCap = Math.min(POP_MAX, p.popCap);
     p.slots = slotsOf(p.yards);
+    p.behind = p.alive && lead >= 600 && army[p.slot] < lead / 2;
   }
 }
 

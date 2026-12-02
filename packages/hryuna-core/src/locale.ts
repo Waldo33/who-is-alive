@@ -113,6 +113,8 @@ export interface HDict {
     levelUp: string;
     dailyDone: string;
     dailyLeft: string;
+    /** Совет после поражения: почему проиграл и что попробовать (≤ 2 строки по 20 знаков). */
+    why: { harv: string; up: string; army: string; tower: string; power: string };
   };
 }
 
@@ -139,8 +141,8 @@ const ru: HDict = {
     home: { name: 'Дом', desc: 'Потеряете дом — выбываете' },
     silo: { name: 'Склад', desc: 'Сюда везут трюфели. Хрюкомбайн в подарок' },
     trough: { name: 'Корыто', desc: '+8 к лимиту войска' },
-    pen: { name: 'Свинарник', desc: 'Вилочники и пращники' },
-    shop: { name: 'Мастерская', desc: 'Кабаны, хрюкоциклы, желудомёты' },
+    pen: { name: 'Свинарник', desc: 'Вилочники и пращники, +8 к лимиту войска' },
+    shop: { name: 'Мастерская', desc: 'Кабаны, хрюкоциклы, желудомёты, +8 к лимиту' },
     yard: { name: 'Стройдвор', desc: 'Ещё одна стройка одновременно' },
     tower: { name: 'Сторожка', desc: 'Обстреливает врагов' },
   },
@@ -287,6 +289,13 @@ const ru: HDict = {
     levelUp: 'Новое звание!',
     dailyDone: 'Задание дня +{n}',
     dailyLeft: 'Задание: {p}/{n}',
+    why: {
+      harv: 'Мало трюфелей: больше хрюкомбайнов',
+      up: 'Улучши дом: откроются кабаны',
+      army: 'Держи войско у дома, не по одному',
+      tower: 'Сторожки у дома держат натиск',
+      power: 'Сила базы: {p}-е место. Копи войско',
+    },
   },
 };
 
@@ -313,8 +322,8 @@ const en: HDict = {
     home: { name: 'House', desc: 'Lose the house and you are out' },
     silo: { name: 'Silo', desc: 'Truffles go here. Comes with a harvester' },
     trough: { name: 'Trough', desc: '+8 army limit' },
-    pen: { name: 'Pigpen', desc: 'Pitchforks and slingers' },
-    shop: { name: 'Workshop', desc: 'Boars, hogcycles, acornpults' },
+    pen: { name: 'Pigpen', desc: 'Pitchforks and slingers, +8 army limit' },
+    shop: { name: 'Workshop', desc: 'Boars, hogcycles, acornpults, +8 army limit' },
     yard: { name: 'Builder yard', desc: 'One more build at a time' },
     tower: { name: 'Watchtower', desc: 'Shoots at enemies' },
   },
@@ -461,6 +470,13 @@ const en: HDict = {
     levelUp: 'New rank!',
     dailyDone: 'Daily task +{n}',
     dailyLeft: 'Task: {p}/{n}',
+    why: {
+      harv: 'Few truffles: build more harvesters',
+      up: 'Upgrade your house to unlock boars',
+      army: 'Keep your army together at home',
+      tower: 'Towers by the house hold the line',
+      power: 'Base power: place {p}. Build an army',
+    },
   },
 };
 

@@ -174,6 +174,8 @@ export interface Player {
   harvs: number;
   ai: { wave: number; lastAtk: number; foe: number; bossT: number };
   st: { killed: number; lost: number; built: number; harv: number };
+  /** Отстаёт: войско меньше половины, чем у лидера (CATCHUP_BONUS к сдаче трюфелей). */
+  behind?: boolean;
 }
 
 export interface PlayerSpec {

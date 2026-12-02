@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GRASS, MW, ROCK, U, advance, fingerprint, genMap, newGame, power } from '../src';
+import { GRASS, MW, PEN_POP, POP_BASE, ROCK, U, addBuilding, addUnit, advance, recalcPop, fingerprint, genMap, newGame, power } from '../src';
 import type { Game, GameEvent } from '../src';
 
 const bots = (n: number) => Array.from({ length: n }, (_, i) => ({ id: 'b' + i, nick: 'B' + i, clan: i % 4, bot: true }));
@@ -177,5 +177,40 @@ describe('финал и сложность', () => {
       return G.players.reduce((a, p) => a + p.st.harv, 0);
     };
     expect(dug(0)).toBeLessThan(dug(2) * 0.8);
+  });
+});
+
+describe('экономика', () => {
+  it('свинарник сам даёт место войску', () => {
+    const G = newGame(50, bots(2), { wolf: false });
+    recalcPop(G);
+    const cap0 = G.players[0].popCap;
+    expect(cap0).toBe(POP_BASE);
+    const home = [...G.ents.values()].find((e) => e.cat === 'b' && e.kind === 'home' && e.owner === 0)!;
+    addBuilding(G, 'pen', 0, (home as { tx: number }).tx + 4, (home as { ty: number }).ty + 4);
+    recalcPop(G);
+    expect(G.players[0].popCap).toBe(cap0 + PEN_POP);
+  });
+
+  it('погиб хрюкомбайн — треть цены назад', () => {
+    const G = newGame(51, bots(2), { wolf: false });
+    const p = G.players[0];
+    p.credits = 0;
+    const h = [...G.ents.values()].find((e) => e.cat === 'u' && e.kind === 'harv' && e.owner === 0)!;
+    const foe = addUnit(G, 'fork', 1, h.x + 20, h.y);
+    h.hp = 1;
+    advance(G, [[1, { t: 'attack', ids: [foe.id], target: h.id }]]);
+    for (let i = 0; i < 200 && G.ents.has(h.id); i++) advance(G);
+    expect(G.ents.has(h.id)).toBe(false);
+    expect(p.credits).toBeGreaterThanOrEqual(Math.floor(U.harv.cost / 3));
+  });
+
+  it('отстающий: войско меньше половины, чем у лидера', () => {
+    const G = newGame(52, bots(2), { wolf: false });
+    const home = [...G.ents.values()].find((e) => e.cat === 'b' && e.kind === 'home' && e.owner === 1)!;
+    for (let i = 0; i < 6; i++) addUnit(G, 'boar', 1, home.x + 40 + i * 10, home.y + 60);
+    recalcPop(G);
+    expect(G.players[0].behind).toBe(true);
+    expect(G.players[1].behind).toBe(false);
   });
 });

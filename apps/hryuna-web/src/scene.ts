@@ -21,6 +21,7 @@ import {
   msgText,
   newGame,
   ownBlds,
+  power,
   shadowGame,
   tileOf,
 } from '@kto/hryuna-core';
@@ -223,6 +224,12 @@ export class HryScene extends Phaser.Scene {
   private goalBg!: Phaser.GameObjects.Graphics;
   /** Предупреждения о финале уже показаны: 3 минуты, 1 минута. */
   private warned = 0;
+  /** Где атакуют (мир, пиксели сцены) и до какого времени показывать стрелку к месту. */
+  private alert: { x: number; y: number; until: number } | null = null;
+  private alertG!: Phaser.GameObjects.Graphics;
+  /** Куда сейчас смотрит стрелка (экран) — тап рядом переносит камеру. */
+  private alertAt: [number, number] | null = null;
+  private speedBtn: Phaser.GameObjects.BitmapText | null = null;
 
   constructor() {
     super('hryuna');
@@ -394,8 +401,8 @@ export class HryScene extends Phaser.Scene {
     const rw = recordMatch({ win, killed: p.st.killed, harv: Math.floor(p.st.harv), built: p.st.built });
     const Y = 88;
     const g = this.add.graphics().setScrollFactor(0).setDepth(Z_UI + 10);
-    g.fillStyle(Phaser.Display.Color.HexStringToColor(PAL.ink).color, 0.88).fillRect(10, Y, W - 20, 122);
-    g.lineStyle(2, Phaser.Display.Color.HexStringToColor(win ? PAL.amber : PAL.red).color).strokeRect(10, Y, W - 20, 122);
+    g.fillStyle(Phaser.Display.Color.HexStringToColor(PAL.ink).color, 0.88).fillRect(10, Y, W - 20, 146);
+    g.lineStyle(2, Phaser.Display.Color.HexStringToColor(win ? PAL.amber : PAL.red).color).strokeRect(10, Y, W - 20, 146);
     const t = this.text(W / 2, Y + 10, win ? this.d.ui.win : timeUp ? this.d.ui.timeUp : this.d.ui.lose, win ? 'yellow' : 'red')
       .setOrigin(0.5, 0)
       .setDepth(Z_UI + 11);
@@ -416,12 +423,19 @@ export class HryScene extends Phaser.Scene {
         ? `${this.d.menu.daily}: ${this.d.menu.dailyDone}`
         : hfmt(this.d.ui.dailyLeft, { p: rw.daily.p, n: rw.daily.n });
     const dt = this.text(W / 2, Y + 58, dl, rw.dailyNow ? 'green' : 'mist').setOrigin(0.5, 0).setDepth(Z_UI + 11);
-    const st = [i1, t1, i2, t2, gl, dt];
+    const st: Phaser.GameObjects.GameObject[] = [i1, t1, i2, t2, gl, dt];
+    // проиграл — почему и что попробовать в следующий раз
+    if (!win) {
+      const w = this.d.ui.why;
+      const place = 1 + G.players.filter((q) => q.slot !== this.slot && q.alive && power(G, q.slot) > power(G, this.slot)).length;
+      const tip = timeUp && !this.init0.net ? hfmt(w.power, { p: place }) : p.st.harv < 2500 ? w.harv : p.tier === 1 ? w.up : p.st.killed < 10 ? w.army : w.tower;
+      st.push(this.text(W / 2, Y + 74, tip, 'sand').setOrigin(0.5, 0).setMaxWidth(Math.floor(((W - 28) * 10) / 8)).setCenterAlign().setDepth(Z_UI + 11));
+    }
     if (rw.levelUp || rw.dailyNow) this.time.delayedCall(700, () => this.audio.play('hReady'));
     // «Ещё раз» и «Меню» рядом; без меню (превью одним файлом) — одна кнопка по центру
     const exit = this.init0.onExit;
     const ax = exit ? 52 : W / 2;
-    const by = Y + 92;
+    const by = Y + 118;
     const bg = this.add
       .rectangle(ax, by, exit ? 68 : 100, 22, Phaser.Display.Color.HexStringToColor(PAL.amber).color)
       .setScrollFactor(0)
@@ -671,6 +685,8 @@ export class HryScene extends Phaser.Scene {
       case 'm':
         if (ev.to === -1 || ev.to === this.slot) {
           this.toast(msgText(this.d, ev), ev.tone);
+          if (ev.to === this.slot && (ev.k === 'baseAttacked' || ev.k === 'harvAttacked'))
+            this.alert = { x: ev.x * SCALE, y: ev.y * SCALE, until: tn + 7000 };
           const snd = MSG_SFX[ev.k];
           if (snd) this.audio.play(snd);
         }
@@ -849,7 +865,56 @@ export class HryScene extends Phaser.Scene {
     this.bar(g, x, y, w, v, v > 0.6 ? PAL.green : v > 0.3 ? PAL.amber : PAL.red);
   }
 
+  /**
+   * Стрелка у края экрана к месту атаки (база или хрюкомбайн вне экрана), мигает 7 секунд.
+   * Тап по ней — камера туда. На экране место и так видно — стрелки нет.
+   */
+  private drawAlert(): void {
+    const g = this.alertG.clear();
+    this.alertAt = null;
+    const a = this.alert;
+    const tn = this.time.now;
+    if (!a || tn > a.until || this.ended) return;
+    const cam = this.cameras.main;
+    const sx = a.x - cam.scrollX;
+    const sy = a.y - cam.scrollY;
+    if (sx > 0 && sx < W && sy > TOP && sy < PANEL_Y) return;
+    const cx = W / 2;
+    const cy = (TOP + PANEL_Y) / 2;
+    const dx = sx - cx;
+    const dy = sy - cy;
+    const k = Math.min((W / 2 - 10) / Math.abs(dx || 1e-6), ((PANEL_Y - TOP) / 2 - 22) / Math.abs(dy || 1e-6));
+    const ax = Math.round(cx + dx * k);
+    const ay = Math.round(cy + dy * k);
+    this.alertAt = [ax, ay];
+    if ((tn / 250) % 2 < 1) {
+      const l = Math.hypot(dx, dy) || 1;
+      const ux = dx / l;
+      const uy = dy / l;
+      g.fillStyle(this.col(PAL.ink), 1).fillCircle(ax, ay, 8);
+      g.fillStyle(this.col(PAL.red), 1).fillTriangle(
+        Math.round(ax + ux * 7),
+        Math.round(ay + uy * 7),
+        Math.round(ax - ux * 4 - uy * 5),
+        Math.round(ay - uy * 4 + ux * 5),
+        Math.round(ax - ux * 4 + uy * 5),
+        Math.round(ay - uy * 4 - ux * 5),
+      );
+    }
+  }
+
+  /** Тап по стрелке атаки: камера к месту. true — тап съеден. */
+  private alertTap(x: number, y: number): boolean {
+    const a = this.alert;
+    if (!a || !this.alertAt || Math.hypot(x - this.alertAt[0], y - this.alertAt[1]) > 14) return false;
+    this.centerOn(a.x, a.y);
+    this.alert = null;
+    this.audio.play('click');
+    return true;
+  }
+
   private drawFx(): void {
+    this.drawAlert();
     const g = this.fxG.clear();
     const tn = this.time.now;
     this.fx = this.fx.filter((f) => tn - f.t0 < f.dur);
@@ -1005,6 +1070,7 @@ export class HryScene extends Phaser.Scene {
       window.clearTimeout(g.timer);
       this.gest = null;
       if (g.mini) return;
+      if (!g.moved && this.alertTap(g.sx, g.sy)) return;
       const cam = this.cameras.main;
       if (!g.moved) this.tapAt(g.sx + cam.scrollX, g.sy + cam.scrollY, g.long);
       else if (g.long && this.box) this.boxSelect();
@@ -1273,6 +1339,19 @@ export class HryScene extends Phaser.Scene {
       const on = this.audio.toggle();
       this.muteBtn.setTexture(ICON_KEY(on ? 'sound' : 'mute'));
     });
+    // с ботами — ускорение ×2 (пока строишься и копишь); в сети время общее, кнопки нет
+    if (!this.init0.net) {
+      const base = this.speed;
+      const btn = this.tiny(W - 52, 3, 'x1', 'mist');
+      btn.setInteractive({ hitArea: new Phaser.Geom.Rectangle(-6, -4, 22, 16), hitAreaCallback: Phaser.Geom.Rectangle.Contains });
+      btn.on('pointerup', () => {
+        const fast = this.speed === base;
+        this.speed = fast ? base * 2 : base;
+        btn.setText(fast ? 'x2' : 'x1').setFont(fast ? 'tiny-yellow' : 'tiny-mist');
+        this.audio.play('click');
+      });
+      this.speedBtn = btn;
+    }
     this.bossBar = this.add.graphics().setScrollFactor(0).setDepth(Z_UI + 1);
     this.toastT = this.text(W / 2, TOP + 6, '', 'sand').setOrigin(0.5, 0).setMaxWidth(W - 8).setCenterAlign();
     this.title = this.text(3, PANEL_Y + 3, '', 'sand');
@@ -1282,6 +1361,7 @@ export class HryScene extends Phaser.Scene {
     this.tipR = this.text(4, 0, '', 'coral').setDepth(Z_UI + 5).setMaxWidth(TIP_WRAP);
     this.hotG = this.add.graphics().setScrollFactor(0).setDepth(Z_UI + 4);
     this.goalBg = this.add.graphics().setScrollFactor(0).setDepth(Z_UI + 1);
+    this.alertG = this.add.graphics().setScrollFactor(0).setDepth(Z_UI + 3);
     this.goalT = this.text(4, PANEL_Y - 11, '', 'yellow').setDepth(Z_UI + 2);
     this.showTip(null);
     for (let i = 0; i < SLOTS; i++) {
