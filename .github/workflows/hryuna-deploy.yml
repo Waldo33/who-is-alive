@@ -19,6 +19,7 @@ on:
       - 'packages/assets/**'
       - 'infra/hryuna/**'
       - '.github/workflows/hryuna-deploy.yml'
+      - 'infra/ci-wait.sh'
 
 concurrency:
   group: hryuna-deploy
