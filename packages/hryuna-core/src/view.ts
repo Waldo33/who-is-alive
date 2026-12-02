@@ -1,4 +1,4 @@
-import { addBuilding, addUnit, createGame } from './sim';
+import { addBuilding, addUnit, allied, createGame } from './sim';
 import { B, BK, MH, MW, N, T, U, UK } from './rules';
 import type { BldKind, UnitKind } from './rules';
 import type { Bld, BuildSlot, Game, GameConfig, GameEvent, Player, Unit } from './types';
@@ -111,7 +111,8 @@ export function visibility(G: Game, slot: number, out: Uint8Array = new Uint8Arr
     }
   };
   for (const e of G.ents.values()) {
-    if (e.owner !== slot) continue;
+    // в кооперативе обзор общий: союзник видит то же, что и ты
+    if (e.owner !== slot && !allied(G, e.owner, slot)) continue;
     if (e.cat === 'u') mark(e.x, e.y, U[e.kind].sight);
     else mark(e.x, e.y, B[e.kind].sight + 1);
   }

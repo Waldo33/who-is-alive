@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ABIL_CD, GRASS, MW, abilOn, PEN_POP, POP_BASE, ROCK, U, addBuilding, addUnit, advance, recalcPop, fingerprint, genMap, newGame, power } from '../src';
+import { ABIL_CD, GOLD_AT_S, goldAt, allied, eliminate, tileOf, visibility, GRASS, MW, abilOn, PEN_POP, POP_BASE, ROCK, U, addBuilding, addUnit, advance, recalcPop, fingerprint, genMap, newGame, power } from '../src';
 import type { Game, GameEvent } from '../src';
 
 const bots = (n: number) => Array.from({ length: n }, (_, i) => ({ id: 'b' + i, nick: 'B' + i, clan: i % 4, bot: true }));
@@ -260,3 +260,60 @@ describe('режимы', () => {
   });
 });
 
+
+describe('вместе против ботов', () => {
+  const two = [{ id: 'a', nick: 'А', clan: 0 }, { id: 'b', nick: 'Б', clan: 1 }, ...bots(2).map((b, i) => ({ ...b, clan: 2 + i }))];
+
+  it('люди — одна команда, боты — другая; приказ бить союзника не проходит, союзники друг друга не трогают', () => {
+    const G = newGame(80, two, { coop: true, wolf: false, peace: 0 });
+    expect(allied(G, 0, 1)).toBe(true);
+    expect(allied(G, 2, 3)).toBe(true);
+    expect(allied(G, 0, 2)).toBe(false);
+    // без кооператива — каждый сам за себя
+    expect(allied(newGame(80, two, { wolf: false }), 0, 1)).toBe(false);
+    // ушедшего со связи заменил бот — всё равно свой
+    G.players[1].bot = true;
+    expect(allied(G, 0, 1)).toBe(true);
+    const hb = [...G.ents.values()].find((e) => e.cat === 'b' && e.kind === 'home' && e.owner === 1)!;
+    const f = addUnit(G, 'fork', 0, hb.x + 40, hb.y);
+    const ally = addUnit(G, 'fork', 1, hb.x + 52, hb.y);
+    advance(G, [[0, { t: 'attack', ids: [f.id], target: ally.id }]]);
+    expect(f.ord.t).not.toBe('attack');
+    const hp = ally.hp;
+    run(G, 60);
+    expect(ally.hp).toBe(hp);
+    expect(hb.hp).toBe(hb.maxHp);
+  });
+
+  it('общий обзор: союзник видит то же; матч кончается, когда осталась одна команда', () => {
+    const G = newGame(81, two, { coop: true, wolf: false });
+    const hb = [...G.ents.values()].find((e) => e.cat === 'b' && e.kind === 'home' && e.owner === 1)!;
+    const vis = visibility(G, 0);
+    expect(vis[tileOf(hb.x, hb.y)]).toBe(1);
+    eliminate(G, 2);
+    expect(G.over).toBe(false);
+    eliminate(G, 3);
+    expect(G.over).toBe(true);
+    expect(allied(G, G.winner, 0)).toBe(true);
+  });
+});
+
+describe('золотая поляна', () => {
+  it('на 7-й минуте в центре прорастает богатое поле; в коротком матче — раньше', () => {
+    const G = newGame(90, bots(4), { wolf: false });
+    let seen = false;
+    run(G, 20 * (GOLD_AT_S - 1), (e) => {
+      if (e.e === 'm' && e.k === 'bloom' && Math.hypot(e.x - (MW / 2) * 32, e.y - (MW / 2) * 32) < 32) seen = true;
+    });
+    expect(G.gold).toBeFalsy();
+    run(G, 40, (e) => {
+      if (e.e === 'm' && e.k === 'bloom' && Math.hypot(e.x - (MW / 2) * 32, e.y - (MW / 2) * 32) < 32) seen = true;
+    });
+    expect(G.gold).toBe(true);
+    expect(seen).toBe(true);
+    let sum = 0;
+    for (let y = MW / 2 - 5; y < MW / 2 + 5; y++) for (let x = MW / 2 - 5; x < MW / 2 + 5; x++) sum += G.map.tru[y * MW + x];
+    expect(sum).toBeGreaterThan(8000);
+    expect(goldAt(newGame(91, bots(4), { limit: 300 }))).toBe(150);
+  });
+});

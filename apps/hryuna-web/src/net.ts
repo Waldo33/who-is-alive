@@ -109,8 +109,9 @@ export class HryNet {
     this.send({ t: 'me', nick, clan });
   }
 
-  start(): void {
-    this.send({ t: 'start' });
+  start(coop = false): void {
+    // coop — расширение протокола: старый сервер поле не знает и начнёт обычный матч
+    this.send(coop ? { t: 'start', coop: true } : { t: 'start' });
   }
 
   leave(): void {

@@ -87,7 +87,7 @@ function room(lang: HLang, code?: string, tag?: string): void {
         nick: me.nick,
         clan: me.clan,
         onMe: (n, c) => net.setMe(n, c),
-        onStart: () => net.start(),
+        onStart: (coop) => net.start(coop),
         onBack: () => leave(),
       });
       if (last) lobby.update(last);

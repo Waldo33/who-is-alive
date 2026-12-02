@@ -47,7 +47,7 @@ export const ClientMsg = z.discriminatedUnion('t', [
   /** В лобби: сменить имя и клан. */
   z.object({ t: z.literal('me'), nick: z.string().max(64), clan: z.number().int().min(0).max(3) }),
   /** Первый в комнате начинает матч; пустые места — боты. */
-  z.object({ t: z.literal('start') }),
+  z.object({ t: z.literal('start'), coop: z.boolean().optional() }),
   z.object({ t: z.literal('cmd'), c: CmdSchema }),
   z.object({ t: z.literal('ping'), n: z.number().int().min(0).max(1e9) }),
 ]);

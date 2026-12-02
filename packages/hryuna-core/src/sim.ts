@@ -387,7 +387,18 @@ function nearestEnemy(G: Game, src: Ent, range: number, unitsOnly: boolean, minR
  * Передышка новичка (settings.peace): пока она идёт, боты и живые игроки сами друг на друга не кидаются —
  * ни волной, ни мимоходом. Прямой приказ «атаковать» работает: кто начал, тому и ответят.
  */
+/**
+ * Свои: тот же игрок или, в матче «вместе против ботов», та же команда (люди — одна, боты — другая).
+ * Команда — по составу на старте (cfg.players), а не по p.bot: ушедшего со связи замещает бот, но он остаётся своим.
+ */
+export function allied(G: Game, a: number, b: number): boolean {
+  if (a < 0 || b < 0) return false;
+  if (a === b) return true;
+  return !!G.cfg.settings.coop && !!G.cfg.players[a]?.bot === !!G.cfg.players[b]?.bot;
+}
+
 export function truce(G: Game, a: number, b: number): boolean {
+  if (a >= 0 && b >= 0 && a !== b && allied(G, a, b)) return true;
   if (a < 0 || b < 0 || G.time >= (G.cfg.settings.peace ?? 0)) return false;
   return G.players[a].bot !== G.players[b].bot;
 }
@@ -461,7 +472,7 @@ function kill(G: Game, e: Ent, by: number): void {
   if (e.cat === 'b' && e.kind === 'home') eliminate(G, e.owner);
 }
 
-function eliminate(G: Game, slot: number): void {
+export function eliminate(G: Game, slot: number): void {
   const p = G.players[slot];
   if (!p.alive) return;
   p.alive = false;
@@ -470,7 +481,8 @@ function eliminate(G: Game, slot: number): void {
   for (const e of [...G.ents.values()]) if (e.owner === slot) removeEnt(G, e);
   msg(G, 'out', -1, 'bad', 0, 0, { nick: p.nick });
   const alive = G.players.filter((q) => q.alive);
-  if (alive.length <= 1 && !G.over) {
+  // в кооперативе матч кончается, когда остались только свои (одна команда)
+  if ((alive.length <= 1 || alive.every((q) => allied(G, q.slot, alive[0].slot))) && !G.over) {
     G.over = true;
     G.winner = alive.length ? alive[0].slot : -1;
     if (alive.length) msg(G, 'win', -1, 'good', 0, 0, { nick: alive[0].nick });
@@ -486,7 +498,7 @@ function doAttack(G: Game, u: Unit, t: Ent): void {
     G.events.push({ e: 's', p: 1, x1: u.x | 0, y1: u.y | 0, x2: t.x | 0, y2: t.y | 0 });
     const c = { x: t.x, y: t.y };
     for (const e of [...G.ents.values()]) {
-      if (e.owner === u.owner) continue;
+      if (e.owner === u.owner || allied(G, u.owner, e.owner)) continue;
       if (e === t || edgeDist(c, e) <= d.splash * T) damage(G, u, e, d.dmg! * m.dmg * (e === t ? 1 : 0.6));
     }
     return;
@@ -1026,6 +1038,36 @@ function spawnWolf(G: Game): void {
   }
 }
 
+/** Когда прорастает золотая поляна: на 7-й минуте, в коротком матче — к середине. */
+export const GOLD_AT_S = 420;
+export const GOLD_R = 5.5;
+export function goldAt(G: Game): number {
+  const lim = G.cfg.settings.limit ?? 0;
+  return lim > 0 ? Math.min(GOLD_AT_S, lim / 2) : GOLD_AT_S;
+}
+
+/**
+ * Золотая поляна: в самом центре карты прорастает богатое поле трюфелей — повод выйти из-за стен
+ * и драться за середину. Только на песке (траву и камень не трогаем: их клиент не получает в кадре).
+ */
+function goldGlade(G: Game): void {
+  G.gold = true;
+  const cx = MW / 2;
+  const cy = MH / 2;
+  for (let y = Math.floor(cy - GOLD_R); y <= Math.ceil(cy + GOLD_R); y++)
+    for (let x = Math.floor(cx - GOLD_R); x <= Math.ceil(cx + GOLD_R); x++) {
+      if (x < 0 || y < 0 || x >= MW || y >= MH) continue;
+      const i = y * MW + x;
+      const d = Math.hypot(x + 0.5 - cx, y + 0.5 - cy);
+      if (d > GOLD_R || G.map.terr[i] !== SAND || G.occ[i]) continue;
+      if (!(G.map.tru0[i] > 0) && G.map.fields.indexOf(i) < 0) G.map.fields.push(i);
+      G.map.tru[i] = Math.max(G.map.tru[i], Math.round(400 + 900 * (1 - d / (GOLD_R + 0.5))));
+      G.truDirty.add(i);
+    }
+  // старое сообщение «проросла грибница» — новые телефоны по месту (центр) пишут «золотая поляна»
+  msg(G, 'bloom', -1, 'good', cx * T, cy * T);
+}
+
 function bloom(G: Game): void {
   for (let k = 0; k < 80; k++) {
     const cx = 6 + ((G.R() * (MW - 12)) | 0);
@@ -1234,7 +1276,7 @@ function separate(G: Game): void {
           const rr = (a.r + b.r) * 0.8;
           const d2 = dx * dx + dy * dy;
           if (d2 >= rr * rr) continue;
-          if (a.owner !== b.owner && a.owner >= 0 && b.owner >= 0) {
+          if (a.owner !== b.owner && a.owner >= 0 && b.owner >= 0 && !allied(G, a.owner, b.owner)) {
             const crusher = a.kind === 'boar' && a.st === 1 ? a : b.kind === 'boar' && b.st === 1 ? b : null;
             const vic = crusher === a ? b : crusher === b ? a : null;
             if (crusher && vic && (vic.kind === 'fork' || vic.kind === 'sling') && G.time - (crusher.crushT || 0) > 0.5 && vic.hp > 0) {
@@ -1312,6 +1354,7 @@ export function step(G: Game): void {
       }
     }
   }
+  if (!G.gold && G.time >= goldAt(G)) goldGlade(G);
   G.bloomT -= DT;
   if (G.bloomT <= 0) {
     G.bloomT = 160 + G.R() * 90;
@@ -1361,9 +1404,20 @@ function finale(G: Game): void {
   let best = -1;
   let bv = -1;
   let tie = false;
+  // в кооперативе меряются команды: сила команды — сумма её баз, засчитывается первому живому из команды
+  const counted = new Set<number>();
   for (const p of G.players) {
     if (!p.alive) continue;
-    const v = power(G, p.slot);
+    let v: number;
+    if (G.cfg.settings.coop) {
+      if (counted.has(p.slot)) continue;
+      v = 0;
+      for (const q of G.players)
+        if (q.alive && allied(G, p.slot, q.slot)) {
+          counted.add(q.slot);
+          v += power(G, q.slot);
+        }
+    } else v = power(G, p.slot);
     if (v > bv) {
       bv = v;
       best = p.slot;
@@ -1534,7 +1588,7 @@ export function applyCmd(G: Game, slot: number, c: Cmd): void {
     }
     case 'attack': {
       const t = G.ents.get(c.target);
-      if (!t || t.owner === slot) return;
+      if (!t || t.owner === slot || allied(G, slot, t.owner)) return;
       for (const u of ownUnits(G, slot, c.ids)) {
         if (u.kind === 'harv') continue;
         u.ord = { t: 'attack' };

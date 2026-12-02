@@ -47,6 +47,9 @@ export interface HDict {
     name: string;
     start: string;
     waitHost: string;
+    /** Хозяин выбирает: каждый за себя или все люди вместе против ботов. */
+    ffa: string;
+    coop: string;
     botsFill: string;
     back: string;
     host: string;
@@ -65,6 +68,8 @@ export interface HDict {
     level: string;
     daily: string;
     dailyDone: string;
+    /** Клан недели в меню. */
+    clanWeek: string;
     quick: string;
     ladder: string;
     ladderDone: string;
@@ -75,6 +80,8 @@ export interface HDict {
   dailies: Record<DailyId, string>;
   ui: {
     build: string;
+    /** Золотая поляна проросла в центре карты. */
+    gold: string;
     army: string;
     home: string;
     stop: string;
@@ -229,6 +236,8 @@ const ru: HDict = {
     name: 'Имя',
     start: 'Начать',
     waitHost: 'Ждём, когда хозяин начнёт',
+    ffa: 'Каждый за себя',
+    coop: 'Вместе против ботов',
     botsFill: 'Пустые места займут боты',
     back: 'Назад',
     host: 'хозяин',
@@ -252,6 +261,7 @@ const ru: HDict = {
     level: 'Ур. {n} · {t}',
     daily: 'Задание дня',
     dailyDone: 'выполнено',
+    clanWeek: 'Клан недели: {clan} · +{n} славы за бой',
     quick: 'Быстрый бой',
     ladder: 'Испытание {n}/10',
     ladderDone: 'Все испытания',
@@ -266,6 +276,7 @@ const ru: HDict = {
   },
   ui: {
     build: 'Стройка',
+    gold: 'Золотая поляна в центре!',
     army: 'Армия',
     home: 'Дом',
     stop: 'Стоп',
@@ -427,6 +438,8 @@ const en: HDict = {
     name: 'Name',
     start: 'Start',
     waitHost: 'Waiting for the host to start',
+    ffa: 'Free for all',
+    coop: 'Team up vs bots',
     botsFill: 'Bots take the empty seats',
     back: 'Back',
     host: 'host',
@@ -450,6 +463,7 @@ const en: HDict = {
     level: 'Lv {n} · {t}',
     daily: 'Daily task',
     dailyDone: 'done',
+    clanWeek: 'Clan of the week: {clan} · +{n} glory a match',
     quick: 'Quick battle',
     ladder: 'Trial {n}/10',
     ladderDone: 'All trials',
@@ -464,6 +478,7 @@ const en: HDict = {
   },
   ui: {
     build: 'Build',
+    gold: 'Golden glade in the center!',
     army: 'Army',
     home: 'House',
     stop: 'Stop',
