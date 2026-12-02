@@ -51,6 +51,8 @@ export class Room {
 
   /** Метка карточки «Собрать комнату» (Telegram, inline): по ней сюда приходят все, кто нажал карточку. */
   tag = '';
+  /** Состав или итог поменялся — живая карточка в Telegram (только у комнат с меткой). */
+  onCard: ((s: CardState) => void) | null = null;
 
   constructor(
     readonly code: string,
@@ -190,6 +192,7 @@ export class Room {
       if (!s.conn) G.players[slot].bot = true;
       s.conn?.send(this.startMsg(slot));
     }
+    this.card();
     return null;
   }
 
@@ -272,7 +275,34 @@ export class Room {
   private lobby(): void {
     const seats: LobbySeat[] = this.seats.map((s) => ({ nick: s.nick, clan: s.clan, bot: false, online: !!s.conn }));
     this.seats.forEach((s, i) => s.conn?.send({ t: 'lobby', code: this.code, you: i, host: this.host, seats }));
+    this.card();
   }
+
+  /** Для живой карточки: кто в комнате, идёт ли бой, кто победил в прошлом. */
+  cardState(): CardState {
+    const r = this.result?.t === 'result' ? this.result : null;
+    const w = r && r.winner >= 0 ? r.rows[r.winner] : undefined;
+    return {
+      tag: this.tag,
+      code: this.code,
+      playing: this.playing,
+      nicks: this.seats.map((s) => s.nick),
+      winner: w ? { nick: w.nick, clan: w.clan, bot: w.bot } : r ? null : undefined,
+    };
+  }
+
+  private card(): void {
+    if (this.tag && this.onCard) this.onCard(this.cardState());
+  }
+}
+
+/** Живая карточка «Собрать комнату»: winner — undefined, пока не играли; null — ничья. */
+export interface CardState {
+  tag: string;
+  code: string;
+  playing: boolean;
+  nicks: string[];
+  winner?: { nick: string; clan: number; bot: boolean } | null;
 }
 
 /** Комната в лобби — для переезда к соседу при выкладке (без соединений: телефоны переподключатся). */
@@ -291,6 +321,8 @@ export class Rooms {
   private next = 0;
   /** Самый долгий шаг за минуту (мс) — для метрик и тревоги. */
   slowest = 0;
+  /** Живые карточки в Telegram (бот): состав и итоги комнат с меткой. */
+  onCard: ((s: CardState) => void) | null = null;
 
   constructor(
     readonly maxPlayers: number,
@@ -321,6 +353,7 @@ export class Rooms {
       for (let i = 0; i < 4; i++) code += CODE_ABC[randomInt(CODE_ABC.length)];
       if (this.rooms.has(code)) continue;
       const r = new Room(code, this.now);
+      r.onCard = (c) => this.onCard?.(c);
       this.rooms.set(code, r);
       return r;
     }
@@ -332,7 +365,9 @@ export class Rooms {
     let n = 0;
     for (const d of dumps) {
       if (this.rooms.has(d.code) || !/^[A-Z]{4}$/.test(d.code)) continue;
-      this.rooms.set(d.code, Room.load(d, this.now));
+      const r = Room.load(d, this.now);
+      r.onCard = (c) => this.onCard?.(c);
+      this.rooms.set(d.code, r);
       n++;
     }
     return n;
