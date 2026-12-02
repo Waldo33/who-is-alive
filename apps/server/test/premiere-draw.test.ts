@@ -34,7 +34,7 @@ describe('жеребьёвка премьеры', () => {
   });
 
   it('раунды drand: время ↔ номер', () => {
-    const t = Date.parse('2026-12-31T18:00:00+03:00');
+    const t = Date.parse('2026-12-24T18:00:00+03:00');
     const r = drandRound(t);
     expect(drandTime(r)).toBeGreaterThanOrEqual(t);
     expect(drandTime(r) - t).toBeLessThan(30_000);
@@ -58,9 +58,9 @@ describe('жеребьёвка: шаги на сервере', () => {
     for (const [tg, n] of [[1, 9], [2, 9], [3, 5], [4, 4]] as const) {
       await store.premiereUpdate(tg, () => ({ state: { ...newPremiere(), tickets: n }, log: [] }));
     }
-    const during = Date.parse('2026-12-20T12:00:00+03:00');
+    const during = Date.parse('2026-12-13T12:00:00+03:00');
     expect((await shop.premiereAdmin({ action: 'freeze' }, during)).status).toBe(409);
-    const after = Date.parse('2026-12-31T10:00:00+03:00');
+    const after = Date.parse('2026-12-24T10:00:00+03:00');
     const f = await shop.premiereAdmin({ action: 'freeze' }, after);
     expect(f.body).toMatchObject({ count: 2, tickets: 14, digest: sha256('1 9\n3 5') });
     round = (f.body as { round: number }).round;

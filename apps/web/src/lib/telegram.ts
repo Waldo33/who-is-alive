@@ -252,7 +252,7 @@ function splitStart(start: string | null): { base: string | null; ref: number | 
   return tail ? { base: tail[1], ref: Number(tail[2]) } : { base: start, ref: null };
 }
 
-/** Премьера видна: сезон (17–30.12) или до него — флаг `premiere` (проверка владельцем). */
+/** Премьера видна: сезон (10–23.12) или до него — флаг `premiere` (проверка владельцем). */
 export function premiereOn(): boolean {
   const p = premierePhase(Date.now());
   return p === 'on' || (p === 'before' && featureOn('premiere'));
