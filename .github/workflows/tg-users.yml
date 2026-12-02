@@ -1,0 +1,79 @@
+# Сколько игроков из Telegram: только агрегаты (числа), без id, имён и устройств. Только чтение базы и Bot API.
+# Запуск — кнопкой: Actions → tg-users → Run workflow. Лог публичный: весь вывод идёт через infra/redact.py.
+name: tg-users
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  count:
+    runs-on: ubuntu-latest
+    # секреты прода — только в окружении production, а оно пускает только ветку main (docs/security.md)
+    environment: production
+    timeout-minutes: 5
+    env:
+      TWC_TOKEN: ${{ secrets.TWC_TOKEN }}
+      SSH_OPTS: -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=20 -o LogLevel=ERROR
+      FIND_ONLY: '1'
+    defaults:
+      run:
+        # весь вывод — через фильтр личных данных: логи публичного репозитория видит любой (docs/security.md)
+        shell: bash infra/redacted.sh {0}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: python3 -m venv /tmp/py && /tmp/py/bin/pip install -q cryptography
+      - id: game
+        env: { SERVER_NAME: massovka-eu }
+        run: /tmp/py/bin/python infra/game/provision.py
+      - name: Игроки Telegram в базе (только чтение)
+        env:
+          GAME: ${{ steps.game.outputs.ip }}
+        run: |
+          ssh $SSH_OPTS root@$GAME "sudo -u postgres psql massovka -P pager=off -v ON_ERROR_STOP=0" <<'SQL'
+          \echo '── Аккаунты Telegram, которые сервер знает (вход из Mini App, счётчики, напоминания, гардероб, премьера)'
+          with ids as (
+            select tg_user id, updated_at t from tg_links
+            union all select tg_user, updated_at from tg_stats
+            union all select tg_user, updated_at from tg_nudges
+            union all select user_id, updated_at from shop_users
+            union all select tg_user, updated_at from premiere
+          ), u as (select id, max(t) t from ids group by 1)
+          select count(*) as all_tg,
+            count(*) filter (where t > now() - interval '1 day') as touched_24h,
+            count(*) filter (where t > now() - interval '7 days') as touched_7d
+          from u;
+          \echo '── Сыграли матч (tg_stats): всего, последний матч за сутки, за неделю'
+          select count(*) filter (where matches > 0) as played,
+            count(*) filter (where matches > 0 and updated_at > now() - interval '1 day') as played_24h,
+            count(*) filter (where matches > 0 and updated_at > now() - interval '7 days') as played_7d,
+            coalesce(sum(matches), 0) as matches_sum
+          from tg_stats;
+          \echo '── Устройства, открывавшие игру внутри Telegram (analytics_events, app = telegram)'
+          select count(distinct device_id) as tg_devices,
+            count(distinct device_id) filter (where created_at > now() - interval '1 day') as dev_24h,
+            count(distinct device_id) filter (where created_at > now() - interval '7 days') as dev_7d,
+            min(created_at)::date as since
+          from analytics_events where props->>'app' = 'telegram' and device_id is not null;
+          \echo '── Для сравнения: все устройства (сайт + Telegram)'
+          select count(distinct device_id) as all_devices,
+            count(distinct device_id) filter (where created_at > now() - interval '1 day') as dev_24h,
+            count(distinct device_id) filter (where created_at > now() - interval '7 days') as dev_7d
+          from analytics_events where device_id is not null;
+          SQL
+      - name: Подписчики канала (Bot API, только чтение)
+        env:
+          TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request
+          url = f"https://api.telegram.org/bot{os.environ['TG_TOKEN']}/getChatMemberCount?chat_id=@benobody_app"
+          try:
+              with urllib.request.urlopen(url, timeout=30) as r:
+                  d = json.load(r)
+          except urllib.error.HTTPError as e:
+              d = json.load(e)
+          print('подписчиков канала @benobody_app:', d.get('result') if d.get('ok') else 'нет ответа — ' + str(d.get('description'))[:100])
+          PY
