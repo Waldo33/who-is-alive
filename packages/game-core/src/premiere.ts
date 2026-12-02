@@ -4,8 +4,8 @@ import type { MatchSummary, RoundSummary } from './match';
 import type { RoundRecording } from './moments';
 
 /**
- * «Новогодняя премьера» (решение владельца 28.11.2026): с 17 по 30 декабря игроки копят «контрамарки» за игру,
- * 31 декабря бот разыгрывает Telegram Premium — только жребием, шанс по числу контрамарок.
+ * «Новогодняя премьера» (решение владельца 28.11.2026; даты сдвинуты на неделю раньше 02.12.2026): с 10 по 23 декабря игроки копят «контрамарки» за игру,
+ * 24 декабря бот разыгрывает Telegram Premium — только жребием, шанс по числу контрамарок.
  * Контрамарки дают не матчи сами по себе, а разные механики игры (задания дня и недели) и компания (друзья
  * по ссылке, полные комнаты). Купить контрамарки нельзя ничем: участие бесплатное.
  *
@@ -17,18 +17,18 @@ import type { RoundRecording } from './moments';
 const MSK = 3 * 3600_000;
 const DAY = 24 * 3600_000;
 
-/** Сутки по Москве: «2026-12-17». */
+/** Сутки по Москве: «2026-12-10». */
 export function premiereDay(ms: number): string {
   return new Date(ms + MSK).toISOString().slice(0, 10);
 }
 
 /** Сезон: первый и последний день, когда идут контрамарки, день розыгрыша и начало «двойной недели» (дни по Москве). */
 export const PREMIERE = {
-  start: '2026-12-17',
-  end: '2026-12-30',
+  start: '2026-12-10',
+  end: '2026-12-23',
   /** С этого дня задания дня дают вдвое больше. */
-  double: '2026-12-24',
-  draw: '2026-12-31',
+  double: '2026-12-17',
+  draw: '2026-12-24',
 } as const;
 
 /** До, во время или после сезона. */
@@ -37,7 +37,7 @@ export function premierePhase(ms: number, season = PREMIERE): 'before' | 'on' | 
   return d < season.start ? 'before' : d > season.end ? 'after' : 'on';
 }
 
-/** Неделя сезона: 0 — с 17.12, 1 — с 24.12 (недели с четверга). До сезона — -1. */
+/** Неделя сезона: 0 — с 10.12, 1 — с 17.12 (недели с четверга). До сезона — -1. */
 export function premiereWeek(ms: number, season = PREMIERE): number {
   const start = Date.parse(season.start + 'T00:00:00Z') - MSK;
   return ms < start ? -1 : Math.floor((ms - start) / (7 * DAY));
