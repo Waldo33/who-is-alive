@@ -28,6 +28,15 @@ const server = makeServer({
     void server.close().then(() => process.exit(0));
   },
 });
+if (bot) {
+  // живая карточка «Собрать комнату»: состав, бой и итог — в самом сообщении в чате
+  server.rooms.onCard = (c) => bot.roomCard(c);
+  // напоминание о задании дня — раз в 5 минут проверить окно; первый раз через 5 минут после старта,
+  // когда прежний экземпляр уже уходит (уходящий не напоминает — иначе двое напишут одно и то же)
+  setInterval(() => {
+    if (!server.draining) void bot.remindTick().then((n) => n && console.log(`бот: напоминаний о задании дня — ${n}`));
+  }, 5 * 60_000).unref();
+}
 server.http.listen(port, '127.0.0.1', () => console.log(`hryuna-server ${VERSION} ${process.env.HRY_COLOR ?? ''} :${port}`));
 // раз в минуту — самый долгий шаг матча (журнал; потом — метрики и тревога, этап 4)
 setInterval(() => {

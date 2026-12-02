@@ -1,3 +1,4 @@
+import { dailyPick } from '@kto/hryuna-core';
 import type { DailyId } from '@kto/hryuna-core';
 
 /**
@@ -53,13 +54,14 @@ export const DAILY_BONUS = 50;
 /** Порог славы для уровня i+1 (уровень 1 — с нуля). */
 export const LEVELS = [0, 50, 150, 300, 500, 800, 1200, 1700, 2300, 3000] as const;
 
-const DAILIES: { id: DailyId; n: number; of: (s: MatchStats) => number }[] = [
-  { id: 'win', n: 1, of: (s) => (s.win ? 1 : 0) },
-  { id: 'kill', n: 15, of: (s) => s.killed },
-  { id: 'harv', n: 3000, of: (s) => s.harv },
-  { id: 'build', n: 6, of: (s) => s.built },
-  { id: 'play', n: 2, of: () => 1 },
-];
+/** Чем меряется задание дня (какое оно сегодня — ядро, dailyPick: его же знает бот). */
+const DAILY_OF: Record<DailyId, (s: MatchStats) => number> = {
+  win: (s) => (s.win ? 1 : 0),
+  kill: (s) => s.killed,
+  harv: (s) => s.harv,
+  build: (s) => s.built,
+  play: () => 1,
+};
 
 const fresh = (): Progress => ({ glory: 0, matches: 0, wins: 0, day: '', dp: 0, dd: false, goals: 0, ladder: 0 });
 
@@ -86,10 +88,9 @@ export function today(now = new Date()): string {
 }
 
 /** Задание дня: по дате, у всех одно и то же. */
-export function dailyOf(day: string): (typeof DAILIES)[number] {
-  let h = 0;
-  for (const c of day) h = (h * 31 + c.charCodeAt(0)) | 0;
-  return DAILIES[Math.abs(h) % DAILIES.length];
+export function dailyOf(day: string): { id: DailyId; n: number; of: (s: MatchStats) => number } {
+  const t = dailyPick(day);
+  return { ...t, of: DAILY_OF[t.id] };
 }
 
 export function levelOf(glory: number): { n: number; from: number; to: number } {

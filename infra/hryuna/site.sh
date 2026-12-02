@@ -67,6 +67,8 @@ TimeoutStopSec=10
 MemoryMax=256M
 NoNewPrivileges=true
 ProtectSystem=strict
+# подписки на напоминания бота (reminders.json) — /var/lib/hryuna, общая у синего и зелёного
+StateDirectory=hryuna
 ProtectHome=true
 PrivateTmp=true
 

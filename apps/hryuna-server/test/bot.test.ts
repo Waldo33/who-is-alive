@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
-import { HryBot, botFromEnv, botLang } from '../src/bot';
+import { HryBot, botFromEnv, botLang, cardNick } from '../src/bot';
+import { Rooms } from '../src/room';
+import type { CardState } from '../src/room';
+import { Subs } from '../src/subs';
 import { BOT_TEXT } from '../src/bot-text';
 import { makeServer } from '../src/server';
 
@@ -159,5 +165,124 @@ describe('бот Хрюны: inline', () => {
     // /start g_МЕТКА (карточка открыта без главного Mini App) — кнопка в общую комнату
     await bot.onUpdate(msg('/start g_abcDEF123456'));
     expect(JSON.stringify(tg.calls.at(-1)!.body.reply_markup)).toContain('g=abcDEF123456');
+  });
+});
+
+describe('бот Хрюны: живая карточка и напоминания', () => {
+  it('имя в карточке — без ссылок, @ и разметки', () => {
+    expect(cardNick('<b>Вася</b>')).toBe('bВасяb');
+    expect(cardNick('@spam t.me/x')).toBe('spam t.mex');
+    expect(cardNick('<>&')).toBe('?');
+  });
+
+  it('карточку отправили — бот правит её по комнате: состав, бой, итог; без отправки — молчит', async () => {
+    const tg = fakeTg();
+    const bot = new HryBot({ token: TOKEN, site: 'https://dunesty.example', fetch: tg.f, log: () => undefined, cardDelay: 5 });
+    bot.username = 'DunestyBot';
+    const wait = () => new Promise((r) => setTimeout(r, 30));
+    // не отправленная карточка: ничего не правим
+    bot.roomCard({ tag: 'abcDEF123456', code: 'ABCD', playing: false, nicks: ['Вася'] });
+    await wait();
+    expect(tg.calls.filter((c) => c.method === 'editMessageText')).toHaveLength(0);
+    await bot.onUpdate({ update_id: 3, chosen_inline_result: { result_id: 'lobby-abcDEF123456', inline_message_id: 'IM1', from: { id: 1, language_code: 'ru' } } });
+    // два входа подряд — одна правка
+    bot.roomCard({ tag: 'abcDEF123456', code: 'ABCD', playing: false, nicks: ['Вася'] });
+    bot.roomCard({ tag: 'abcDEF123456', code: 'ABCD', playing: false, nicks: ['Вася', '@Петя'] });
+    await wait();
+    let edits = tg.calls.filter((c) => c.method === 'editMessageText');
+    expect(edits).toHaveLength(1);
+    expect(edits[0].body.inline_message_id).toBe('IM1');
+    expect(edits[0].body.text).toContain('(2/4): Вася, Петя');
+    expect(JSON.stringify(edits[0].body.reply_markup)).toContain('startapp=g_abcDEF123456');
+    bot.roomCard({ tag: 'abcDEF123456', code: 'ABCD', playing: true, nicks: ['Вася', 'Петя'] });
+    await wait();
+    bot.roomCard({ tag: 'abcDEF123456', code: 'ABCD', playing: false, nicks: ['Вася'], winner: { nick: 'Петя', clan: 0, bot: false } });
+    await wait();
+    // то же состояние ещё раз — без правки
+    bot.roomCard({ tag: 'abcDEF123456', code: 'ABCD', playing: false, nicks: ['Вася'], winner: { nick: 'Петя', clan: 0, bot: false } });
+    await wait();
+    edits = tg.calls.filter((c) => c.method === 'editMessageText');
+    expect(edits).toHaveLength(3);
+    expect(edits[1].body.text).toContain('идёт бой');
+    expect(edits[1].body.text).toContain('Вася, Петя, боты');
+    expect(edits[2].body.text).toContain('победил Петя');
+    expect(bot.cardText({ tag: 'x', code: 'ABCD', playing: false, nicks: [], winner: { nick: 'b', clan: 1, bot: true } }, 'en')).toMatch(/\(bot\) won/);
+    expect(bot.cardText({ tag: 'x', code: 'ABCD', playing: false, nicks: [], winner: null }, 'ru')).toContain('вничью');
+  });
+
+  it('комната с меткой сообщает о себе: вход, старт, итог', () => {
+    const rooms = new Rooms(12);
+    const seen: CardState[] = [];
+    rooms.onCard = (c) => seen.push(c);
+    const r = rooms.create()!;
+    r.tag = 'abcDEF123456';
+    const conn = { send: () => undefined, close: () => undefined };
+    r.join(conn, 'Вася', 0);
+    expect(seen.at(-1)).toMatchObject({ tag: 'abcDEF123456', playing: false, nicks: ['Вася'] });
+    expect(r.start(conn)).toBeNull();
+    expect(seen.at(-1)!.playing).toBe(true);
+    // без метки — тишина
+    const n = seen.length;
+    rooms.create()!.join(conn, 'Петя', 1);
+    expect(seen.length).toBe(n);
+  });
+
+  it('напоминание: кнопка и /remind подписывают, /stop отписывает; раз в день в окне, заблокировал — отписан', async () => {
+    let now = Date.parse('2026-12-02T10:00:00Z');
+    const calls: { method: string; body: Record<string, unknown> }[] = [];
+    let blocked = false;
+    const f = (async (url: string, init: { body: string }) => {
+      const method = String(url).split('/').pop()!;
+      const body = JSON.parse(init.body) as Record<string, unknown>;
+      calls.push({ method, body });
+      if (method === 'sendMessage' && blocked && body.chat_id === 7) return new Response(JSON.stringify({ ok: false, description: 'Forbidden: bot was blocked by the user' }));
+      return new Response(JSON.stringify({ ok: true, result: true }));
+    }) as unknown as typeof fetch;
+    const bot = new HryBot({ token: TOKEN, site: 'https://dunesty.example', fetch: f, log: () => undefined, now: () => now, subs: new Subs('') });
+    // в /start — кнопка «Напоминать»
+    await bot.onUpdate(msg('/start', { chat: 7 }));
+    expect(JSON.stringify(calls.at(-1)!.body.reply_markup)).toContain('"callback_data":"remind"');
+    await bot.onUpdate({ update_id: 5, callback_query: { id: 'cb', from: { id: 7, language_code: 'ru' }, data: 'remind', message: { message_id: 1, chat: { id: 7, type: 'private' } } } });
+    expect(calls.at(-1)!.method).toBe('answerCallbackQuery');
+    expect(bot.subs.has(7)).toBe(true);
+    await bot.onUpdate(msg('/remind', { chat: 8, lang: 'en' }));
+    expect(bot.subs.size).toBe(2);
+    // подписан — кнопки в /start уже нет
+    await bot.onUpdate(msg('/start', { chat: 7 }));
+    expect(JSON.stringify(calls.at(-1)!.body.reply_markup)).not.toContain('callback_data');
+    // в группе /remind не работает
+    await bot.onUpdate(msg('/remind', { chat: -5, type: 'group' }));
+    expect(bot.subs.has(-5)).toBe(false);
+    // до 18:00 МСК — рано; подписались сегодня — сегодня не напоминаем
+    expect(await bot.remindTick()).toBe(0);
+    now = Date.parse('2026-12-02T15:10:00Z');
+    expect(await bot.remindTick()).toBe(0);
+    now = Date.parse('2026-12-03T15:10:00Z');
+    expect(await bot.remindTick()).toBe(2);
+    const sent = calls.filter((c) => c.method === 'sendMessage').slice(-2);
+    expect(String(sent[0].body.text)).toMatch(/задание дня/);
+    expect(String(sent[1].body.text)).toMatch(/daily task/);
+    expect(await bot.remindTick()).toBe(0);
+    // назавтра 7 заблокировал бота — отписан; 8 отписался сам
+    blocked = true;
+    await bot.onUpdate(msg('/stop', { chat: 8 }));
+    now = Date.parse('2026-12-04T16:00:00Z');
+    expect(await bot.remindTick()).toBe(0);
+    expect(bot.subs.size).toBe(0);
+  });
+});
+
+describe('подписки на напоминания', () => {
+  it('файл в папке службы: пишется и читается другим экземпляром; мусор отброшен', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hry-subs-'));
+    const a = new Subs(dir);
+    a.add(1, 'ru', '2026-12-02');
+    a.add(2, 'en', '2026-12-02');
+    const b = new Subs(dir);
+    expect(b.size).toBe(2);
+    expect(b.due('2026-12-03').map(([id]) => id)).toEqual([1, 2]);
+    writeFileSync(join(dir, 'reminders.json'), JSON.stringify({ 3: { lang: 'xx', last: '' }, x: { lang: 'ru', last: '' }, 4: { lang: 'ru', last: '2026' } }));
+    b.load();
+    expect(b.due('2026-12-03').map(([id]) => id)).toEqual([4]);
   });
 });
