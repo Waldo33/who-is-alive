@@ -104,9 +104,9 @@ export const DEFAULT_CONFIG = {
 
   // Прожектор режиссёра: кто не повторил названный жест (не нажал, не тот, опоздал) — над ним
   // круг, в котором ещё несколько человечков. Улика «где-то тут», а не указатель.
-  spotSec: 2.5,
+  spotSec: 3.5,
   spotRadius: 20,
-  spotJitter: 11,
+  spotJitter: 8,
 
   // Звёзды. Раньше все три лежали на поле с первой секунды, и «бегу по звёздам» выигрывал дубль за
   // секунды (у владельца: игра превратилась в «собери 3 звезды», 23.11.2026). Теперь на поле не больше
@@ -210,7 +210,7 @@ export const DEFAULT_CONFIG = {
 
   // очки
   // bounty — «Награда за голову»: столько получает выбивший или угадавший лидера и столько теряет лидер
-  points: { kill: 1, survive: 1, stars: 2, accuse: 1, bounty: 2 },
+  points: { kill: 1, survive: 1, stars: 2, accuse: 1, bounty: 2, clap: 1, revenge: 1 },
 
   // сеть
   hostTickHz: 20,
@@ -226,6 +226,8 @@ export const DEFAULT_CONFIG = {
   // Первый матч новичка (решение владельца 01.12.2026, отзыв из Threads): без условий съёмки, стоп-кадр первых
   // команд матча длиннее (newbiePauseMs, дальше — обычный), ИИ не подаёт «Хлопушку» в дублях 1–2 и дольше
   // не бьёт в первом (newbieAiWarmupSec). Очки до победы и тему первого дубля задаёт сервер (room.ts › start).
+  // С 02.12.2026 (казуальность): ИИ — как на лёгкой, только площадки без изнанки, без «Награды за голову»,
+  // в первом дубле нет «Кто тут актёр?» в конце; 3 дубля по 50 с (room.ts › NEWBIE). Реванш — уже обычный матч.
   newbie: false,
   newbiePauseMs: [2500, 2000] as number[],
   newbieAiWarmupSec: 25,
@@ -243,9 +245,9 @@ export function crowdPauseMs(cfg: GameConfig): number {
   return cfg.kidsMode ? cfg.kidsPauseMs : cfg.crowdPauseMs;
 }
 
-/** Уровень сложности матча для ИИ: 0 — лёгкая (детский режим), 1 — обычная, 2 — жёсткая (жёсткие съёмки). */
+/** Уровень сложности матча для ИИ: 0 — лёгкая (детский режим и первый матч новичка), 1 — обычная, 2 — жёсткая (жёсткие съёмки). */
 export function aiLevel(cfg: GameConfig): 0 | 1 | 2 {
-  return cfg.strictCrowd ? 2 : cfg.kidsMode ? 0 : 1;
+  return cfg.strictCrowd ? 2 : cfg.kidsMode || cfg.newbie ? 0 : 1;
 }
 
 export function revealMs(cfg: GameConfig): number {

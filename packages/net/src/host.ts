@@ -254,6 +254,7 @@ export class HostSession implements ClientSession {
       mod: s.mod,
       tl: s.timeLeft(),
       ppe: s.plannedPlayEnd,
+      ...(s.wrapUp && s.phase === 'play' ? { wr: 1 as const } : {}),
       scores: { ...s.scores },
       played: s.roundAwards.length,
       wt: s.world.time,

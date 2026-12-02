@@ -260,6 +260,82 @@ describe('Напряжение: новые механики', () => {
     for (const pid of ['a', 'c', 'd']) expect(sim.playerRound(pid)!.alive).toBe(true);
   });
 
+  it('«Хлопушка» с отдачей: поймала в луч игрока — вырезанному +1 в итогах дубля', () => {
+    const sim = dayMatch(makeConfig({ roundMods: false, botQuirkPerMin: 0 }), 87);
+    runUntil(sim, () => sim.phase === 'play');
+    const b = sim.playerRound('b')!;
+    b.alive = false;
+    sim.world.get(b.eid)!.alive = false;
+    runUntil(sim, () => sim.ghostCrowdAt() !== null);
+    sim.intent('b', { k: 'clap', kind: 'jump' });
+    sim.tick();
+    runUntil(sim, () => !!sim.world.crowd?.ghost);
+    const c = sim.world.crowd!;
+    sim.intent('a', { k: 'crowd', kind: 'jump' });
+    sim.intent('c', { k: 'crowd', kind: 'jump' });
+    sim.intent('d', { k: 'crowd', kind: 'dance' }); // не угадал — пойман «Хлопушкой»
+    runUntil(sim, () => sim.world.time > c.windowEnd + 900);
+    expect(b.clapCatch).toBe(true);
+    runUntil(sim, () => sim.phase === 'reveal' || sim.phase === 'results', 20 * 400);
+    expect(sim.summary!.points.b.clap).toBe(1);
+  });
+
+  it('«Месть»: выбил того, кто вырезал тебя в прошлом дубле, — +1', () => {
+    const sim = dayMatch(makeConfig({ roundMods: false, accuseSec: 1 }), 88, players.slice(0, 3));
+    const cut = (by: string, victim: string) => {
+      const a = sim.playerRound(by)!;
+      const v = sim.playerRound(victim)!;
+      const ea = sim.world.get(a.eid)!;
+      const ev = sim.world.get(v.eid)!;
+      ev.x = ea.x + 5;
+      ev.y = ea.y;
+      sim.intent(by, { k: 'attack', eid: v.eid });
+      sim.tick();
+      sim.tick();
+      expect(v.alive).toBe(false);
+    };
+    runUntil(sim, () => sim.phase === 'play');
+    cut('a', 'b');
+    runUntil(sim, () => sim.phase === 'results', 20 * 400);
+    expect(sim.summary!.points.b.revenge ?? 0).toBe(0);
+    runUntil(sim, () => sim.phase === 'play', 20 * 400);
+    runUntil(sim, () => !sim.world.isFrozen() && sim.world.time - sim.playStart > 3000);
+    cut('b', 'a');
+    runUntil(sim, () => sim.phase === 'results', 20 * 400);
+    expect(sim.summary!.points.b.revenge).toBe(1);
+  });
+
+  it('«Досъёмка»: людей в кадре не осталось, только ИИ — дубль кончается за 12 с', () => {
+    const sim = dayMatch(makeConfig({ roundMods: false }), 89, players.slice(0, 3));
+    sim.addAgent(new AiPlayer('b', 5));
+    sim.addAgent(new AiPlayer('c', 6));
+    runUntil(sim, () => sim.phase === 'play');
+    runUntil(sim, () => sim.world.time - sim.playStart > 5000);
+    expect(sim.wrapUp).toBe(false);
+    const a = sim.playerRound('a')!;
+    a.alive = false;
+    sim.world.get(a.eid)!.alive = false;
+    sim.tick();
+    expect(sim.wrapUp).toBe(true);
+    const t0 = sim.world.time;
+    expect(sim.plannedPlayEnd - t0).toBeLessThanOrEqual(12_000);
+    runUntil(sim, () => sim.phase !== 'play');
+    // пауза стоп-кадра может чуть отодвинуть конец — но не на минуту
+    expect(sim.world.time - t0).toBeLessThan(20_000);
+  });
+
+  it('«Досъёмка» не включается, пока в кадре есть человек', () => {
+    const sim = dayMatch(makeConfig({ roundMods: false }), 90, players.slice(0, 3));
+    sim.addAgent(new AiPlayer('c', 6));
+    runUntil(sim, () => sim.phase === 'play');
+    const a = sim.playerRound('a')!;
+    a.alive = false;
+    sim.world.get(a.eid)!.alive = false;
+    sim.tick();
+    expect(sim.playerRound('b')!.alive).toBe(true);
+    expect(sim.wrapUp).toBe(false);
+  });
+
   it('«Хлопушка» во время команды толпы встаёт в очередь, а не «не сейчас»; перед сужением — уже нельзя', () => {
     const sim = dayMatch(makeConfig({ roundMods: false }), 85);
     runUntil(sim, () => sim.phase === 'play');
@@ -479,5 +555,31 @@ describe('Первый матч новичка (cfg.newbie)', () => {
     runUntil(sim, () => sim.round >= 2 && sim.phase === 'play', 20 * 400);
     expect(pauses[0]).toBe(makeConfig().crowdPauseMs);
     if (!hasSanity(sim.theme) && !hasSlots(sim.theme)) expect(inner(sim).mod).toBeGreaterThan(0);
+  });
+});
+
+describe('Первый матч новичка: одно новое правило за дубль', () => {
+  const NEWBIE = { newbie: true, scoreToWin: 5, maxRounds: 3, roundSec: 50, leadTheme: 0 };
+  it('площадки без изнанки, без «Награды за голову», в первом дубле нет «Кто тут актёр?», ~4 минуты', () => {
+    for (const seed of [11, 12, 13, 14, 15]) {
+      const sim = new MatchSim(makeConfig(NEWBIE), players, seed, 'a');
+      players.forEach((p, i) => sim.addAgent(new AiPlayer(p.pid, seed * 10 + i)));
+      const phases: string[] = [];
+      const themes: number[] = [];
+      let guard = 0;
+      while (sim.phase !== 'match_end' && guard++ < 20 * 60 * 10) {
+        const prev = sim.phase;
+        sim.tick();
+        if (sim.phase !== prev) phases.push(`${sim.round}:${sim.phase}`);
+        if (sim.phase === 'countdown' && themes[sim.round - 1] === undefined) themes[sim.round - 1] = sim.theme;
+        expect(sim.bountyPid).toBeNull();
+      }
+      expect(sim.phase).toBe('match_end');
+      expect(sim.round).toBeLessThanOrEqual(3);
+      expect(themes[0]).toBe(0);
+      for (const th of themes) expect([0, 1, 2, 3]).toContain(th);
+      expect(phases).not.toContain('1:accuse');
+      expect(sim.now).toBeLessThan(4.5 * 60_000);
+    }
   });
 });

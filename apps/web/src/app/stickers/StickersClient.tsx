@@ -287,6 +287,7 @@ export default function StickersClient() {
     if (m.set === 'starter') return m.now || !st?.items.includes('starter') ? b.earn.starter : b.earn.next;
     if (m.set !== 'play' && !st?.items.includes(m.set)) return fmt(b.earn.buy, { item: t.items[m.set].name });
     if (m.earn === 'theme' && m.theme) return fmt(b.earn.theme, { theme: themeName(lang, m.theme) });
+    if (m.earn === 'shift') return fmt(b.earn.shift, { n: Number(m.id.slice(5)) || 3 });
     return m.earn ? b.earn[m.earn] : b.earn.starter;
   };
   const figHow = (f: MyFig): string => {

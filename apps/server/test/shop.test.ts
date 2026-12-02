@@ -718,6 +718,26 @@ describe('гардероб', () => {
     expect(badgesOf(NO_STATS, w.items, 0).find((b) => b.id === 'snowman')?.have).toBe(true);
   });
 
+  it('«Смена»: стикер за отметку серии — один раз, с сообщением; неизвестная отметка — ничего', async () => {
+    const { bot, calls, store } = makeBot();
+    await bot.shop.shiftReward(77, 3);
+    await bot.shop.shiftReward(77, 3);
+    await bot.shop.shiftReward(77, 5);
+    const u = (await store.shopUser(77))!;
+    expect(u.items.filter((x) => x === 'st:shift3')).toHaveLength(1);
+    expect(u.items.some((x) => x.startsWith('st:shift5'))).toBe(false);
+    expect(calls.filter((c) => c.method === 'sendMessage' && String(c.body.text).includes('Смена'))).toHaveLength(1);
+  });
+
+  it('«План на день»: стикер за первый выполненный план — один раз, с сообщением', async () => {
+    const { bot, calls, store } = makeBot();
+    await bot.shop.planReward(77);
+    await bot.shop.planReward(77);
+    const u = (await store.shopUser(77))!;
+    expect(u.items.filter((x) => x === 'st:planDone')).toHaveLength(1);
+    expect(calls.filter((c) => c.method === 'sendMessage' && String(c.body.text).includes('План'))).toHaveLength(1);
+  });
+
   it('список кнопки shop-gift — весь каталог гардероба', async () => {
     const yml = await readFile(join(import.meta.dirname, '..', '..', '..', '.github', 'workflows', 'shop-gift.yml'), 'utf8');
     const ids = [...yml.matchAll(/^ {10}- '([A-Za-z]+) — /gm)].map((m) => m[1]);

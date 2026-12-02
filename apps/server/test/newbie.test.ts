@@ -25,8 +25,8 @@ function startCfg(newbie: boolean) {
 }
 
 describe('первый матч новичка', () => {
-  it('комната новичка: newbie, до 5 очков, первым дублем — Парк', () => {
-    expect(startCfg(true)).toMatchObject({ newbie: true, scoreToWin: 5, leadTheme: 0 });
+  it('комната новичка: newbie, до 5 очков, 3 дубля по 50 с, первым дублем — Парк', () => {
+    expect(startCfg(true)).toMatchObject({ newbie: true, scoreToWin: 5, maxRounds: 3, roundSec: 50, leadTheme: 0 });
   });
   it('обычная комната — обычные правила', () => {
     const cfg = startCfg(false);

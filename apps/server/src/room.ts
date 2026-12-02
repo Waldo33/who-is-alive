@@ -9,8 +9,11 @@ import { deathClipJob } from './death-clip';
 // только тип: код монтажа живёт в отдельном процессе (film-worker.ts) и в основную сборку не попадает
 import type { FilmTake } from '../../web/src/game/film';
 
-/** Первый матч новичка — до стольких очков (~3 минуты вместо ~5). */
-const NEWBIE_SCORE = 5;
+/**
+ * Первый матч новичка: до 5 очков, не больше трёх дублей по 50 с, Парк первым — ~4 минуты вместо ~6–7
+ * (казуальность, 02.12.2026: первый матч новичка в Playwright шёл больше 7 минут).
+ */
+const NEWBIE = { newbie: true, scoreToWin: 5, maxRounds: 3, roundSec: 50, leadTheme: 0 } as const;
 
 /** Сезонная тема первого дубля — по московской дате (игроки в основном из России). */
 function seasonLeadThemeNow(now = Date.now()): number {
@@ -717,7 +720,7 @@ export class Room {
       leadTheme: seasonLeadThemeNow(),
     };
     // первый матч режиссёра-новичка (только первый матч комнаты): мягкие правила, до 5 очков, Парк первым
-    if (this.settings.newbie && !this.played) Object.assign(cfg, { newbie: true, scoreToWin: NEWBIE_SCORE, leadTheme: 0 });
+    if (this.settings.newbie && !this.played) Object.assign(cfg, NEWBIE, { roundSec: Math.min(NEWBIE.roundSec, cfg.roundSec ?? NEWBIE.roundSec), maxRounds: Math.min(NEWBIE.maxRounds, cfg.maxRounds ?? NEWBIE.maxRounds) });
     const seed = Math.floor(Math.random() * 2 ** 31);
     this.runner?.stop();
     this.status = 'playing';
@@ -850,6 +853,11 @@ export class Room {
       return;
     }
     if (msg?.t === 'i' && msg.i?.k === 'rematch' && userId === this.directorId && r.host.phase === 'match_end') {
+      // после мягкого первого матча новичка «Ещё дубль» — новый матч с обычными правилами (не реванш с теми же)
+      if (r.host.sim.cfg.newbie) {
+        this.start(userId);
+        return;
+      }
       const now = this.onlineMembers().map((x) => x.userId);
       const before = r.players.filter((p) => !p.ai).map((p) => p.pid);
       const same = now.length === before.length && now.every((p) => before.includes(p));

@@ -622,5 +622,46 @@ export const PLAY_ART: Art[] = [
       cap(g, 'premiere', lang, 84, PAL.yellow);
     },
   },
+  // «Смена» (game-core/shift.ts): отметки серии дней — 3, 7, 14, 30. Актёр машет, хлопушка щёлкает, звёзд — по отметке
+  ...([['shift3', 1], ['shift7', 2], ['shift14', 3], ['shift30', 4]] as const).map(
+    ([id, n]): Art => ({
+      id,
+      draw(g, t, lang) {
+        const fr = [F.WAVE, F.WAVE + 1, F.WAVE + 2, F.WAVE + 1][Math.floor(t / 2) % 4];
+        put(g, actorFrame(fr), 4, 20, 3);
+        const ang = t % 10 < 5 ? 0.35 : t % 10 === 5 ? 0.15 : 0;
+        // хлопушка в натуральную величину справа сверху, под ней — звёзды отметки
+        put(g, clapper(ang), 44, 4 + (t % 10 === 6 ? 1 : 0), 1);
+        for (let k = 0; k < n; k++) {
+          const x = 54 + k * 9;
+          const y = 56 + (k % 2) * 5 + (Math.floor((t + k * 3) / 3) % 2 ? -1 : 0);
+          star(g, x, y, (t + k) % 6 === 0 ? PAL.white : PAL.yellow);
+        }
+        cap(g, id, lang, 76, PAL.yellow);
+      },
+    }),
+  ),
+  // «План на день» выполнен впервые: актёр машет, на листке плана по очереди загораются три галочки
+  {
+    id: 'planDone',
+    draw(g, t, lang) {
+      const fr = [F.WAVE, F.WAVE + 1, F.WAVE + 2, F.WAVE + 1][Math.floor(t / 2) % 4];
+      put(g, actorFrame(fr), 4, 20, 3);
+      // листок плана 30×40: бумага, рамка, три строки
+      R(g, 54, 14, 32, 42, PAL.ink);
+      R(g, 55, 15, 30, 40, PAL.white);
+      R(g, 66, 12, 8, 4, PAL.slate);
+      const on = Math.min(3, Math.floor(t / 4));
+      for (let k = 0; k < 3; k++) {
+        const y = 22 + k * 11;
+        R(g, 69, y + 3, 13, 2, PAL.mist);
+        R(g, 58, y, 8, 8, PAL.slate);
+        R(g, 59, y + 1, 6, 6, PAL.white);
+        if (k < on) for (const [x, yy] of [[59, y + 3], [60, y + 4], [61, y + 5], [62, y + 4], [63, y + 3], [64, y + 2], [65, y + 1]] as const) R(g, x, yy, 2, 2, PAL.green);
+      }
+      if (on === 3 && t % 4 < 2) for (const [x, y] of [[50, 10], [88, 18], [86, 52]] as const) star(g, x, y, t % 4 === 0 ? PAL.white : PAL.yellow);
+      cap(g, 'planDone', lang, 76, PAL.yellow);
+    },
+  },
 ];
 

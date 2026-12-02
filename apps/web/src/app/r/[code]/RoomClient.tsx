@@ -30,6 +30,7 @@ import { serverClipFile } from '@/lib/clips';
 import type { RemoteSession } from '@kto/net';
 import { LOBBY_WAIT_MS } from '@kto/net';
 import { MatchHaul } from '@/ui/MatchHaul';
+import { ShiftStrip } from '@/ui/ShiftStrip';
 import type { Audio as GameAudio, RoundMusic } from '@/game/audio';
 import type { RunningGame } from '@/game/boot';
 import type { RoomSettings, RoomState } from '@/net/room';
@@ -123,7 +124,8 @@ export default function RoomClient({ code, bot = false }: { code: string; bot?: 
   useEffect(() => {
     if (!inLobby || autoTut.current) return;
     autoTut.current = true;
-    if (!tutorialDone()) setTutOpen(true);
+    // «Играть» новичка с главной — сразу в дубль (Lobby › quickGo): обучение поверх лобби не открываем
+    if (!tutorialDone() && !quickGoPending(code)) setTutOpen(true);
   }, [inLobby]);
   // в лобби — музыка меню; в игре музыкой управляет сцена
   useEffect(() => {
@@ -169,7 +171,9 @@ export default function RoomClient({ code, bot = false }: { code: string; bot?: 
   }, []);
   // «Назад» и «Выйти в меню» сразу освобождают место в комнате
   const goHome = () => {
-    track(inGame ? 'match_exit' : 'room_leave');
+    // где бросают матч: фаза, дубль, в кадре или уже вырезан, первый ли это матч новичка
+    const ses = inGame ? roomRef.current?.session : null;
+    track(inGame ? 'match_exit' : 'room_leave', ses ? { phase: ses.phase, round: ses.round, alive: !!ses.me()?.alive, ...(ses.cfg.newbie ? { newbie: true } : {}) } : undefined);
     void roomRef.current?.quit();
     router.push('/');
   };
@@ -252,6 +256,8 @@ function GameView({
   const exitRef = useRef(onExit);
   exitRef.current = onExit;
   const ref = useRef<HTMLDivElement>(null);
+  /** Сколько раз показаны итоги матча: плашка «Смена» — заново на каждый матч. */
+  const [ends, setEnds] = useState(0);
   useEffect(() => {
     let running: RunningGame | null = null;
     let cancelled = false;
@@ -277,7 +283,12 @@ function GameView({
         // «Ещё дубль» у режиссёра: вошли новые игроки (досмотрели как зрители) — новый матч с ними
         onRematch: () => room.rematchWithNewcomers(),
         // после триумфа — «Снято за матч» поверх итогов: прогресс заданий и «Забрать»
-        onMatchEndShown: spectator ? undefined : () => room.afterTriumph(),
+        onMatchEndShown: spectator
+          ? undefined
+          : () => {
+              setEnds((n) => n + 1);
+              room.afterTriumph();
+            },
         onSave: (file: File) => download(file),
         // клип выбывшего монтирует игровой сервер (Rust); не умеет или занят — пишет телефон
         deathClip: spectator
@@ -312,7 +323,12 @@ function GameView({
       running?.destroy();
     };
   }, [room, lang, audio, spectator]);
-  return <div ref={ref} className="game-stage" aria-label={t.meta.title} />;
+  return (
+    <>
+      <div ref={ref} className="game-stage" aria-label={t.meta.title} />
+      {ends > 0 && !spectator && <ShiftStrip key={ends} t={t} lang={lang} newbie={!!room.session?.cfg.newbie} />}
+    </>
+  );
 }
 
 function ErrorScreen({ t, errorKey }: { t: Dict; errorKey: string }) {
@@ -461,6 +477,16 @@ export function Lobby({
   const orchFlag = useMemo(() => featureOn('orchestra'), []);
   const [bigQr, setBigQr] = useState(false);
   const st = state.settings;
+  // «Играть» с главной у новичка (HomeClient › create): один тап — и сразу дубль с ИИ-актёрами, без лобби,
+  // обучения и вопроса «позвать друзей?» (казуальность, 02.12.2026). Друзей позовёт «С друзьями» после матча
+  const quickGone = useRef(false);
+  useEffect(() => {
+    if (quickGone.current || !canStart || !alone || !st.aiFill || !quickGoPending(state.code)) return;
+    quickGone.current = true;
+    quickGoClear();
+    track('quick_go', { members: state.members.length });
+    start();
+  }, [canStart, alone, st.aiFill, state.code]);
   const summary = [
     fmt(t.lobby.sec, { n: st.roundSec }),
     tp(lang, t.lobby.roundsN, st.maxRounds),
@@ -789,6 +815,23 @@ function Settings({ t, settings, onChange, orchestra = false }: { t: Dict; setti
       )}
     </section>
   );
+}
+
+/** Комната создана «Играть» новичка и ждёт автостарта (sessionStorage, ставит HomeClient). */
+function quickGoPending(code: string): boolean {
+  try {
+    return sessionStorage.getItem('kto:go') === code;
+  } catch {
+    return false;
+  }
+}
+
+function quickGoClear(): void {
+  try {
+    sessionStorage.removeItem('kto:go');
+  } catch {
+    /* приватный режим */
+  }
 }
 
 /** Напоминание «награды — с друзьями» перед матчем одного с ИИ-актёрами: первые 3 раза на устройстве. */

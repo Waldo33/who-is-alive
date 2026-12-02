@@ -358,6 +358,10 @@ export class GameScene extends Phaser.Scene {
   private crowdText!: Phaser.GameObjects.BitmapText;
   private toast!: Phaser.GameObjects.BitmapText;
   private toastUntil = 0;
+  /** Итоги дубля, по которым уже показали очки за кадром и «Месть». */
+  private bonusFor: object | null = null;
+  /** «Досъёмка» уже объявлена в этом дубле. */
+  private wasWrap = false;
   private acc = 0;
   private hitStop = 0;
   private replay: World | null = null;
@@ -384,6 +388,11 @@ export class GameScene extends Phaser.Scene {
   private crowdChoice: CrowdKind | null = null;
   /** Своё нажатие на последнюю команду: опоздал ли (после стоп-кадра — сервер высветит, match.ts › judgeTick). */
   private crowdPress: { warnAt: number; late: boolean } | null = null;
+  /** Команда толпы, которую ещё не посчитали для аналитики (round_end › crowd*): итог — на следующей или в конце дубля. */
+  private crowdSeen: { warnAt: number; kind: string; vote: boolean; alive: boolean } | null = null;
+  private crowdTally = { n: 0, ok: 0, late: 0, wrong: 0, miss: 0 };
+  /** Дублей матча, где у игрока больше всех очков (аналитика match_end). */
+  private bestTakes = 0;
   private tut: Tutorial | null = null;
   private coachG!: Phaser.GameObjects.Graphics;
   private focusG!: Phaser.GameObjects.Graphics;
@@ -1243,7 +1252,8 @@ export class GameScene extends Phaser.Scene {
         if (ev.eid === myEid) this.myStarsTaken = Math.min(3, this.myStarsTaken + 1);
         this.audio.play('starTake', ev.eid === myEid ? this.myStarsTaken : 0);
         if (ev.eid === myEid) haptic('success');
-        if (ev.eid !== myEid && this.sim.phase === 'play' && !hasSanity(this.sim.theme)) this.tip('star');
+        // новичку «звезду взял кто-то» — только после «актёр — кто не как все»: сначала роль, ходьба и стоп-кадр
+        if (ev.eid !== myEid && this.sim.phase === 'play' && !hasSanity(this.sim.theme) && !(this.newbie && !this.tipSeen('hunt'))) this.tip('star');
         if (themePack(this.sim.theme).starSiren && this.sim.phase === 'play') {
           this.audio.play('siren');
           this.siren = performance.now();
@@ -1290,6 +1300,8 @@ export class GameScene extends Phaser.Scene {
           this.musicResumeAt = ev.resumeAt + 600;
           break;
         }
+        this.settleCrowd();
+        if (!ev.ghost) this.crowdSeen = { warnAt: ev.at, kind: ev.kind, vote: !!ev.vote, alive: !!this.me()?.alive };
         if (ev.vote) this.tip('vote');
         else if (this.newbie) this.tip('crowd');
         this.audio.cutMusic();
@@ -1301,7 +1313,8 @@ export class GameScene extends Phaser.Scene {
         break;
       case 'zone':
         this.audio.play('hedge');
-        this.showToast(this.t.game.hedge, 1800);
+        // «Досъёмка» сужает кадр сразу — подпись про неё, а не про сужение
+        this.showToast(this.sim.wrapUp ? this.t.game.wrapUp : this.t.game.hedge, this.sim.wrapUp ? 3000 : 1800);
         break;
       case 'boss':
         this.onBossEvent(ev, myEid);
@@ -1344,9 +1357,34 @@ export class GameScene extends Phaser.Scene {
   }
 
   /** Итог дубля для аналитики: что было со мной и откуда очки. */
+  /**
+   * Итог прошлой команды толпы для аналитики: успел ли новичок понять стоп-кадр (вовремя тот жест / опоздал /
+   * не тот / не нажал). Считаем только пока игрок в кадре и только названные жесты.
+   */
+  private settleCrowd(): void {
+    const c = this.crowdSeen;
+    this.crowdSeen = null;
+    if (!c || !c.alive || c.vote) return;
+    const press = this.crowdPress?.warnAt === c.warnAt ? this.crowdPress : null;
+    const t = this.crowdTally;
+    t.n++;
+    if (!press) t.miss++;
+    else if (this.crowdChoice !== c.kind) t.wrong++;
+    else if (press.late) t.late++;
+    else t.ok++;
+  }
+
   private trackRound(): void {
     const s = this.sim.summary;
     if (!s) return;
+    this.settleCrowd();
+    {
+      const totals = Object.values(s.points).map((x) => x.total);
+      const mine = s.points[this.sim.selfPid]?.total ?? 0;
+      if (mine > 0 && mine >= Math.max(...totals)) this.bestTakes++;
+    }
+    const ct = this.crowdTally;
+    this.crowdTally = { n: 0, ok: 0, late: 0, wrong: 0, miss: 0 };
     const self = this.sim.selfPid;
     const me = s.reveal.find((r) => r.pid === self);
     const pts = s.points[self];
@@ -1366,8 +1404,20 @@ export class GameScene extends Phaser.Scene {
       survive: pts?.survive ?? 0,
       stars: pts?.stars ?? 0,
       accuse: pts?.accuse ?? 0,
+      // очки за кадром и «Месть» (казуальность, 02.12.2026); в луче — сколько раз за дубль
+      ...(pts?.clap ? { clap: pts.clap } : {}),
+      ...(pts?.revenge ? { revenge: pts.revenge } : {}),
+      ...(s.slips?.[self] ? { slips: s.slips[self] } : {}),
       stolen: pts?.stolen ?? 0,
       awards: s.awards.length,
+      // команды толпы в этом дубле (пока игрок в кадре): сколько было, вовремя, опоздал, не тот жест, не нажал
+      crowdN: ct.n,
+      crowdOk: ct.ok,
+      crowdLate: ct.late,
+      crowdWrong: ct.wrong,
+      crowdMiss: ct.miss,
+      // первый матч новичка (GameConfig.newbie) — отдельная воронка
+      ...(this.cfg.newbie ? { newbie: true } : {}),
     });
   }
 
@@ -1388,6 +1438,7 @@ export class GameScene extends Phaser.Scene {
 
   private onNotice(n: Notice): void {
     if (n.t === 'round_start') {
+      if (n.round <= 1) this.bestTakes = 0;
       this.clearDeath();
       this.clearGore();
       this.audio.setTwist(false);
@@ -1403,7 +1454,7 @@ export class GameScene extends Phaser.Scene {
         // реванш: новый матч — новые дубли для фильма и карточка
         this.takes = [];
         this.cardFile = null;
-        this.track('match_start', { players: this.sim.players.length, ai: this.sim.players.filter((p) => p.ai).length, level: this.cfg.strictCrowd ? 'hard' : this.cfg.kidsMode ? 'easy' : 'normal', kids: this.cfg.kidsMode, strict: this.cfg.strictCrowd, rounds: this.cfg.maxRounds, roundSec: this.cfg.roundSec });
+        this.track('match_start', { players: this.sim.players.length, ai: this.sim.players.filter((p) => p.ai).length, level: this.cfg.strictCrowd ? 'hard' : this.cfg.kidsMode ? 'easy' : 'normal', kids: this.cfg.kidsMode, strict: this.cfg.strictCrowd, rounds: this.cfg.maxRounds, roundSec: this.cfg.roundSec, ...(this.cfg.newbie ? { newbie: true } : {}) });
       }
     } else if (n.t === 'phase') {
       setErrorScene({ phase: n.phase });
@@ -1423,9 +1474,12 @@ export class GameScene extends Phaser.Scene {
         const hint = roundMod(this.sim.mod) === 'none' ? this.themeText()?.hint : undefined;
         if (hint) this.time.delayedCall(3500, () => this.sim.phase === 'play' && this.showToast(hint, 2400));
         // новичок без «Пробного дубля»: как ходить — сразу, как искать живого — когда осмотрелся
+        // порядок подсказок (казуальность, 02.12.2026): ты массовка → ходи → стоп-кадр → актёр не как все → звёзды
         if (this.newbie && !this.init0.spectator) {
-          this.time.delayedCall(1200, () => this.sim.phase === 'play' && !this.sim.world.isFrozen() && this.tip('move'));
-          this.huntTipAt = performance.now() + 14000 / (this.init0.timeScale ?? 1);
+          const ts = this.init0.timeScale ?? 1;
+          this.time.delayedCall(700, () => this.sim.phase === 'play' && !this.sim.world.isFrozen() && this.tip('role'));
+          this.time.delayedCall(4900, () => this.sim.phase === 'play' && !this.sim.world.isFrozen() && this.tip('move'));
+          this.huntTipAt = performance.now() + 18000 / ts;
         }
       }
       if (n.phase === 'accuse') this.audio.play('tick');
@@ -1476,6 +1530,9 @@ export class GameScene extends Phaser.Scene {
             top: scores[0] ?? 0,
             margin: (scores[0] ?? 0) - (scores[1] ?? 0),
             kills: this.sim.myMatchKills,
+            // дублей, где был лучшим по очкам (похвала новичку: выиграл ли хоть один)
+            bestTakes: this.bestTakes,
+            ...(this.cfg.newbie ? { newbie: true } : {}),
           });
         }
       }
@@ -3058,6 +3115,13 @@ export class GameScene extends Phaser.Scene {
       if (l1.text !== a) l1.setText(a);
       if (l2.text !== b) l2.setText(b);
     }
+    // «Досъёмка»: людей в кадре не осталось — дубль доснимается коротко (match.ts › WRAP_MS)
+    const wrap = phase === 'play' && !!this.sim.wrapUp;
+    if (wrap && !this.wasWrap) {
+      this.showToast(this.t.game.wrapUp, 3000);
+      this.track('wrap_up', { round: this.sim.round });
+    }
+    this.wasWrap = wrap;
     this.renderProps();
     this.renderSlotFx(phase === 'reveal' && this.replay ? this.replay : this.sim.world, phase === 'reveal' ? 1 : alpha);
     this.slotScreen?.update(this.sim);
@@ -4125,7 +4189,22 @@ export class GameScene extends Phaser.Scene {
     return !this.tut && !tutorialDone();
   }
 
-  private tip(key: 'vote' | 'spot' | 'star' | 'move' | 'crowd' | 'hunt'): void {
+  /** Этот дубль — последний в матче (лимит дублей или очков): на итогах — «Итоги матча», а не «Дубль N+1». */
+  private lastTake(): boolean {
+    const top = Math.max(0, ...Object.values(this.sim.scores));
+    return this.sim.round >= this.cfg.maxRounds || top >= this.cfg.scoreToWin;
+  }
+
+  /** Подсказку уже показывали на этом устройстве. */
+  private tipSeen(key: string): boolean {
+    try {
+      return (JSON.parse(localStorage.getItem('kto:tips') ?? '[]') as string[]).includes(key);
+    } catch {
+      return false;
+    }
+  }
+
+  private tip(key: 'vote' | 'spot' | 'star' | 'move' | 'crowd' | 'hunt' | 'role'): void {
     if (this.tut) return;
     let seen: string[] = [];
     try {
@@ -4255,7 +4334,8 @@ export class GameScene extends Phaser.Scene {
         // условие съёмки двумя строками; «где ты» показывают круги вокруг своего персонажа
         const mod = roundMod(sim.mod);
         // «Награда за голову»: имя лидера матча знают все (какой он человечек — нет)
-        const lead = bountyLeader(sim.scores);
+        // в первом матче новичка награды нет (match.ts › startRound)
+        const lead = sim.cfg.newbie ? null : bountyLeader(sim.scores);
         const leadInfo = lead ? sim.info(lead) : undefined;
         const by = AY + 126 + (mod !== 'none' ? 38 : 14);
         this.ovPlate(AY + 122, (mod !== 'none' ? 42 : 18) + (leadInfo ? 24 : 0));
@@ -4304,6 +4384,12 @@ export class GameScene extends Phaser.Scene {
           if (!info) return;
           this.ovDyn['name' + i] = this.txt(0, 0, info.name, COLOR_FONT[info.color]).setVisible(false);
           this.ov(this.ovDyn['name' + i], 2100);
+          // чем актёр выдал себя: сколько раз был в луче прожектора — учимся, на что смотреть
+          const n = s.slips?.[r.pid] ?? 0;
+          if (n > 0) {
+            this.ovDyn['tell' + i] = this.txt(0, 0, fmt(this.t.game.slipTell, { n }), 'mist').setVisible(false);
+            this.ov(this.ovDyn['tell' + i], 2100);
+          }
         });
         break;
       }
@@ -4361,11 +4447,11 @@ export class GameScene extends Phaser.Scene {
     if (!this.init0.spectator) {
       const share: RowButton = { id: 'share', kind: 'secondary', icon: 'share', onTap: () => this.share(), release: true };
       this.addRow(AY + 214, this.amHost()
-        ? [share, { id: 'next', kind: 'primary', flex: true, label: night ? this.t.game.toFinal : fmt(this.t.game.next, { n }), fill, onTap: () => {
+        ? [share, { id: 'next', kind: 'primary', flex: true, label: night ? this.t.game.toFinal : this.lastTake() ? this.t.game.toEnd : fmt(this.t.game.next, { n }), fill, onTap: () => {
           this.track('next_tap', { round: sim.round });
           sim.intent({ k: 'next' });
         } }]
-        : [share, { id: 'next', kind: 'plate', flex: true, label: night ? fmt(this.t.game.toFinalIn, { s: Math.ceil(sim.timeLeft() / 1000) }) : fmt(this.t.game.nextTake, { n, s: Math.ceil(sim.timeLeft() / 1000) }) }]);
+        : [share, { id: 'next', kind: 'plate', flex: true, label: night ? fmt(this.t.game.toFinalIn, { s: Math.ceil(sim.timeLeft() / 1000) }) : this.lastTake() ? fmt(this.t.game.toEndIn, { s: Math.ceil(sim.timeLeft() / 1000) }) : fmt(this.t.game.nextTake, { n, s: Math.ceil(sim.timeLeft() / 1000) }) }]);
     }
   }
 
@@ -4564,24 +4650,37 @@ export class GameScene extends Phaser.Scene {
       if (inReplay) this.ovDyn.title?.setText(this.t.game.revealReplay);
       if (final) {
         this.ovDyn.title?.setText(this.t.game.revealFinal);
+        // очки за кадром и «Месть» — один раз за дубль, подписью внизу поля
+        if (this.bonusFor !== s) {
+          this.bonusFor = s;
+          const my = s.points[this.sim.selfPid];
+          const b = my?.clap && my?.revenge ? this.t.game.bothBonus : my?.clap ? this.t.game.clapCatch : my?.revenge ? this.t.game.revenge : '';
+          if (b) this.showToast(b, 3500);
+        }
         // имена над живыми; если подписи налезают друг на друга — верхнюю поднимаем
-        const placed: { x: number; y: number; w: number }[] = [];
+        const placed: { x: number; y: number; w: number; h: number }[] = [];
         const order = s.reveal.map((r, i) => ({ r, i })).sort((a, b) => b.r.y - a.r.y);
         for (const { r, i } of order) {
           const t = this.ovDyn['name' + i];
           if (!t) continue;
+          const tell = this.ovDyn['tell' + i];
           t.setVisible(r.alive);
+          tell?.setVisible(r.alive);
           if (!r.alive) continue;
-          const x = Math.round(Math.min(178 - t.width, Math.max(2, r.x - t.width / 2)));
+          // под именем — «в луче ×N» (между именем и головой как раз строка)
+          const w = Math.max(t.width, tell?.width ?? 0);
+          const x = Math.round(Math.min(178 - w, Math.max(2, r.x - w / 2)));
           let y = AY + r.y - CH_H - 16;
+          const h = tell ? 18 : 10;
           for (let k = 0; k < 4; k++) {
-            const hit = placed.find((q) => x < q.x + q.w && q.x < x + t.width && Math.abs(q.y - y) < 10);
+            const hit = placed.find((q) => x < q.x + q.w && q.x < x + w && y < q.y + q.h && q.y < y + h);
             if (!hit) break;
-            y = hit.y - 10;
+            y = hit.y - h;
           }
           y = Math.max(AY + 18, y);
-          placed.push({ x, y, w: t.width });
-          t.setPosition(x, y);
+          placed.push({ x, y, w, h });
+          t.setPosition(Math.round(x + (w - t.width) / 2), y);
+          tell?.setPosition(Math.round(x + (w - tell.width) / 2), y + 8);
         }
         const mine = s.accusations.find((a) => a.pid === this.sim.selfPid);
         const meR = s.reveal.find((r) => r.pid === this.sim.selfPid);
@@ -4607,7 +4706,7 @@ export class GameScene extends Phaser.Scene {
     const pt = plate && this.btnObjs.get('next')?.text;
     if (pt) {
       const sec = Math.max(0, Math.ceil(sim.timeLeft() / 1000));
-      const s = hasSanity(sim.theme) ? fmt(this.t.game.toFinalIn, { s: sec }) : fmt(this.t.game.nextTake, { n: sim.round + 1, s: sec });
+      const s = hasSanity(sim.theme) ? fmt(this.t.game.toFinalIn, { s: sec }) : this.lastTake() ? fmt(this.t.game.toEndIn, { s: sec }) : fmt(this.t.game.nextTake, { n: sim.round + 1, s: sec });
       if (pt.text !== s) {
         pt.setText(s);
         pt.x = Math.round(plate.x + (plate.w - pt.width) / 2);

@@ -1,0 +1,102 @@
+# Отчёт воронки новичка (казуальность, docs/casual.md): только агрегаты из analytics_events — числа по дням,
+# без устройств, имён и id. Лог публичный: весь вывод идёт через infra/redact.py, строки о конкретных игроках сюда не печатать.
+# Запуск — кнопкой: Actions → funnel-report → Run workflow (дней — сколько дней когорты, по умолчанию 14).
+name: funnel-report
+
+on:
+  workflow_dispatch:
+    inputs:
+      days:
+        description: 'Сколько дней когорты новичков (1–60)'
+        required: false
+        default: '14'
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    # секреты прода — только в окружении production, а оно пускает только ветку main (docs/security.md)
+    environment: production
+    timeout-minutes: 10
+    env:
+      TWC_TOKEN: ${{ secrets.TWC_TOKEN }}
+      SSH_OPTS: -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=20 -o LogLevel=ERROR
+      FIND_ONLY: '1'
+      TG_REACH: '0'
+    defaults:
+      run:
+        shell: bash infra/redacted.sh {0}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: python3 -m venv /tmp/py && /tmp/py/bin/pip install -q cryptography
+      - id: game
+        env: { SERVER_NAME: massovka-eu }
+        run: /tmp/py/bin/python infra/game/provision.py
+      - name: Воронка и возвраты (только чтение)
+        env:
+          GAME: ${{ steps.game.outputs.ip }}
+          DAYS_IN: ${{ inputs.days }}
+        run: |
+          # число дней — только цифры: в SQL попадает как литерал
+          DAYS=$(printf '%s' "${DAYS_IN:-14}" | tr -cd '0-9' | cut -c1-2); DAYS=${DAYS:-14}
+          [ "$DAYS" -ge 1 ] && [ "$DAYS" -le 60 ] || DAYS=14
+          ssh $SSH_OPTS root@$GAME "sudo -u postgres psql massovka -P pager=off -v ON_ERROR_STOP=0" <<SQL
+          \echo '── Новые устройства по дням: главная → «Играть» → дубль → конец матча → вернулись (D1, D7)'
+          with first_seen as (
+            select device_id, min(created_at) t0 from analytics_events where device_id is not null group by 1
+          ), c as (
+            select f.device_id, f.t0 from first_seen f where f.t0 > now() - interval '$DAYS days'
+          ), ev as (
+            select e.device_id, e.name, e.created_at, e.props, c.t0 from analytics_events e join c using (device_id)
+          )
+          select (c.t0 at time zone 'Europe/Moscow')::date as day,
+            count(*) as new_dev,
+            count(*) filter (where exists (select 1 from ev where ev.device_id = c.device_id and ev.name = 'quick_play_tap')) as tap_play,
+            count(*) filter (where exists (select 1 from ev where ev.device_id = c.device_id and ev.name = 'match_start')) as match_start,
+            count(*) filter (where exists (select 1 from ev where ev.device_id = c.device_id and ev.name = 'round_end')) as take_done,
+            count(*) filter (where exists (select 1 from ev where ev.device_id = c.device_id and ev.name = 'match_end')) as match_end,
+            count(*) filter (where exists (select 1 from ev where ev.device_id = c.device_id and ev.name = 'match_start'
+              and ev.created_at > ev.t0 and exists (select 1 from ev e2 where e2.device_id = c.device_id and e2.name = 'match_end' and e2.created_at < ev.created_at))) as second_match,
+            count(*) filter (where exists (select 1 from ev where ev.device_id = c.device_id and ev.created_at >= c.t0 + interval '1 day' and ev.created_at < c.t0 + interval '2 days')) as d1,
+            count(*) filter (where exists (select 1 from ev where ev.device_id = c.device_id and ev.created_at >= c.t0 + interval '7 days' and ev.created_at < c.t0 + interval '8 days')) as d7
+          from c group by 1 order by 1;
+
+          \echo '── Первый матч новичка (newbie): дубли — сколько, в кадре до конца, стоп-кадр понят (вовремя / всего команд)'
+          select (props->>'round')::int as take, count(*) as takes,
+            round(100.0 * avg(case when (props->>'alive')::boolean then 1 else 0 end)) as alive_pct,
+            sum(coalesce((props->>'crowdOk')::int, 0)) as crowd_ok, sum(coalesce((props->>'crowdN')::int, 0)) as crowd_all,
+            sum(coalesce((props->>'crowdLate')::int, 0)) as late, sum(coalesce((props->>'crowdWrong')::int, 0)) as wrong, sum(coalesce((props->>'crowdMiss')::int, 0)) as miss
+          from analytics_events where name = 'round_end' and props->>'newbie' = 'true' and created_at > now() - interval '$DAYS days'
+          group by 1 order by 1;
+
+          \echo '── Конец первого матча: доиграли, лучший хотя бы в одном дубле, «Ещё раз»'
+          select count(*) as ended,
+            count(*) filter (where coalesce((props->>'bestTakes')::int, 0) > 0) as best_in_take,
+            (select count(*) from analytics_events where name = 'rematch' and created_at > now() - interval '$DAYS days') as rematch_all
+          from analytics_events where name = 'match_end' and props->>'newbie' = 'true' and created_at > now() - interval '$DAYS days';
+
+          \echo '── Где бросают матч (match_exit): фаза и дубль'
+          select coalesce(props->>'phase', '?') as phase, coalesce(props->>'round', '?') as take, coalesce(props->>'alive', '?') as alive,
+            coalesce(props->>'newbie', 'false') as newbie, count(*) as n
+          from analytics_events where name = 'match_exit' and created_at > now() - interval '$DAYS days'
+          group by 1, 2, 3, 4 order by n desc limit 20;
+
+          \echo '── Угадывание: метка «?» за дубль — вырезанным (alive=false) и в стоп-кадре «Кто тут актёр?» (alive=true)'
+          select coalesce(props->>'alive', '?') as alive, coalesce(props->>'accused', '?') as accused, count(*) as n,
+            round(100.0 * count(*) / sum(count(*)) over (partition by props->>'alive')) as pct
+          from analytics_events where name = 'round_end' and created_at > now() - interval '$DAYS days'
+          group by 1, 2 order by 1, 2;
+
+          \echo '── Удары за дубль: выбил актёра (kill) и сколько дублей без единого'
+          select count(*) as takes, sum(coalesce((props->>'kill')::int, 0)) as kills,
+            count(*) filter (where coalesce((props->>'kill')::int, 0) = 0) as no_kill,
+            sum(coalesce((props->>'clap')::int, 0)) as clap_pts, sum(coalesce((props->>'revenge')::int, 0)) as revenge_pts
+          from analytics_events where name = 'round_end' and created_at > now() - interval '$DAYS days';
+
+          \echo '── Привычка: «Смена» (серия дней) и «План на день»'
+          select name, count(*) as n, count(distinct device_id) as dev
+          from analytics_events where name in ('shift_day', 'shift_saved', 'shift_lost', 'day_task', 'day_plan_done', 'quick_go', 'wrap_up') and created_at > now() - interval '$DAYS days'
+          group by 1 order by 1;
+          SQL

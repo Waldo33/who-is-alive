@@ -25,6 +25,7 @@ import type { Logger } from './log';
 import type { Bot, CardNotice, FilmNotice } from './bot';
 import { Room } from './room';
 import { premiereAfterMatch } from './premiere';
+import { shiftAfterMatch, shiftBody } from './shift';
 import { localLedger } from './shop';
 import type { ShopLedger } from './shop';
 import { MemoryStore, parseEvents } from './store';
@@ -179,6 +180,8 @@ export class GameServer {
   private readonly errorsRate = new RateWindow(ERRORS_PER_IP_MIN, 60_000);
   private readonly botRate = new RateWindow(BOT_PER_IP_MIN, 60_000);
   private readonly puzzleRate = new RateWindow(PUZZLE_PER_IP_MIN, 60_000);
+  /** «Смена»: экран итогов и главная спрашивают учёт — не чаще стольких раз в минуту с адреса. */
+  private readonly shiftRate = new RateWindow(30, 60_000);
   private readonly clipIpRate = new RateWindow(CLIPS_PER_IP, 10 * 60_000);
   private readonly roomLookupRate = new RateWindow(ROOM_LOOKUPS_PER_IP_MIN, 60_000);
   private readonly roomMissRate = new RateWindow(ROOM_MISSES_PER_IP, ROOM_MISS_WINDOW_MS);
@@ -354,6 +357,14 @@ export class GameServer {
       // переключатели для песочницы и главной (там нет WebSocket): выключено ли видео
       if (p === '/v1/flags' && req.method === 'GET') return this.reply(res, 200, { video: this.video.on });
       if (p === '/v1/errors' && req.method === 'POST') return this.clientError(req, res);
+      // «Смена» и «План на день»: свой учёт — по токену игрока; лимит по адресу (game-core/shift.ts)
+      if (p === '/v1/shift' && req.method === 'GET') {
+        if (!this.shiftRate.take(this.ip(req), this.now())) return this.reply(res, 429, { error: 'rate_limited' });
+        const user = await this.bearer(req);
+        if (!user) return this.reply(res, 401, { error: 'bad_token' });
+        const st = (await this.store.shifts([user])).get(user) ?? null;
+        return this.reply(res, 200, shiftBody(st, user, this.now()));
+      }
       if (p.startsWith('/v1/clips')) return this.clipRoute(req, res, p);
       if (p.startsWith('/v1/puzzles/')) return await this.puzzleRoute(req, res, p);
       if (p.startsWith('/tg/')) {
@@ -779,6 +790,24 @@ export class GameServer {
    */
   private badgesToStats(room: Room, m: MatchBadges): void {
     const at = this.now();
+    // «Смена» и «План на день» — всем людям матча, с Telegram и без (shift.ts)
+    if (m.facts) {
+      void shiftAfterMatch(this.store, m.facts, at)
+        .then(async ({ n, milestones, firstPlans }) => {
+          if (n) this.log('info', 'shift_match', { room: room.code, users: n });
+          // отметка серии (3, 7, 14, 30 дней) и первый выполненный план дня — стикер в пак тем, кто связан
+          // с Telegram (бот — в этом процессе)
+          const bot = this.o.bot;
+          if ((!milestones.length && !firstPlans.length) || !bot) return;
+          const links = await this.store.telegramOf([...new Set([...milestones.map((x) => x.pid), ...firstPlans])]);
+          for (const l of links) {
+            const days = milestones.find((x) => x.pid === l.gameUser)?.days;
+            if (days) void bot.shop.shiftReward(l.tgUser, days);
+            if (firstPlans.includes(l.gameUser)) void bot.shop.planReward(l.tgUser);
+          }
+        })
+        .catch((e) => this.log('warn', 'shift_match', { room: room.code, err: String(e) }));
+    }
     void this.store
       .telegramOf(m.humans)
       .then(async (links) => {
