@@ -176,6 +176,8 @@ export interface Player {
   st: { killed: number; lost: number; built: number; harv: number };
   /** Отстаёт: войско меньше половины, чем у лидера (CATCHUP_BONUS к сдаче трюфелей). */
   behind?: boolean;
+  /** Когда последний раз включал способность клана (игровое время; в начале — можно сразу). */
+  ab: number;
 }
 
 export interface PlayerSpec {
@@ -254,4 +256,6 @@ export type Cmd =
   | { t: 'sell'; bid: number }
   | { t: 'turf'; tx: number; ty: number }
   | { t: 'repair'; bid: number }
-  | { t: 'surrender' };
+  | { t: 'surrender' }
+  /** Способность клана (ABIL). */
+  | { t: 'ability' };

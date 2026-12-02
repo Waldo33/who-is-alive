@@ -1,6 +1,8 @@
 import * as Phaser from 'phaser';
 import { PAL } from '@kto/assets';
 import {
+  ABIL_CD,
+  ABIL_DUR,
   B,
   GRASS,
   HRY_DICTS,
@@ -71,6 +73,18 @@ const BTN_Y = PANEL_Y + 14;
 /** Перенос строк подсказки: Phaser считает ширину без letterSpacing(-2), глиф 10 → на деле 8. */
 const TIP_WRAP = Math.floor(((W - 8) * 10) / 8);
 const SLOTS = 10;
+/** Фишки отрядов 1-2-3 у левого края поля. */
+const SQ_X = 2;
+const SQ_Y = TOP + 34;
+const SQ_W = 13;
+const SQ_H = 15;
+const SQ_STEP = 18;
+/** Кнопка способности клана — справа над панелью. */
+const AB_S = 22;
+const AB_X = W - AB_S - 3;
+const AB_Y = PANEL_Y - AB_S - 18;
+/** Значок способности по клану: рывок, жатва, стены, ярость. */
+const AB_ICON: IconId[] = ['move', 'truffle', 'fix', 'attack'];
 const Z_FOG = 20000;
 const Z_FX = 19000;
 const Z_UI = 30000;
@@ -230,6 +244,12 @@ export class HryScene extends Phaser.Scene {
   /** Куда сейчас смотрит стрелка (экран) — тап рядом переносит камеру. */
   private alertAt: [number, number] | null = null;
   private speedBtn: Phaser.GameObjects.BitmapText | null = null;
+  /** Отряды 1-2-3: id своих юнитов; фишки у левого края поля. */
+  private squads: number[][] = [[], [], []];
+  private squadG!: Phaser.GameObjects.Graphics;
+  private squadT: Phaser.GameObjects.BitmapText[] = [];
+  private abilG!: Phaser.GameObjects.Graphics;
+  private abilI!: Phaser.GameObjects.Image;
 
   constructor() {
     super('hryuna');
@@ -1070,7 +1090,7 @@ export class HryScene extends Phaser.Scene {
       window.clearTimeout(g.timer);
       this.gest = null;
       if (g.mini) return;
-      if (!g.moved && this.alertTap(g.sx, g.sy)) return;
+      if (!g.moved && (this.squadTap(g.sx, g.sy, g.long) || this.abilTap(g.sx, g.sy) || this.alertTap(g.sx, g.sy))) return;
       const cam = this.cameras.main;
       if (!g.moved) this.tapAt(g.sx + cam.scrollX, g.sy + cam.scrollY, g.long);
       else if (g.long && this.box) this.boxSelect();
@@ -1362,6 +1382,10 @@ export class HryScene extends Phaser.Scene {
     this.hotG = this.add.graphics().setScrollFactor(0).setDepth(Z_UI + 4);
     this.goalBg = this.add.graphics().setScrollFactor(0).setDepth(Z_UI + 1);
     this.alertG = this.add.graphics().setScrollFactor(0).setDepth(Z_UI + 3);
+    this.squadG = this.add.graphics().setScrollFactor(0).setDepth(Z_UI + 1);
+    this.squadT = [0, 1, 2].map((i) => this.tiny(SQ_X + 5, SQ_Y + i * SQ_STEP + 4, String(i + 1), 'mist').setDepth(Z_UI + 2));
+    this.abilG = this.add.graphics().setScrollFactor(0).setDepth(Z_UI + 1);
+    this.abilI = this.add.image(AB_X + AB_S / 2, AB_Y + AB_S / 2, ICON_KEY('attack')).setScrollFactor(0).setDepth(Z_UI + 2).setVisible(false);
     this.goalT = this.text(4, PANEL_Y - 11, '', 'yellow').setDepth(Z_UI + 2);
     this.showTip(null);
     for (let i = 0; i < SLOTS; i++) {
@@ -1463,6 +1487,8 @@ export class HryScene extends Phaser.Scene {
       }
     } else this.hudTime.setText(`${(s / 60) | 0}:${String(s % 60).padStart(2, '0')}`);
     this.updateGoal(p);
+    this.drawSquads();
+    this.drawAbil(p);
     const tn = this.time.now;
     this.toasts = this.toasts.filter((t) => t.until > tn);
     const last = this.toasts[this.toasts.length - 1];
@@ -1514,6 +1540,90 @@ export class HryScene extends Phaser.Scene {
     if (!on) return;
     this.goalT.setText(`${this.goal + 1}/${GOALS_N} ${this.d.ui.goals[this.goal]}`);
     g.fillStyle(this.col(PAL.ink), 0.75).fillRect(0, PANEL_Y - 13, Math.round(this.goalT.width) + 8, 13);
+  }
+
+  /** Живые юниты отряда i (погибшие выпадают). */
+  private squadUnits(i: number): number[] {
+    const live = this.squads[i].filter((id) => {
+      const e = this.G.ents.get(id);
+      return !!e && e.cat === 'u' && e.owner === this.slot;
+    });
+    this.squads[i] = live;
+    return live;
+  }
+
+  private drawSquads(): void {
+    const g = this.squadG.clear();
+    const on = this.started && !this.ended && this.G.players[this.slot].alive;
+    for (let i = 0; i < 3; i++) {
+      const n = on ? this.squadUnits(i).length : 0;
+      this.squadT[i].setVisible(on).setFont(n ? 'tiny-yellow' : 'tiny-mist');
+      if (!on) continue;
+      const y = SQ_Y + i * SQ_STEP;
+      g.fillStyle(this.col(PAL.ink), n ? 0.9 : 0.55).fillRect(SQ_X, y, SQ_W, SQ_H);
+      g.lineStyle(1, this.col(n ? PAL.amber : PAL.dusk), 1).strokeRect(SQ_X + 0.5, y + 0.5, SQ_W - 1, SQ_H - 1);
+    }
+  }
+
+  /**
+   * Тап по фишке отряда: выбрать его. Выбраны свиньи и фишка пустая или держали долго — записать их в отряд.
+   * true — тап съеден.
+   */
+  private squadTap(x: number, y: number, long: boolean): boolean {
+    if (x < SQ_X - 3 || x > SQ_X + SQ_W + 3) return false;
+    const i = Math.floor((y - SQ_Y + 1) / SQ_STEP);
+    if (i < 0 || i > 2 || y > SQ_Y + i * SQ_STEP + SQ_H + 2) return false;
+    const sel = this.myUnits().map((u) => u.id);
+    const have = this.squadUnits(i);
+    if (sel.length && (long || !have.length)) {
+      this.squads[i] = sel;
+      this.toast(hfmt(this.d.ui.squadSaved, { n: i + 1 }), 'good', 1800);
+      this.audio.play('hReady');
+    } else if (have.length) {
+      this.clearSel();
+      for (const id of have) this.sel.add(id);
+      this.audio.play('click');
+    } else {
+      this.showTip({ h: hfmt(this.d.ui.squadH, { n: i + 1 }), b: this.d.ui.squadB }, 5000);
+      this.audio.play('click');
+    }
+    this.updatePanel();
+    return true;
+  }
+
+  /** Кнопка способности клана: значок, затемнение на перезарядке, мигание, пока действует. */
+  private drawAbil(p: Game['players'][number]): void {
+    const g = this.abilG.clear();
+    const on = this.started && !this.ended && p.alive && !this.placing;
+    this.abilI.setVisible(on);
+    if (!on) return;
+    const t = this.G.time - (Number.isFinite(p.ab) ? p.ab : -ABIL_CD);
+    const active = t < ABIL_DUR && p.clan !== 2;
+    const left = Math.max(0, ABIL_CD - t);
+    this.abilI.setTexture(ICON_KEY(AB_ICON[p.clan] ?? 'attack')).setAlpha(left > 0 && !active ? 0.5 : 1);
+    g.fillStyle(this.col(PAL.night), 1).fillRect(AB_X, AB_Y, AB_S, AB_S);
+    if (left > 0 && !active) g.fillStyle(this.col(PAL.ink), 0.7).fillRect(AB_X, AB_Y, AB_S, Math.round((AB_S * left) / ABIL_CD));
+    const blink = (this.time.now / 300) % 2 < 1;
+    g.lineStyle(2, this.col(active ? (blink ? PAL.yellow : PAL.amber) : left > 0 ? PAL.dusk : PAL.amber), 1).strokeRect(AB_X, AB_Y, AB_S, AB_S);
+  }
+
+  private abilTap(x: number, y: number): boolean {
+    if (x < AB_X - 3 || x > AB_X + AB_S + 3 || y < AB_Y - 3 || y > AB_Y + AB_S + 3) return false;
+    const p = this.G.players[this.slot];
+    if (!p.alive) return false;
+    const a = this.d.ui.abil[p.clan];
+    const left = Math.ceil(ABIL_CD - (this.G.time - (Number.isFinite(p.ab) ? p.ab : -ABIL_CD)));
+    if (left > 0) {
+      this.audio.play('denied');
+      this.showTip({ h: a.name, b: a.desc, r: hfmt(this.d.ui.abilWait, { n: left }) });
+      return true;
+    }
+    this.send({ t: 'ability' });
+    // в сети ответ придёт кадром — до него считаем включённой, чтобы не жать дважды
+    p.ab = this.G.time;
+    this.toast(a.name + '!', 'good', 2000);
+    this.audio.play('hReady');
+    return true;
   }
 
   private toast(s: string, tone: string, ms = 3200): void {
@@ -1600,6 +1710,14 @@ export class HryScene extends Phaser.Scene {
     if (p.bqs.some((q) => !q.ready)) specs.push({ icon: 'cancel', tip: this.tipOf('unbuild'), on: () => this.send({ t: 'cancelBuild' }) });
   }
 
+  /** «Силён против: …» — по множителям урона юнита (что сейчас спрятано в цифрах). */
+  private strongVs(k: Unit['kind']): string {
+    const m = U[k].mult;
+    if (!m) return '';
+    const best = (['light', 'heavy', 'building'] as const).reduce((a, b) => (m[b] > m[a] ? b : a));
+    return hfmt(this.d.ui.strongVs, { t: this.d.ui.armor[best] });
+  }
+
   private tipOf(id: TipId): Tip {
     const t = this.d.tips[id];
     return { h: t.name, b: t.desc };
@@ -1668,7 +1786,7 @@ export class HryScene extends Phaser.Scene {
             off: !!why,
             lit: b.q[0] === k,
             prog: b.q[0] === k ? b.prog : undefined,
-            tip: { h: `${d.units[k].name} · ${ud.cost}`, b: d.units[k].desc, r: why || undefined },
+            tip: { h: `${d.units[k].name} · ${ud.cost}`, b: `${d.units[k].desc}. ${this.strongVs(k)}`, r: why || undefined },
             on: () => this.send({ t: 'train', bid: b.id, k }),
           });
         }

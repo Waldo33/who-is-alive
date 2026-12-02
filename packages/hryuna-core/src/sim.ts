@@ -26,6 +26,10 @@ import {
   PEN_POP,
   HARV_REFUND,
   CATCHUP_BONUS,
+  ABIL,
+  ABIL_CD,
+  ABIL_DUR,
+  DEFEND_R,
   TURF_COST,
   U,
   UPG,
@@ -179,6 +183,7 @@ export function createGame(cfg: GameConfig): Game {
       yards: 0,
       upg: null,
       alertT: -99,
+      ab: -ABIL_CD,
       cap: STORE_BASE + STORE_SILO,
       fullT: -99,
       harvs: 1,
@@ -202,8 +207,15 @@ export function createGame(cfg: GameConfig): Game {
 
 /* ---------- Движение ---------- */
 
+/** Способность клана сейчас действует. */
+export function abilOn(G: Game, slot: number, clan: number): boolean {
+  const p = G.players[slot];
+  return !!p && p.clan === clan && G.time - p.ab < ABIL_DUR;
+}
+
 function spd(G: Game, u: Unit): number {
-  return U[u.kind].spd * (u.owner >= 0 ? clanMods(G.players[u.owner].clan).spd : 1);
+  if (u.owner < 0) return U[u.kind].spd;
+  return U[u.kind].spd * clanMods(G.players[u.owner].clan).spd * (u.kind !== 'harv' && abilOn(G, u.owner, 0) ? ABIL.dash : 1);
 }
 
 function setDest(G: Game, u: Unit, x: number, y: number, keep = false): void {
@@ -462,7 +474,8 @@ function eliminate(G: Game, slot: number): void {
 
 function doAttack(G: Game, u: Unit, t: Ent): void {
   const d = U[u.kind];
-  const m = clanMods(u.owner >= 0 ? G.players[u.owner].clan : -1);
+  const m0 = clanMods(u.owner >= 0 ? G.players[u.owner].clan : -1);
+  const m = { dmg: m0.dmg * (u.owner >= 0 && abilOn(G, u.owner, 3) ? ABIL.rage : 1) };
   if (d.splash) {
     G.events.push({ e: 's', p: 1, x1: u.x | 0, y1: u.y | 0, x2: t.x | 0, y2: t.y | 0 });
     const c = { x: t.x, y: t.y };
@@ -626,7 +639,7 @@ function updHarv(G: Game, u: Unit): void {
   const m = clanMods(G.players[u.owner].clan);
   const cap = harvCap(G.players[u.owner].clan);
   const pl = G.players[u.owner];
-  const rate = 32 * m.hrate * (pl.bot ? botLevel(G.cfg.settings.bots).hrate : 1);
+  const rate = 32 * m.hrate * (pl.bot ? botLevel(G.cfg.settings.bots).hrate : 1) * (abilOn(G, u.owner, 1) ? ABIL.harvest : 1);
   // бьют в поле — бросить работу и к складу (довезти, что накопал); вернётся сам, когда станет тихо
   if (!u.flee && !u.stay && u.ord.t === 'idle' && G.time - u.lastHit < 0.2 && (u.hs === 'seek' || u.hs === 'go' || u.hs === 'harv')) {
     unreserve(G, u);
@@ -1298,8 +1311,26 @@ export function step(G: Game): void {
     G.bloomT = 160 + G.R() * 90;
     if (G.blooms < 10) bloom(G);
   }
+  if (G.tick % 20 === 10) autoDefend(G);
   const limit = G.cfg.settings.limit ?? 0;
   if (limit > 0 && G.time >= limit) finale(G);
+}
+
+/**
+ * Войска у дома сами защищают базу (раз в секунду, только у живых игроков — боты делают это в botThink):
+ * свободные бойцы в DEFEND_R клетках от атакованной постройки идут туда с атакой по пути.
+ */
+function autoDefend(G: Game): void {
+  for (const p of G.players) {
+    if (p.bot || !p.alive) continue;
+    const hit = ownBlds(G, p.slot).find((b) => G.time - b.lastHit < 2);
+    if (!hit) continue;
+    const ids: number[] = [];
+    for (const e of G.ents.values())
+      if (e.cat === 'u' && e.owner === p.slot && e.kind !== 'harv' && e.ord.t === 'idle' && !e.tgt && Math.hypot(e.x - hit.x, e.y - hit.y) < DEFEND_R * T)
+        ids.push(e.id);
+    if (ids.length) applyCmd(G, p.slot, { t: 'move', ids, x: hit.x, y: hit.y, am: true });
+  }
 }
 
 /**
@@ -1693,6 +1724,14 @@ export function applyCmd(G: Game, slot: number, c: Cmd): void {
     }
     case 'surrender': {
       eliminate(G, slot);
+      return;
+    }
+    case 'ability': {
+      const p = G.players[slot];
+      if (!p.alive || G.time - p.ab < ABIL_CD) return;
+      p.ab = G.time;
+      // Наф-Наф «Стены»: постройки сразу чинятся на долю прочности
+      if (p.clan === 2) for (const b of ownBlds(G, slot)) b.hp = Math.min(b.maxHp, b.hp + b.maxHp * ABIL.walls);
       return;
     }
   }

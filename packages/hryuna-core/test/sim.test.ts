@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GRASS, MW, PEN_POP, POP_BASE, ROCK, U, addBuilding, addUnit, advance, recalcPop, fingerprint, genMap, newGame, power } from '../src';
+import { ABIL_CD, GRASS, MW, abilOn, PEN_POP, POP_BASE, ROCK, U, addBuilding, addUnit, advance, recalcPop, fingerprint, genMap, newGame, power } from '../src';
 import type { Game, GameEvent } from '../src';
 
 const bots = (n: number) => Array.from({ length: n }, (_, i) => ({ id: 'b' + i, nick: 'B' + i, clan: i % 4, bot: true }));
@@ -212,5 +212,37 @@ describe('экономика', () => {
     recalcPop(G);
     expect(G.players[0].behind).toBe(true);
     expect(G.players[1].behind).toBe(false);
+  });
+});
+
+describe('способность клана и защита базы', () => {
+  it('способность: включается сразу, потом ждёт перезарядку; Наф-Наф чинит постройки', () => {
+    const G = newGame(60, [{ id: 'me', nick: 'Я', clan: 2 }, { id: 'x', nick: 'X', clan: 3 }], { wolf: false });
+    const home = [...G.ents.values()].find((e) => e.cat === 'b' && e.kind === 'home' && e.owner === 0)!;
+    home.hp = home.maxHp / 2;
+    advance(G, [[0, { t: 'ability' }]]);
+    expect(home.hp).toBeGreaterThan(home.maxHp / 2 + home.maxHp * 0.25);
+    const t0 = G.players[0].ab;
+    advance(G, [[0, { t: 'ability' }]]);
+    expect(G.players[0].ab).toBe(t0);
+    advance(G, [[1, { t: 'ability' }]]);
+    expect(abilOn(G, 1, 3)).toBe(true);
+    run(G, 20 * 11);
+    expect(abilOn(G, 1, 3)).toBe(false);
+    run(G, 20 * ABIL_CD);
+    advance(G, [[0, { t: 'ability' }]]);
+    expect(G.players[0].ab).toBeGreaterThan(t0);
+  });
+
+  it('свободные бойцы у дома сами идут на тех, кто бьёт базу', () => {
+    const G = newGame(61, [{ id: 'me', nick: 'Я', clan: 0 }, ...bots(1)], { wolf: false });
+    const home = [...G.ents.values()].find((e) => e.cat === 'b' && e.kind === 'home' && e.owner === 0)!;
+    const guard = addUnit(G, 'fork', 0, home.x + 5 * 32, home.y);
+    run(G, 20);
+    expect(guard.ord.t).toBe('idle');
+    home.lastHit = G.time;
+    run(G, 21);
+    expect(guard.ord.t).toBe('move');
+    expect(guard.ord.am).toBe(true);
   });
 });

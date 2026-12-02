@@ -101,6 +101,8 @@ export function botThink(G: Game, p: Player): void {
   }
   for (const b of [h, ...bl.silo, ...bl.shop]) if (!b.rep && b.hp < b.maxHp * 0.8 && p.credits > 300) b.rep = true;
   const threat = mine.find((b) => G.time - b.lastHit < 3);
+  // способность клана — когда базу бьют или уходит волна
+  if (threat && G.time - p.ab >= 90) applyCmd(G, s, { t: 'ability' });
   if (threat) {
     const ids = army.filter((u) => u.ord.t === 'idle' && !u.tgt && Math.hypot(u.x - threat.x, u.y - threat.y) < 20 * T).map((u) => u.id);
     if (ids.length) applyCmd(G, s, { t: 'move', ids, x: threat.x, y: threat.y, am: true });
@@ -128,6 +130,7 @@ export function botThink(G: Game, p: Player): void {
     if (tgt) {
       applyCmd(G, s, { t: 'move', ids: army.map((u) => u.id), x: tgt.x, y: tgt.y, am: true });
       ai.lastAtk = G.time;
+      if (p.clan !== 2) applyCmd(G, s, { t: 'ability' });
       ai.wave = Math.min(40, ai.wave + lv.grow);
     }
   }

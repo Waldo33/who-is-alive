@@ -115,6 +115,15 @@ export interface HDict {
     dailyLeft: string;
     /** Совет после поражения: почему проиграл и что попробовать (≤ 2 строки по 20 знаков). */
     why: { harv: string; up: string; army: string; tower: string; power: string };
+    /** Способность клана по номеру клана. */
+    abil: { name: string; desc: string }[];
+    abilWait: string;
+    /** Отряды 1-2-3 у левого края поля. */
+    squadH: string;
+    squadB: string;
+    squadSaved: string;
+    strongVs: string;
+    armor: { light: string; heavy: string; building: string };
   };
 }
 
@@ -296,6 +305,18 @@ const ru: HDict = {
       tower: 'Сторожки у дома держат натиск',
       power: 'Сила базы: {p}-е место. Копи войско',
     },
+    abil: [
+      { name: 'Рывок', desc: 'Войска бегут в полтора раза быстрее 10 секунд' },
+      { name: 'Жатва', desc: 'Хрюкомбайны копают втрое быстрее 10 секунд' },
+      { name: 'Стены', desc: 'Все постройки сразу чинятся на треть' },
+      { name: 'Ярость', desc: 'Войска бьют на 40% сильнее 10 секунд' },
+    ],
+    abilWait: 'Готово через {n} с',
+    squadH: 'Отряд {n}',
+    squadB: 'Тап — выбрать отряд. Выбери свиней и подержи кнопку — записать',
+    squadSaved: 'Отряд {n} записан',
+    strongVs: 'Силён против: {t}',
+    armor: { light: 'лёгких', heavy: 'тяжёлых', building: 'построек' },
   },
 };
 
@@ -477,6 +498,18 @@ const en: HDict = {
       tower: 'Towers by the house hold the line',
       power: 'Base power: place {p}. Build an army',
     },
+    abil: [
+      { name: 'Dash', desc: 'Troops run 50% faster for 10 seconds' },
+      { name: 'Reap', desc: 'Harvesters dig 3× faster for 10 seconds' },
+      { name: 'Walls', desc: 'All buildings repair a third at once' },
+      { name: 'Rage', desc: 'Troops hit 40% harder for 10 seconds' },
+    ],
+    abilWait: 'Ready in {n} s',
+    squadH: 'Squad {n}',
+    squadB: 'Tap to select. Select pigs and hold the button to save',
+    squadSaved: 'Squad {n} saved',
+    strongVs: 'Strong vs: {t}',
+    armor: { light: 'light', heavy: 'heavy', building: 'buildings' },
   },
 };
 
