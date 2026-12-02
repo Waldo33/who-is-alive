@@ -10,8 +10,9 @@ deadline=$(( $(date +%s) + 20 * 60 ))
 seen=0
 while :; do
   # последний прогон CI на этот коммит (перезапуск вручную тоже считается)
-  line=$(gh api "repos/$repo/actions/workflows/ci.yml/runs?head_sha=$sha&per_page=5" \
-    --jq '.workflow_runs | sort_by(.run_number) | last | select(.) | "\(.status) \(.conclusion) \(.html_url)"' 2>/dev/null || true)
+  # фильтр head_sha в API с 02.12.2026 отвечает пусто, хотя прогон есть, — берём последние и отбираем сами
+  line=$(gh api "repos/$repo/actions/workflows/ci.yml/runs?per_page=40" \
+    --jq "[.workflow_runs[] | select(.head_sha == \"$sha\")] | sort_by(.run_number) | last | select(.) | \"\\(.status) \\(.conclusion) \\(.html_url)\"" 2>/dev/null || true)
   if [ -n "$line" ]; then
     seen=1
     read -r status conclusion url <<<"$line"
