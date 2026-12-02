@@ -1,9 +1,12 @@
 # Сколько игроков из Telegram: только агрегаты (числа), без id, имён и устройств. Только чтение базы и Bot API.
-# Запуск — кнопкой: Actions → tg-users → Run workflow. Лог публичный: весь вывод идёт через infra/redact.py.
+# Запуск — кнопкой: Actions → tg-users → Run workflow, или правкой этого файла (02.12 14:30). Лог публичный: весь вывод идёт через infra/redact.py.
 name: tg-users
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/tg-users.yml']
 
 permissions:
   contents: read
