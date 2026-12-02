@@ -174,6 +174,10 @@ export interface Player {
   harvs: number;
   ai: { wave: number; lastAtk: number; foe: number; bossT: number };
   st: { killed: number; lost: number; built: number; harv: number };
+  /** Отстаёт: войско меньше половины, чем у лидера (CATCHUP_BONUS к сдаче трюфелей). */
+  behind?: boolean;
+  /** Когда последний раз включал способность клана (игровое время; в начале — можно сразу). */
+  ab: number;
 }
 
 export interface PlayerSpec {
@@ -195,6 +199,10 @@ export interface GameSettings {
   bots?: 0 | 1 | 2;
   /** Финал: через столько секунд матч кончается, побеждает самая сильная база (power). 0 или нет — без финала. */
   limit?: number;
+  /** Быстрый бой: у каждого сразу свинарник и отряд (6 вилочников, 4 пращника). */
+  army?: boolean;
+  /** Испытание: боты копают быстрее на эту долю (0,1 — на 10%). */
+  boost?: number;
 }
 
 export interface GameConfig {
@@ -252,4 +260,6 @@ export type Cmd =
   | { t: 'sell'; bid: number }
   | { t: 'turf'; tx: number; ty: number }
   | { t: 'repair'; bid: number }
-  | { t: 'surrender' };
+  | { t: 'surrender' }
+  /** Способность клана (ABIL). */
+  | { t: 'ability' };

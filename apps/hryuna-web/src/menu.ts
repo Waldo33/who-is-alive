@@ -2,7 +2,8 @@ import { HRY_DICTS, hfmt } from '@kto/hryuna-core';
 import type { UnitKind } from '@kto/hryuna-core';
 import { _draw, UNIT_FRAMES } from './art';
 import { HRY_MENU_MUSIC } from './music';
-import { dailyState, levelOf, loadProgress } from './progress';
+import { LADDER_N, dailyState, levelOf, loadProgress } from './progress';
+import type { SoloMode } from './progress';
 import { getAudio } from './sound/audio';
 
 /**
@@ -27,7 +28,8 @@ export function pickLang(): HLang {
 
 export interface MenuOptions {
   lang: HLang;
-  onPlay: (lang: HLang) => void;
+  /** «Играть» с ботами: обычный матч, быстрый бой или испытание. */
+  onPlay: (lang: HLang, mode?: SoloMode) => void;
   /** «С друзьями»: новая комната (code нет) или вход по коду. Нет — кнопка серая «скоро». */
   onFriends?: (lang: HLang, code?: string) => void;
   /** Ошибка с прошлого раза (нет комнаты, все места заняты) — показать под кнопками. */
@@ -109,6 +111,10 @@ export function mountMenu(el: HTMLElement, opts: MenuOptions): () => void {
       ${progressHtml(lang)}
       <div class="hry-actions">
         <button type="button" class="btn" data-play>${esc(m.play)}</button>
+        <div class="hry-modes">
+          <button type="button" class="btn alt small" data-mode="quick">${esc(m.quick)}</button>
+          <button type="button" class="btn alt small" data-mode="ladder">${esc(ladderLabel(lang))}</button>
+        </div>
         ${
           opts.onFriends
             ? `<button type="button" class="btn alt" data-friends>${esc(m.friends)}</button>`
@@ -138,6 +144,7 @@ export function mountMenu(el: HTMLElement, opts: MenuOptions): () => void {
       imgs.push(img);
     });
     root.querySelector('[data-play]')!.addEventListener('click', () => opts.onPlay(lang));
+    root.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((b) => b.addEventListener('click', () => opts.onPlay(lang, b.dataset.mode as SoloMode)));
     root.querySelector('[data-friends]')?.addEventListener('click', () => opts.onFriends?.(lang));
     root.querySelector('[data-code]')?.addEventListener('click', () => {
       codeOpen = true;
@@ -255,6 +262,12 @@ export function mountMenu(el: HTMLElement, opts: MenuOptions): () => void {
   };
 }
 
+function ladderLabel(lang: HLang): string {
+  const m = HRY_DICTS[lang].menu;
+  const n = loadProgress().ladder;
+  return n >= LADDER_N ? m.ladderDone : hfmt(m.ladder, { n: n + 1 });
+}
+
 /** Слава (уровень и полоса до следующего) и задание дня — под заголовком меню. */
 function progressHtml(lang: HLang): string {
   const d = HRY_DICTS[lang];
@@ -316,6 +329,8 @@ const CSS = `
 .hry-code-in{font:inherit;font-size:18px;width:7ch;text-align:center;letter-spacing:4px;text-transform:uppercase;background:#262b44;color:#fee761;border:2px solid #3a4466;border-radius:0;padding:10px}
 .hry-home .btn.small{min-height:48px;padding:12px 16px;font-size:11px}
 .hry-err{color:#f6757a!important}
+.hry-modes{display:flex;gap:10px}
+.hry-home .hry-modes .btn{flex:1;min-height:44px;padding:10px 6px;font-size:9px;line-height:1.5}
 .hry-prog{display:flex;flex-direction:column;align-items:center;gap:8px;width:min(280px,82vw)}
 .hry-lv{display:flex;align-items:center;gap:10px;width:100%;font-size:9px;color:#fee761}
 .hry-lv span{white-space:nowrap}

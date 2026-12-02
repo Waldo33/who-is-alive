@@ -35,6 +35,7 @@ export const CmdSchema = z.discriminatedUnion('t', [
   z.object({ t: z.literal('turf'), tx, ty }),
   z.object({ t: z.literal('repair'), bid: id }),
   z.object({ t: z.literal('surrender') }),
+  z.object({ t: z.literal('ability') }),
 ]);
 
 const code = z.string().regex(/^[A-Z]{4}$/);

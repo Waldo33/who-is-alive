@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GRASS, MW, ROCK, U, advance, fingerprint, genMap, newGame, power } from '../src';
+import { ABIL_CD, GRASS, MW, abilOn, PEN_POP, POP_BASE, ROCK, U, addBuilding, addUnit, advance, recalcPop, fingerprint, genMap, newGame, power } from '../src';
 import type { Game, GameEvent } from '../src';
 
 const bots = (n: number) => Array.from({ length: n }, (_, i) => ({ id: 'b' + i, nick: 'B' + i, clan: i % 4, bot: true }));
@@ -179,3 +179,84 @@ describe('финал и сложность', () => {
     expect(dug(0)).toBeLessThan(dug(2) * 0.8);
   });
 });
+
+describe('экономика', () => {
+  it('свинарник сам даёт место войску', () => {
+    const G = newGame(50, bots(2), { wolf: false });
+    recalcPop(G);
+    const cap0 = G.players[0].popCap;
+    expect(cap0).toBe(POP_BASE);
+    const home = [...G.ents.values()].find((e) => e.cat === 'b' && e.kind === 'home' && e.owner === 0)!;
+    addBuilding(G, 'pen', 0, (home as { tx: number }).tx + 4, (home as { ty: number }).ty + 4);
+    recalcPop(G);
+    expect(G.players[0].popCap).toBe(cap0 + PEN_POP);
+  });
+
+  it('погиб хрюкомбайн — треть цены назад', () => {
+    const G = newGame(51, bots(2), { wolf: false });
+    const p = G.players[0];
+    p.credits = 0;
+    const h = [...G.ents.values()].find((e) => e.cat === 'u' && e.kind === 'harv' && e.owner === 0)!;
+    const foe = addUnit(G, 'fork', 1, h.x + 20, h.y);
+    h.hp = 1;
+    advance(G, [[1, { t: 'attack', ids: [foe.id], target: h.id }]]);
+    for (let i = 0; i < 200 && G.ents.has(h.id); i++) advance(G);
+    expect(G.ents.has(h.id)).toBe(false);
+    expect(p.credits).toBeGreaterThanOrEqual(Math.floor(U.harv.cost / 3));
+  });
+
+  it('отстающий: войско меньше половины, чем у лидера', () => {
+    const G = newGame(52, bots(2), { wolf: false });
+    const home = [...G.ents.values()].find((e) => e.cat === 'b' && e.kind === 'home' && e.owner === 1)!;
+    for (let i = 0; i < 6; i++) addUnit(G, 'boar', 1, home.x + 40 + i * 10, home.y + 60);
+    recalcPop(G);
+    expect(G.players[0].behind).toBe(true);
+    expect(G.players[1].behind).toBe(false);
+  });
+});
+
+describe('способность клана и защита базы', () => {
+  it('способность: включается сразу, потом ждёт перезарядку; Наф-Наф чинит постройки', () => {
+    const G = newGame(60, [{ id: 'me', nick: 'Я', clan: 2 }, { id: 'x', nick: 'X', clan: 3 }], { wolf: false });
+    const home = [...G.ents.values()].find((e) => e.cat === 'b' && e.kind === 'home' && e.owner === 0)!;
+    home.hp = home.maxHp / 2;
+    advance(G, [[0, { t: 'ability' }]]);
+    expect(home.hp).toBeGreaterThan(home.maxHp / 2 + home.maxHp * 0.25);
+    const t0 = G.players[0].ab;
+    advance(G, [[0, { t: 'ability' }]]);
+    expect(G.players[0].ab).toBe(t0);
+    advance(G, [[1, { t: 'ability' }]]);
+    expect(abilOn(G, 1, 3)).toBe(true);
+    run(G, 20 * 11);
+    expect(abilOn(G, 1, 3)).toBe(false);
+    run(G, 20 * ABIL_CD);
+    advance(G, [[0, { t: 'ability' }]]);
+    expect(G.players[0].ab).toBeGreaterThan(t0);
+  });
+
+  it('свободные бойцы у дома сами идут на тех, кто бьёт базу', () => {
+    const G = newGame(61, [{ id: 'me', nick: 'Я', clan: 0 }, ...bots(1)], { wolf: false });
+    const home = [...G.ents.values()].find((e) => e.cat === 'b' && e.kind === 'home' && e.owner === 0)!;
+    const guard = addUnit(G, 'fork', 0, home.x + 5 * 32, home.y);
+    run(G, 20);
+    expect(guard.ord.t).toBe('idle');
+    home.lastHit = G.time;
+    run(G, 21);
+    expect(guard.ord.t).toBe('move');
+    expect(guard.ord.am).toBe(true);
+  });
+});
+
+describe('режимы', () => {
+  it('быстрый бой: у всех сразу свинарник и отряд', () => {
+    const G = newGame(70, bots(4), { army: true, limit: 300, peace: 0 });
+    for (const p of G.players) {
+      const mine = [...G.ents.values()].filter((e) => e.owner === p.slot);
+      expect(mine.some((e) => e.cat === 'b' && e.kind === 'pen')).toBe(true);
+      expect(mine.filter((e) => e.cat === 'u' && e.kind !== 'harv').length).toBeGreaterThanOrEqual(12);
+    }
+    run(G, 20 * 301);
+    expect(G.over).toBe(true);
+  });
+});
+

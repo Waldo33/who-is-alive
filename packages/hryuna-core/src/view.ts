@@ -34,6 +34,8 @@ export interface MeRec {
   fullT: number;
   harvs: number;
   st: Player['st'];
+  /** Способность клана: когда включал (новое поле — старые вкладки его не ждут). */
+  ab?: number;
 }
 
 export interface HFrame {
@@ -85,6 +87,7 @@ function meRec(p: Player): MeRec {
     fullT: p.fullT,
     harvs: p.harvs,
     st: { ...p.st, harv: Math.floor(p.st.harv) },
+    ab: p.ab,
   };
 }
 

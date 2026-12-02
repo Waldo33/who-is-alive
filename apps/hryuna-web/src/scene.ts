@@ -1,6 +1,8 @@
 import * as Phaser from 'phaser';
 import { PAL } from '@kto/assets';
 import {
+  ABIL_CD,
+  ABIL_DUR,
   B,
   GRASS,
   HRY_DICTS,
@@ -21,13 +23,14 @@ import {
   msgText,
   newGame,
   ownBlds,
+  power,
   shadowGame,
   tileOf,
 } from '@kto/hryuna-core';
 import type { BldKind, Cmd, Ent, Game, GameEvent, GameSettings, HDict, HFrame, MsgKey, PlayerSpec, TipId, Unit } from '@kto/hryuna-core';
 import { registerFonts } from './font';
-import { DAILY_BONUS, GOALS_N, botsChoice, goalReached, levelOf, loadProgress, recordMatch, setBots } from './progress';
-import type { BotsLevel } from './progress';
+import { DAILY_BONUS, GOALS_N, botsChoice, goalReached, isLocked, ladderSettings, levelOf, loadProgress, recordMatch, setBots } from './progress';
+import type { BotsLevel, SoloMode } from './progress';
 import { getAudio } from './sound/audio';
 import type { HSfx } from './sound/synth';
 import { HRY_MUSIC } from './music';
@@ -70,6 +73,18 @@ const BTN_Y = PANEL_Y + 14;
 /** Перенос строк подсказки: Phaser считает ширину без letterSpacing(-2), глиф 10 → на деле 8. */
 const TIP_WRAP = Math.floor(((W - 8) * 10) / 8);
 const SLOTS = 10;
+/** Фишки отрядов 1-2-3 у левого края поля. */
+const SQ_X = 2;
+const SQ_Y = TOP + 34;
+const SQ_W = 13;
+const SQ_H = 15;
+const SQ_STEP = 18;
+/** Кнопка способности клана — справа над панелью. */
+const AB_S = 22;
+const AB_X = W - AB_S - 3;
+const AB_Y = PANEL_Y - AB_S - 18;
+/** Значок способности по клану: рывок, жатва, стены, ярость. */
+const AB_ICON: IconId[] = ['move', 'truffle', 'fix', 'attack'];
 const Z_FOG = 20000;
 const Z_FX = 19000;
 const Z_UI = 30000;
@@ -101,6 +116,8 @@ export interface HryInit {
   onAgain?: () => void;
   /** Сетевой матч: считает сервер, сцена только рисует кадры и шлёт приказы (net.ts). */
   net?: NetMatch;
+  /** Матч с ботами: обычный, быстрый бой, испытание (progress.ts). */
+  mode?: SoloMode;
 }
 
 /** Матч на сервере глазами сцены. */
@@ -217,12 +234,26 @@ export class HryScene extends Phaser.Scene {
   private ended = false;
   private clan = 0;
   private bots: BotsLevel = 1;
+  /** Сколько матчей сыграно до этого (постепенное открытие юнитов и построек — только с ботами). */
+  private played = 99;
   /** Цели первых матчей: сколько пройдено (только матч с ботами), строка над панелью. */
   private goal = GOALS_N;
   private goalT!: Phaser.GameObjects.BitmapText;
   private goalBg!: Phaser.GameObjects.Graphics;
   /** Предупреждения о финале уже показаны: 3 минуты, 1 минута. */
   private warned = 0;
+  /** Где атакуют (мир, пиксели сцены) и до какого времени показывать стрелку к месту. */
+  private alert: { x: number; y: number; until: number } | null = null;
+  private alertG!: Phaser.GameObjects.Graphics;
+  /** Куда сейчас смотрит стрелка (экран) — тап рядом переносит камеру. */
+  private alertAt: [number, number] | null = null;
+  private speedBtn: Phaser.GameObjects.BitmapText | null = null;
+  /** Отряды 1-2-3: id своих юнитов; фишки у левого края поля. */
+  private squads: number[][] = [[], [], []];
+  private squadG!: Phaser.GameObjects.Graphics;
+  private squadT: Phaser.GameObjects.BitmapText[] = [];
+  private abilG!: Phaser.GameObjects.Graphics;
+  private abilI!: Phaser.GameObjects.Image;
 
   constructor() {
     super('hryuna');
@@ -307,8 +338,14 @@ export class HryScene extends Phaser.Scene {
       const tg = this.text(46, y + 18, c.tag, 'sand').setDepth(Z_UI + 12);
       this.overlay.push(bg, pig, n, tg);
     });
-    // сложность ботов: новичку — лёгкие (первые два матча), выбор запоминается
+    // сложность ботов: новичку — лёгкие (первые два матча), выбор запоминается; в испытании её задаёт ступень
     this.bots = botsChoice();
+    if (this.mode() === 'ladder') {
+      const lp = loadProgress().ladder;
+      const lt = this.text(W / 2, 262, hfmt(this.d.menu.ladder, { n: Math.min(10, lp + 1) }), 'yellow').setOrigin(0.5, 0).setDepth(Z_UI + 11);
+      this.overlay.push(lt);
+      return;
+    }
     const bl = this.text(W / 2, 262, this.d.menu.botsLabel, 'mist').setOrigin(0.5, 0).setDepth(Z_UI + 11);
     this.overlay.push(bl);
     const segs: [Phaser.GameObjects.Rectangle, Phaser.GameObjects.BitmapText][] = [];
@@ -353,8 +390,18 @@ export class HryScene extends Phaser.Scene {
         : { id: 'b' + s, nick: this.d.clans[others[(s + (s > this.slot ? -1 : 0)) % 3]].name, clan: others[(s + (s > this.slot ? -1 : 0)) % 3], bot: true },
     );
     // передышка: боты сначала дерутся между собой (лёгкие — 7 минут, обычные — 5, злые — 2)
-    this.G = newGame(seed, players, { peace: [420, 300, 120][this.bots], bots: this.bots });
-    this.goal = loadProgress().goals;
+    const pr = loadProgress();
+    const mode = this.mode();
+    const settings: Partial<GameSettings> =
+      mode === 'quick'
+        ? { peace: 0, bots: this.bots, army: true, limit: 300 }
+        : mode === 'ladder'
+          ? ladderSettings(pr.ladder)
+          : { peace: [420, 300, 120][this.bots], bots: this.bots };
+    this.G = newGame(seed, players, settings);
+    // цели «за руку» — в обычном матче; открытия по матчам — в обычном и испытании (быстрый бой — всё сразу)
+    this.goal = mode === 'std' ? pr.goals : GOALS_N;
+    this.played = mode === 'quick' ? 99 : pr.matches;
     this.buildWorld();
     const home = ownBlds(this.G, this.slot).find((b) => b.kind === 'home')!;
     this.centerOn(home.x * SCALE, home.y * SCALE);
@@ -391,11 +438,11 @@ export class HryScene extends Phaser.Scene {
     const p = G.players[this.slot];
     // финал по времени: дом цел, но сильнейшая база — чужая
     const timeUp = p.alive && !!G.cfg.settings.limit && G.time >= G.cfg.settings.limit - 0.5;
-    const rw = recordMatch({ win, killed: p.st.killed, harv: Math.floor(p.st.harv), built: p.st.built });
+    const rw = recordMatch({ win, killed: p.st.killed, harv: Math.floor(p.st.harv), built: p.st.built }, this.init0.net ? 'net' : this.mode());
     const Y = 88;
     const g = this.add.graphics().setScrollFactor(0).setDepth(Z_UI + 10);
-    g.fillStyle(Phaser.Display.Color.HexStringToColor(PAL.ink).color, 0.88).fillRect(10, Y, W - 20, 122);
-    g.lineStyle(2, Phaser.Display.Color.HexStringToColor(win ? PAL.amber : PAL.red).color).strokeRect(10, Y, W - 20, 122);
+    g.fillStyle(Phaser.Display.Color.HexStringToColor(PAL.ink).color, 0.88).fillRect(10, Y, W - 20, 146);
+    g.lineStyle(2, Phaser.Display.Color.HexStringToColor(win ? PAL.amber : PAL.red).color).strokeRect(10, Y, W - 20, 146);
     const t = this.text(W / 2, Y + 10, win ? this.d.ui.win : timeUp ? this.d.ui.timeUp : this.d.ui.lose, win ? 'yellow' : 'red')
       .setOrigin(0.5, 0)
       .setDepth(Z_UI + 11);
@@ -407,7 +454,7 @@ export class HryScene extends Phaser.Scene {
     // слава и задание дня — повод вернуться
     const lv = levelOf(loadProgress().glory);
     const gain = hfmt(this.d.ui.gloryGain, { n: rw.gain });
-    const gl = this.text(W / 2, Y + 44, rw.levelUp ? `${gain} · ${this.d.titles[lv.n - 1]}` : gain, 'yellow')
+    const gl = this.text(W / 2, Y + 44, gain, 'yellow')
       .setOrigin(0.5, 0)
       .setDepth(Z_UI + 11);
     const dl = rw.dailyNow
@@ -416,12 +463,27 @@ export class HryScene extends Phaser.Scene {
         ? `${this.d.menu.daily}: ${this.d.menu.dailyDone}`
         : hfmt(this.d.ui.dailyLeft, { p: rw.daily.p, n: rw.daily.n });
     const dt = this.text(W / 2, Y + 58, dl, rw.dailyNow ? 'green' : 'mist').setOrigin(0.5, 0).setDepth(Z_UI + 11);
-    const st = [i1, t1, i2, t2, gl, dt];
+    const st: Phaser.GameObjects.GameObject[] = [i1, t1, i2, t2, gl, dt];
+    // испытание пройдено, что-то открылось — главное; иначе после поражения — почему и что попробовать
+    const news = rw.ladderUp
+      ? hfmt(this.d.ui.ladderUp, { n: rw.ladderUp })
+      : rw.levelUp
+        ? `${this.d.ui.levelUp} ${this.d.titles[lv.n - 1]}`
+        : rw.unlocked.length
+        ? hfmt(this.d.ui.unlocked, { list: rw.unlocked.map((k) => (k in this.d.units ? this.d.units[k as Unit['kind']].name : this.d.blds[k as BldKind].name)).join(', ') })
+        : '';
+    if (news) st.push(this.text(W / 2, Y + 74, news, 'green').setOrigin(0.5, 0).setMaxWidth(Math.floor(((W - 28) * 10) / 8)).setCenterAlign().setDepth(Z_UI + 11));
+    else if (!win) {
+      const w = this.d.ui.why;
+      const place = 1 + G.players.filter((q) => q.slot !== this.slot && q.alive && power(G, q.slot) > power(G, this.slot)).length;
+      const tip = timeUp && !this.init0.net ? hfmt(w.power, { p: place }) : p.st.harv < 2500 ? w.harv : p.tier === 1 ? w.up : p.st.killed < 10 ? w.army : w.tower;
+      st.push(this.text(W / 2, Y + 74, tip, 'sand').setOrigin(0.5, 0).setMaxWidth(Math.floor(((W - 28) * 10) / 8)).setCenterAlign().setDepth(Z_UI + 11));
+    }
     if (rw.levelUp || rw.dailyNow) this.time.delayedCall(700, () => this.audio.play('hReady'));
     // «Ещё раз» и «Меню» рядом; без меню (превью одним файлом) — одна кнопка по центру
     const exit = this.init0.onExit;
     const ax = exit ? 52 : W / 2;
-    const by = Y + 92;
+    const by = Y + 118;
     const bg = this.add
       .rectangle(ax, by, exit ? 68 : 100, 22, Phaser.Display.Color.HexStringToColor(PAL.amber).color)
       .setScrollFactor(0)
@@ -671,6 +733,8 @@ export class HryScene extends Phaser.Scene {
       case 'm':
         if (ev.to === -1 || ev.to === this.slot) {
           this.toast(msgText(this.d, ev), ev.tone);
+          if (ev.to === this.slot && (ev.k === 'baseAttacked' || ev.k === 'harvAttacked'))
+            this.alert = { x: ev.x * SCALE, y: ev.y * SCALE, until: tn + 7000 };
           const snd = MSG_SFX[ev.k];
           if (snd) this.audio.play(snd);
         }
@@ -849,7 +913,56 @@ export class HryScene extends Phaser.Scene {
     this.bar(g, x, y, w, v, v > 0.6 ? PAL.green : v > 0.3 ? PAL.amber : PAL.red);
   }
 
+  /**
+   * Стрелка у края экрана к месту атаки (база или хрюкомбайн вне экрана), мигает 7 секунд.
+   * Тап по ней — камера туда. На экране место и так видно — стрелки нет.
+   */
+  private drawAlert(): void {
+    const g = this.alertG.clear();
+    this.alertAt = null;
+    const a = this.alert;
+    const tn = this.time.now;
+    if (!a || tn > a.until || this.ended) return;
+    const cam = this.cameras.main;
+    const sx = a.x - cam.scrollX;
+    const sy = a.y - cam.scrollY;
+    if (sx > 0 && sx < W && sy > TOP && sy < PANEL_Y) return;
+    const cx = W / 2;
+    const cy = (TOP + PANEL_Y) / 2;
+    const dx = sx - cx;
+    const dy = sy - cy;
+    const k = Math.min((W / 2 - 10) / Math.abs(dx || 1e-6), ((PANEL_Y - TOP) / 2 - 22) / Math.abs(dy || 1e-6));
+    const ax = Math.round(cx + dx * k);
+    const ay = Math.round(cy + dy * k);
+    this.alertAt = [ax, ay];
+    if ((tn / 250) % 2 < 1) {
+      const l = Math.hypot(dx, dy) || 1;
+      const ux = dx / l;
+      const uy = dy / l;
+      g.fillStyle(this.col(PAL.ink), 1).fillCircle(ax, ay, 8);
+      g.fillStyle(this.col(PAL.red), 1).fillTriangle(
+        Math.round(ax + ux * 7),
+        Math.round(ay + uy * 7),
+        Math.round(ax - ux * 4 - uy * 5),
+        Math.round(ay - uy * 4 + ux * 5),
+        Math.round(ax - ux * 4 + uy * 5),
+        Math.round(ay - uy * 4 - ux * 5),
+      );
+    }
+  }
+
+  /** Тап по стрелке атаки: камера к месту. true — тап съеден. */
+  private alertTap(x: number, y: number): boolean {
+    const a = this.alert;
+    if (!a || !this.alertAt || Math.hypot(x - this.alertAt[0], y - this.alertAt[1]) > 14) return false;
+    this.centerOn(a.x, a.y);
+    this.alert = null;
+    this.audio.play('click');
+    return true;
+  }
+
   private drawFx(): void {
+    this.drawAlert();
     const g = this.fxG.clear();
     const tn = this.time.now;
     this.fx = this.fx.filter((f) => tn - f.t0 < f.dur);
@@ -1005,6 +1118,7 @@ export class HryScene extends Phaser.Scene {
       window.clearTimeout(g.timer);
       this.gest = null;
       if (g.mini) return;
+      if (!g.moved && (this.squadTap(g.sx, g.sy, g.long) || this.abilTap(g.sx, g.sy) || this.alertTap(g.sx, g.sy))) return;
       const cam = this.cameras.main;
       if (!g.moved) this.tapAt(g.sx + cam.scrollX, g.sy + cam.scrollY, g.long);
       else if (g.long && this.box) this.boxSelect();
@@ -1273,6 +1387,19 @@ export class HryScene extends Phaser.Scene {
       const on = this.audio.toggle();
       this.muteBtn.setTexture(ICON_KEY(on ? 'sound' : 'mute'));
     });
+    // с ботами — ускорение ×2 (пока строишься и копишь); в сети время общее, кнопки нет
+    if (!this.init0.net) {
+      const base = this.speed;
+      const btn = this.tiny(W - 52, 3, 'x1', 'mist');
+      btn.setInteractive({ hitArea: new Phaser.Geom.Rectangle(-6, -4, 22, 16), hitAreaCallback: Phaser.Geom.Rectangle.Contains });
+      btn.on('pointerup', () => {
+        const fast = this.speed === base;
+        this.speed = fast ? base * 2 : base;
+        btn.setText(fast ? 'x2' : 'x1').setFont(fast ? 'tiny-yellow' : 'tiny-mist');
+        this.audio.play('click');
+      });
+      this.speedBtn = btn;
+    }
     this.bossBar = this.add.graphics().setScrollFactor(0).setDepth(Z_UI + 1);
     this.toastT = this.text(W / 2, TOP + 6, '', 'sand').setOrigin(0.5, 0).setMaxWidth(W - 8).setCenterAlign();
     this.title = this.text(3, PANEL_Y + 3, '', 'sand');
@@ -1282,6 +1409,11 @@ export class HryScene extends Phaser.Scene {
     this.tipR = this.text(4, 0, '', 'coral').setDepth(Z_UI + 5).setMaxWidth(TIP_WRAP);
     this.hotG = this.add.graphics().setScrollFactor(0).setDepth(Z_UI + 4);
     this.goalBg = this.add.graphics().setScrollFactor(0).setDepth(Z_UI + 1);
+    this.alertG = this.add.graphics().setScrollFactor(0).setDepth(Z_UI + 3);
+    this.squadG = this.add.graphics().setScrollFactor(0).setDepth(Z_UI + 1);
+    this.squadT = [0, 1, 2].map((i) => this.tiny(SQ_X + 5, SQ_Y + i * SQ_STEP + 4, String(i + 1), 'mist').setDepth(Z_UI + 2));
+    this.abilG = this.add.graphics().setScrollFactor(0).setDepth(Z_UI + 1);
+    this.abilI = this.add.image(AB_X + AB_S / 2, AB_Y + AB_S / 2, ICON_KEY('attack')).setScrollFactor(0).setDepth(Z_UI + 2).setVisible(false);
     this.goalT = this.text(4, PANEL_Y - 11, '', 'yellow').setDepth(Z_UI + 2);
     this.showTip(null);
     for (let i = 0; i < SLOTS; i++) {
@@ -1383,6 +1515,8 @@ export class HryScene extends Phaser.Scene {
       }
     } else this.hudTime.setText(`${(s / 60) | 0}:${String(s % 60).padStart(2, '0')}`);
     this.updateGoal(p);
+    this.drawSquads();
+    this.drawAbil(p);
     const tn = this.time.now;
     this.toasts = this.toasts.filter((t) => t.until > tn);
     const last = this.toasts[this.toasts.length - 1];
@@ -1397,6 +1531,15 @@ export class HryScene extends Phaser.Scene {
     } else if (this.G.bossSpot) {
       bg.fillStyle(this.col(PAL.red), (tn / 300) % 2 < 1 ? 1 : 0.3).fillRect(40, TOP, 100, 2);
     }
+  }
+
+  private mode(): SoloMode {
+    return this.init0.net ? 'std' : (this.init0.mode ?? 'std');
+  }
+
+  /** Закрыто постепенным открытием (только матч с ботами). */
+  private locked(k: string): boolean {
+    return !this.init0.net && isLocked(k, this.played);
   }
 
   /**
@@ -1436,6 +1579,90 @@ export class HryScene extends Phaser.Scene {
     g.fillStyle(this.col(PAL.ink), 0.75).fillRect(0, PANEL_Y - 13, Math.round(this.goalT.width) + 8, 13);
   }
 
+  /** Живые юниты отряда i (погибшие выпадают). */
+  private squadUnits(i: number): number[] {
+    const live = this.squads[i].filter((id) => {
+      const e = this.G.ents.get(id);
+      return !!e && e.cat === 'u' && e.owner === this.slot;
+    });
+    this.squads[i] = live;
+    return live;
+  }
+
+  private drawSquads(): void {
+    const g = this.squadG.clear();
+    const on = this.started && !this.ended && this.G.players[this.slot].alive;
+    for (let i = 0; i < 3; i++) {
+      const n = on ? this.squadUnits(i).length : 0;
+      this.squadT[i].setVisible(on).setFont(n ? 'tiny-yellow' : 'tiny-mist');
+      if (!on) continue;
+      const y = SQ_Y + i * SQ_STEP;
+      g.fillStyle(this.col(PAL.ink), n ? 0.9 : 0.55).fillRect(SQ_X, y, SQ_W, SQ_H);
+      g.lineStyle(1, this.col(n ? PAL.amber : PAL.dusk), 1).strokeRect(SQ_X + 0.5, y + 0.5, SQ_W - 1, SQ_H - 1);
+    }
+  }
+
+  /**
+   * Тап по фишке отряда: выбрать его. Выбраны свиньи и фишка пустая или держали долго — записать их в отряд.
+   * true — тап съеден.
+   */
+  private squadTap(x: number, y: number, long: boolean): boolean {
+    if (x < SQ_X - 3 || x > SQ_X + SQ_W + 3) return false;
+    const i = Math.floor((y - SQ_Y + 1) / SQ_STEP);
+    if (i < 0 || i > 2 || y > SQ_Y + i * SQ_STEP + SQ_H + 2) return false;
+    const sel = this.myUnits().map((u) => u.id);
+    const have = this.squadUnits(i);
+    if (sel.length && (long || !have.length)) {
+      this.squads[i] = sel;
+      this.toast(hfmt(this.d.ui.squadSaved, { n: i + 1 }), 'good', 1800);
+      this.audio.play('hReady');
+    } else if (have.length) {
+      this.clearSel();
+      for (const id of have) this.sel.add(id);
+      this.audio.play('click');
+    } else {
+      this.showTip({ h: hfmt(this.d.ui.squadH, { n: i + 1 }), b: this.d.ui.squadB }, 5000);
+      this.audio.play('click');
+    }
+    this.updatePanel();
+    return true;
+  }
+
+  /** Кнопка способности клана: значок, затемнение на перезарядке, мигание, пока действует. */
+  private drawAbil(p: Game['players'][number]): void {
+    const g = this.abilG.clear();
+    const on = this.started && !this.ended && p.alive && !this.placing;
+    this.abilI.setVisible(on);
+    if (!on) return;
+    const t = this.G.time - (Number.isFinite(p.ab) ? p.ab : -ABIL_CD);
+    const active = t < ABIL_DUR && p.clan !== 2;
+    const left = Math.max(0, ABIL_CD - t);
+    this.abilI.setTexture(ICON_KEY(AB_ICON[p.clan] ?? 'attack')).setAlpha(left > 0 && !active ? 0.5 : 1);
+    g.fillStyle(this.col(PAL.night), 1).fillRect(AB_X, AB_Y, AB_S, AB_S);
+    if (left > 0 && !active) g.fillStyle(this.col(PAL.ink), 0.7).fillRect(AB_X, AB_Y, AB_S, Math.round((AB_S * left) / ABIL_CD));
+    const blink = (this.time.now / 300) % 2 < 1;
+    g.lineStyle(2, this.col(active ? (blink ? PAL.yellow : PAL.amber) : left > 0 ? PAL.dusk : PAL.amber), 1).strokeRect(AB_X, AB_Y, AB_S, AB_S);
+  }
+
+  private abilTap(x: number, y: number): boolean {
+    if (x < AB_X - 3 || x > AB_X + AB_S + 3 || y < AB_Y - 3 || y > AB_Y + AB_S + 3) return false;
+    const p = this.G.players[this.slot];
+    if (!p.alive) return false;
+    const a = this.d.ui.abil[p.clan];
+    const left = Math.ceil(ABIL_CD - (this.G.time - (Number.isFinite(p.ab) ? p.ab : -ABIL_CD)));
+    if (left > 0) {
+      this.audio.play('denied');
+      this.showTip({ h: a.name, b: a.desc, r: hfmt(this.d.ui.abilWait, { n: left }) });
+      return true;
+    }
+    this.send({ t: 'ability' });
+    // в сети ответ придёт кадром — до него считаем включённой, чтобы не жать дважды
+    p.ab = this.G.time;
+    this.toast(a.name + '!', 'good', 2000);
+    this.audio.play('hReady');
+    return true;
+  }
+
   private toast(s: string, tone: string, ms = 3200): void {
     this.toasts.push({ s, tone, until: this.time.now + ms });
     if (this.toasts.length > 4) this.toasts.shift();
@@ -1465,6 +1692,7 @@ export class HryScene extends Phaser.Scene {
     const own = ownBlds(G, this.slot);
     const adv = this.advice();
     for (const k of STRUCTS) {
+      if (this.locked(k)) continue;
       const bd = B[k];
       const name = d.blds[k].name;
       const qs = p.bqs.filter((q) => q.k === k);
@@ -1518,6 +1746,14 @@ export class HryScene extends Phaser.Scene {
       );
     }
     if (p.bqs.some((q) => !q.ready)) specs.push({ icon: 'cancel', tip: this.tipOf('unbuild'), on: () => this.send({ t: 'cancelBuild' }) });
+  }
+
+  /** «Силён против: …» — по множителям урона юнита (что сейчас спрятано в цифрах). */
+  private strongVs(k: Unit['kind']): string {
+    const m = U[k].mult;
+    if (!m) return '';
+    const best = (['light', 'heavy', 'building'] as const).reduce((a, b) => (m[b] > m[a] ? b : a));
+    return hfmt(this.d.ui.strongVs, { t: this.d.ui.armor[best] });
   }
 
   private tipOf(id: TipId): Tip {
@@ -1575,6 +1811,7 @@ export class HryScene extends Phaser.Scene {
       const list = TRAIN[b.kind];
       if (list)
         for (const k of list) {
+          if (this.locked(k)) continue;
           const ud = U[k];
           const n = b.q.filter((x) => x === k).length;
           let why = '';
@@ -1588,7 +1825,7 @@ export class HryScene extends Phaser.Scene {
             off: !!why,
             lit: b.q[0] === k,
             prog: b.q[0] === k ? b.prog : undefined,
-            tip: { h: `${d.units[k].name} · ${ud.cost}`, b: d.units[k].desc, r: why || undefined },
+            tip: { h: `${d.units[k].name} · ${ud.cost}`, b: `${d.units[k].desc}. ${this.strongVs(k)}`, r: why || undefined },
             on: () => this.send({ t: 'train', bid: b.id, k }),
           });
         }

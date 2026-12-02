@@ -65,6 +65,9 @@ export interface HDict {
     level: string;
     daily: string;
     dailyDone: string;
+    quick: string;
+    ladder: string;
+    ladderDone: string;
   };
   /** Звания по уровням славы (с 1-го). */
   titles: string[];
@@ -113,6 +116,19 @@ export interface HDict {
     levelUp: string;
     dailyDone: string;
     dailyLeft: string;
+    /** Совет после поражения: почему проиграл и что попробовать (≤ 2 строки по 20 знаков). */
+    why: { harv: string; up: string; army: string; tower: string; power: string };
+    /** Способность клана по номеру клана. */
+    abil: { name: string; desc: string }[];
+    abilWait: string;
+    /** Отряды 1-2-3 у левого края поля. */
+    squadH: string;
+    squadB: string;
+    squadSaved: string;
+    strongVs: string;
+    armor: { light: string; heavy: string; building: string };
+    ladderUp: string;
+    unlocked: string;
   };
 }
 
@@ -139,8 +155,8 @@ const ru: HDict = {
     home: { name: 'Дом', desc: 'Потеряете дом — выбываете' },
     silo: { name: 'Склад', desc: 'Сюда везут трюфели. Хрюкомбайн в подарок' },
     trough: { name: 'Корыто', desc: '+8 к лимиту войска' },
-    pen: { name: 'Свинарник', desc: 'Вилочники и пращники' },
-    shop: { name: 'Мастерская', desc: 'Кабаны, хрюкоциклы, желудомёты' },
+    pen: { name: 'Свинарник', desc: 'Вилочники и пращники, +8 к лимиту войска' },
+    shop: { name: 'Мастерская', desc: 'Кабаны, хрюкоциклы, желудомёты, +8 к лимиту' },
     yard: { name: 'Стройдвор', desc: 'Ещё одна стройка одновременно' },
     tower: { name: 'Сторожка', desc: 'Обстреливает врагов' },
   },
@@ -236,6 +252,9 @@ const ru: HDict = {
     level: 'Ур. {n} · {t}',
     daily: 'Задание дня',
     dailyDone: 'выполнено',
+    quick: 'Быстрый бой',
+    ladder: 'Испытание {n}/10',
+    ladderDone: 'Все испытания',
   },
   titles: ['Поросёнок', 'Подсвинок', 'Хрюн', 'Копатель', 'Боров', 'Хряк', 'Вожак', 'Атаман', 'Князь фермы', 'Король трюфелей'],
   dailies: {
@@ -284,9 +303,30 @@ const ru: HDict = {
     finalMin: 'Минута до финала!',
     timeUp: 'Время вышло',
     gloryGain: '+{n} славы',
-    levelUp: 'Новое звание!',
+    levelUp: 'Новое звание:',
     dailyDone: 'Задание дня +{n}',
     dailyLeft: 'Задание: {p}/{n}',
+    why: {
+      harv: 'Мало трюфелей: больше хрюкомбайнов',
+      up: 'Улучши дом: откроются кабаны',
+      army: 'Держи войско у дома, не по одному',
+      tower: 'Сторожки у дома держат натиск',
+      power: 'Сила базы: {p}-е место. Копи войско',
+    },
+    abil: [
+      { name: 'Рывок', desc: 'Войска бегут в полтора раза быстрее 10 секунд' },
+      { name: 'Жатва', desc: 'Хрюкомбайны копают втрое быстрее 10 секунд' },
+      { name: 'Стены', desc: 'Все постройки сразу чинятся на треть' },
+      { name: 'Ярость', desc: 'Войска бьют на 40% сильнее 10 секунд' },
+    ],
+    abilWait: 'Готово через {n} с',
+    squadH: 'Отряд {n}',
+    squadB: 'Тап — выбрать отряд. Выбери свиней и подержи кнопку — записать',
+    squadSaved: 'Отряд {n} записан',
+    strongVs: 'Силён против: {t}',
+    armor: { light: 'лёгких', heavy: 'тяжёлых', building: 'построек' },
+    ladderUp: 'Испытание {n} пройдено!',
+    unlocked: 'Новое: {list}',
   },
 };
 
@@ -313,8 +353,8 @@ const en: HDict = {
     home: { name: 'House', desc: 'Lose the house and you are out' },
     silo: { name: 'Silo', desc: 'Truffles go here. Comes with a harvester' },
     trough: { name: 'Trough', desc: '+8 army limit' },
-    pen: { name: 'Pigpen', desc: 'Pitchforks and slingers' },
-    shop: { name: 'Workshop', desc: 'Boars, hogcycles, acornpults' },
+    pen: { name: 'Pigpen', desc: 'Pitchforks and slingers, +8 army limit' },
+    shop: { name: 'Workshop', desc: 'Boars, hogcycles, acornpults, +8 army limit' },
     yard: { name: 'Builder yard', desc: 'One more build at a time' },
     tower: { name: 'Watchtower', desc: 'Shoots at enemies' },
   },
@@ -410,6 +450,9 @@ const en: HDict = {
     level: 'Lv {n} · {t}',
     daily: 'Daily task',
     dailyDone: 'done',
+    quick: 'Quick battle',
+    ladder: 'Trial {n}/10',
+    ladderDone: 'All trials',
   },
   titles: ['Piglet', 'Shoat', 'Grunter', 'Digger', 'Barrow', 'Hog', 'Leader', 'Chieftain', 'Farm Prince', 'Truffle King'],
   dailies: {
@@ -458,9 +501,30 @@ const en: HDict = {
     finalMin: 'One minute to the finale!',
     timeUp: 'Time is up',
     gloryGain: '+{n} glory',
-    levelUp: 'New rank!',
+    levelUp: 'New rank:',
     dailyDone: 'Daily task +{n}',
     dailyLeft: 'Task: {p}/{n}',
+    why: {
+      harv: 'Few truffles: build more harvesters',
+      up: 'Upgrade your house to unlock boars',
+      army: 'Keep your army together at home',
+      tower: 'Towers by the house hold the line',
+      power: 'Base power: place {p}. Build an army',
+    },
+    abil: [
+      { name: 'Dash', desc: 'Troops run 50% faster for 10 seconds' },
+      { name: 'Reap', desc: 'Harvesters dig 3× faster for 10 seconds' },
+      { name: 'Walls', desc: 'All buildings repair a third at once' },
+      { name: 'Rage', desc: 'Troops hit 40% harder for 10 seconds' },
+    ],
+    abilWait: 'Ready in {n} s',
+    squadH: 'Squad {n}',
+    squadB: 'Tap to select. Select pigs and hold the button to save',
+    squadSaved: 'Squad {n} saved',
+    strongVs: 'Strong vs: {t}',
+    armor: { light: 'light', heavy: 'heavy', building: 'buildings' },
+    ladderUp: 'Trial {n} cleared!',
+    unlocked: 'New: {list}',
   },
 };
 

@@ -23,6 +23,13 @@ import {
   TIER_POP,
   TRAIN,
   TROUGH_POP,
+  PEN_POP,
+  HARV_REFUND,
+  CATCHUP_BONUS,
+  ABIL,
+  ABIL_CD,
+  ABIL_DUR,
+  DEFEND_R,
   TURF_COST,
   U,
   UPG,
@@ -176,6 +183,7 @@ export function createGame(cfg: GameConfig): Game {
       yards: 0,
       upg: null,
       alertT: -99,
+      ab: -ABIL_CD,
       cap: STORE_BASE + STORE_SILO,
       fullT: -99,
       harvs: 1,
@@ -191,6 +199,12 @@ export function createGame(cfg: GameConfig): Game {
     addUnit(G, 'harv', p.slot, ...mp(13.5 * T, 11.4 * T));
     addUnit(G, 'fork', p.slot, ...mp(8.2 * T, 12.4 * T));
     addUnit(G, 'fork', p.slot, ...mp(9.8 * T, 12.4 * T));
+    if (cfg.settings.army) {
+      // быстрый бой: сразу свинарник и отряд — бой с первой минуты
+      addBuilding(G, 'pen', p.slot, ...mr(8, 4, 2, 2));
+      for (let i = 0; i < 6; i++) addUnit(G, 'fork', p.slot, ...mp((7.6 + i * 1.1) * T, 13.6 * T));
+      for (let i = 0; i < 4; i++) addUnit(G, 'sling', p.slot, ...mp((8.2 + i * 1.1) * T, 14.7 * T));
+    }
   }
   recalcPop(G);
   updZone(G);
@@ -199,8 +213,15 @@ export function createGame(cfg: GameConfig): Game {
 
 /* ---------- Движение ---------- */
 
+/** Способность клана сейчас действует. */
+export function abilOn(G: Game, slot: number, clan: number): boolean {
+  const p = G.players[slot];
+  return !!p && p.clan === clan && G.time - p.ab < ABIL_DUR;
+}
+
 function spd(G: Game, u: Unit): number {
-  return U[u.kind].spd * (u.owner >= 0 ? clanMods(G.players[u.owner].clan).spd : 1);
+  if (u.owner < 0) return U[u.kind].spd;
+  return U[u.kind].spd * clanMods(G.players[u.owner].clan).spd * (u.kind !== 'harv' && abilOn(G, u.owner, 0) ? ABIL.dash : 1);
 }
 
 function setDest(G: Game, u: Unit, x: number, y: number, keep = false): void {
@@ -423,6 +444,11 @@ function removeEnt(G: Game, e: Ent): boolean {
 function kill(G: Game, e: Ent, by: number): void {
   if (!removeEnt(G, e)) return;
   if (e.owner >= 0) G.players[e.owner].st.lost++;
+  // потеря хрюкомбайна не ломает партию: треть цены назад
+  if (e.cat === 'u' && e.kind === 'harv' && e.owner >= 0) {
+    const p = G.players[e.owner];
+    p.credits = Math.min(p.cap, p.credits + U.harv.cost * HARV_REFUND);
+  }
   if (by >= 0 && by !== e.owner) G.players[by].st.killed++;
   if (e.cat === 'u' && e.kind === 'wolf') {
     if (G.wolf === e.id) G.wolf = 0;
@@ -454,7 +480,8 @@ function eliminate(G: Game, slot: number): void {
 
 function doAttack(G: Game, u: Unit, t: Ent): void {
   const d = U[u.kind];
-  const m = clanMods(u.owner >= 0 ? G.players[u.owner].clan : -1);
+  const m0 = clanMods(u.owner >= 0 ? G.players[u.owner].clan : -1);
+  const m = { dmg: m0.dmg * (u.owner >= 0 && abilOn(G, u.owner, 3) ? ABIL.rage : 1) };
   if (d.splash) {
     G.events.push({ e: 's', p: 1, x1: u.x | 0, y1: u.y | 0, x2: t.x | 0, y2: t.y | 0 });
     const c = { x: t.x, y: t.y };
@@ -618,7 +645,7 @@ function updHarv(G: Game, u: Unit): void {
   const m = clanMods(G.players[u.owner].clan);
   const cap = harvCap(G.players[u.owner].clan);
   const pl = G.players[u.owner];
-  const rate = 32 * m.hrate * (pl.bot ? botLevel(G.cfg.settings.bots).hrate : 1);
+  const rate = 32 * m.hrate * (pl.bot ? botLevel(G.cfg.settings.bots).hrate * (1 + Math.min(1, Math.max(0, G.cfg.settings.boost ?? 0))) : 1) * (abilOn(G, u.owner, 1) ? ABIL.harvest : 1);
   // бьют в поле — бросить работу и к складу (довезти, что накопал); вернётся сам, когда станет тихо
   if (!u.flee && !u.stay && u.ord.t === 'idle' && G.time - u.lastHit < 0.2 && (u.hs === 'seek' || u.hs === 'go' || u.hs === 'harv')) {
     unreserve(G, u);
@@ -750,8 +777,10 @@ function updHarv(G: Game, u: Unit): void {
       }
       const a = Math.min(u.load, (s.kind === 'home' ? 60 : 150) * DT, p.cap - p.credits);
       u.load -= a;
-      p.credits += a;
-      p.st.harv += a;
+      // отстающему склад даёт больше: партия реже решается на 5-й минуте
+      const got = Math.min(p.cap - p.credits, a * (p.behind ? 1 + CATCHUP_BONUS : 1));
+      p.credits += got;
+      p.st.harv += got;
       if (u.load <= 0.01) {
         u.load = 0;
         u.hs = u.stay || u.flee ? 'park' : 'seek';
@@ -1154,19 +1183,24 @@ export function recalcPop(G: Game): void {
     p.cap = STORE_BASE;
     p.harvs = 0;
   }
+  const army = G.players.map(() => 0);
   for (const e of G.ents.values()) {
     if (e.owner < 0) continue;
     const p = G.players[e.owner];
     if (e.cat === 'u') {
       p.popUsed += U[e.kind].pop;
       if (e.kind === 'harv') p.harvs++;
+      else army[e.owner] += U[e.kind].cost;
     } else if (e.kind === 'trough') p.popCap += TROUGH_POP;
+    else if (e.kind === 'pen' || e.kind === 'shop') p.popCap += PEN_POP;
     else if (e.kind === 'yard') p.yards++;
     else if (e.kind === 'silo') p.cap += STORE_SILO;
   }
+  const lead = Math.max(...G.players.map((p, i) => (p.alive ? army[i] : 0)));
   for (const p of G.players) {
     p.popCap = Math.min(POP_MAX, p.popCap);
     p.slots = slotsOf(p.yards);
+    p.behind = p.alive && lead >= 600 && army[p.slot] < lead / 2;
   }
 }
 
@@ -1283,8 +1317,26 @@ export function step(G: Game): void {
     G.bloomT = 160 + G.R() * 90;
     if (G.blooms < 10) bloom(G);
   }
+  if (G.tick % 20 === 10) autoDefend(G);
   const limit = G.cfg.settings.limit ?? 0;
   if (limit > 0 && G.time >= limit) finale(G);
+}
+
+/**
+ * Войска у дома сами защищают базу (раз в секунду, только у живых игроков — боты делают это в botThink):
+ * свободные бойцы в DEFEND_R клетках от атакованной постройки идут туда с атакой по пути.
+ */
+function autoDefend(G: Game): void {
+  for (const p of G.players) {
+    if (p.bot || !p.alive) continue;
+    const hit = ownBlds(G, p.slot).find((b) => G.time - b.lastHit < 2);
+    if (!hit) continue;
+    const ids: number[] = [];
+    for (const e of G.ents.values())
+      if (e.cat === 'u' && e.owner === p.slot && e.kind !== 'harv' && e.ord.t === 'idle' && !e.tgt && Math.hypot(e.x - hit.x, e.y - hit.y) < DEFEND_R * T)
+        ids.push(e.id);
+    if (ids.length) applyCmd(G, p.slot, { t: 'move', ids, x: hit.x, y: hit.y, am: true });
+  }
 }
 
 /**
@@ -1678,6 +1730,14 @@ export function applyCmd(G: Game, slot: number, c: Cmd): void {
     }
     case 'surrender': {
       eliminate(G, slot);
+      return;
+    }
+    case 'ability': {
+      const p = G.players[slot];
+      if (!p.alive || G.time - p.ab < ABIL_CD) return;
+      p.ab = G.time;
+      // Наф-Наф «Стены»: постройки сразу чинятся на долю прочности
+      if (p.clan === 2) for (const b of ownBlds(G, slot)) b.hp = Math.min(b.maxHp, b.hp + b.maxHp * ABIL.walls);
       return;
     }
   }
