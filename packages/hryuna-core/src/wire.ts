@@ -45,6 +45,6 @@ export type ClientMsgT =
   /** tag — метка карточки «Собрать комнату» из Telegram: все, кто нажал её, попадают в одну комнату. */
   | { t: 'join'; code?: string; nick: string; clan: number; seat?: string; tag?: string }
   | { t: 'me'; nick: string; clan: number }
-  | { t: 'start' }
+  | { t: 'start'; coop?: boolean }
   | { t: 'cmd'; c: Cmd }
   | { t: 'ping'; n: number };

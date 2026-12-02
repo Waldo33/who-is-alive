@@ -203,6 +203,8 @@ export interface GameSettings {
   army?: boolean;
   /** Испытание: боты копают быстрее на эту долю (0,1 — на 10%). */
   boost?: number;
+  /** Вместе против ботов: живые игроки — одна команда (общий обзор, друг друга не бьют), боты — другая. */
+  coop?: boolean;
 }
 
 export interface GameConfig {
@@ -232,6 +234,8 @@ export interface Game {
   wolf: number;
   wolfT: number;
   bloomT: number;
+  /** Золотая поляна в центре уже проросла. */
+  gold?: boolean;
   blooms: number;
   turf: number[];
   boss: number;

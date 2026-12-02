@@ -34,6 +34,8 @@ export interface MatchStats {
   killed: number;
   harv: number;
   built: number;
+  /** Каким кланом играл (клан недели — бонус славы). */
+  clan?: number;
 }
 
 export interface MatchReward {
@@ -64,6 +66,15 @@ const DAILY_OF: Record<DailyId, (s: MatchStats) => number> = {
 };
 
 const fresh = (): Progress => ({ glory: 0, matches: 0, wins: 0, day: '', dp: 0, dd: false, goals: 0, ladder: 0 });
+
+/** Клан недели: за бой этим кланом — бонус славы. Неделя — с понедельника, у всех один и тот же клан. */
+export const CLAN_WEEK_BONUS = 10;
+export function weekClan(day: string): number {
+  const t = Date.parse(day + 'T00:00:00Z');
+  if (!Number.isFinite(t)) return 0;
+  // 1970-01-01 — четверг: +3 дня, чтобы неделя начиналась с понедельника
+  return Math.floor((t / 86_400_000 + 3) / 7) % 4;
+}
 
 export const LADDER_N = 10;
 export const LADDER_BONUS = 20;
@@ -160,6 +171,7 @@ export function recordMatch(s: MatchStats, mode: SoloMode | 'net' = 'std'): Matc
       gain += DAILY_BONUS;
     }
   }
+  if (s.clan === weekClan(p.day)) gain += CLAN_WEEK_BONUS;
   let ladderUp = 0;
   if (mode === 'ladder' && s.win && p.ladder < LADDER_N) {
     p.ladder++;

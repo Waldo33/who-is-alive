@@ -160,7 +160,7 @@ export class Room {
   }
 
   /** Начать матч: может хозяин комнаты, пустые места — боты. */
-  start(conn: Conn): string | null {
+  start(conn: Conn, coop = false): string | null {
     const i = this.seatOf(conn);
     if (i !== this.host) return 'not_host';
     if (this.G && !this.G.over) return 'started';
@@ -183,7 +183,8 @@ export class Room {
       if (seat < this.seats.length) this.slotOf.set(seat, slot);
     });
     // передышка, как в игре с ботами: 5 минут боты и живые сами друг на друга не нападают
-    this.G = newGame(randomInt(2 ** 31), players, { peace: PEACE_S });
+    // coop — все люди вместе против ботов (общий обзор, друг друга не бьют)
+    this.G = newGame(randomInt(2 ** 31), players, coop ? { peace: PEACE_S, coop: true } : { peace: PEACE_S });
     const G = this.G;
     this.viewers = G.players.map((p) => viewer(G, p.slot));
     this.queue = [];

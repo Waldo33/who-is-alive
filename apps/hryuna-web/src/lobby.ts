@@ -15,7 +15,8 @@ export interface LobbyOptions {
   nick: string;
   clan: number;
   onMe(nick: string, clan: number): void;
-  onStart(): void;
+  /** coop — вместе против ботов. */
+  onStart(coop: boolean): void;
   onBack(): void;
 }
 
@@ -95,10 +96,14 @@ export function mountLobby(el: HTMLElement, o: LobbyOptions): LobbyView {
               .join('')}</ul></div>`
           : ''
       }
-      ${host ? `<button type="button" class="btn" data-start>${esc(m.start)}</button>` : `<p class="tag">${esc(st ? m.waitHost : m.link)}</p>`}
+      ${
+        host
+          ? `<div class="hry-modes"><button type="button" class="btn" data-start="ffa">${esc(m.ffa)}</button><button type="button" class="btn" data-start="coop">${esc(m.coop)}</button></div>`
+          : `<p class="tag">${esc(st ? m.waitHost : m.link)}</p>`
+      }
       ${note ? `<p class="hry-err" role="status">${esc(note)}</p>` : ''}`;
     root.querySelector('.hry-back')!.addEventListener('click', o.onBack);
-    root.querySelector('[data-start]')?.addEventListener('click', o.onStart);
+    root.querySelectorAll<HTMLButtonElement>('[data-start]').forEach((b) => b.addEventListener('click', () => o.onStart(b.dataset.start === 'coop')));
     root.querySelector('[data-invite]')?.addEventListener('click', () => void invite());
     const inp = root.querySelector<HTMLInputElement>('.hry-name')!;
     inp.addEventListener('change', () => {
@@ -205,7 +210,9 @@ const CSS = `
 .hry-res img{image-rendering:pixelated;width:24px}
 .hry-res small{margin-left:auto;font-size:7px;color:#8b9bb4}
 .hry-lobby .btn{width:min(280px,82vw)}
-@media (max-height:620px){.hry-lobby{gap:8px;padding-top:calc(56px + max(env(safe-area-inset-top),var(--tg-top,0px)))}.hry-roomcode b{font-size:20px}.hry-clans button{min-height:48px}}
+.hry-lobby .hry-modes{width:min(280px,82vw)}
+.hry-lobby .hry-modes .btn{width:auto;min-width:0}
+@media (max-height:620px){.hry-lobby{gap:8px;padding-top:calc(56px + max(env(safe-area-inset-top),var(--tg-top,0px)))}.hry-roomcode b{font-size:20px}.hry-clans button{min-height:48px}.hry-seats{padding:8px;gap:2px}.hry-seats li{min-height:26px}.hry-lobby .hry-modes .btn{min-height:40px;padding:6px 4px}}
 `;
 let lobbyCss = false;
 function ensureLobbyCss(): void {

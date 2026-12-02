@@ -22,6 +22,7 @@ import {
   hfmt,
   msgText,
   newGame,
+  allied,
   ownBlds,
   power,
   shadowGame,
@@ -438,7 +439,7 @@ export class HryScene extends Phaser.Scene {
     const p = G.players[this.slot];
     // финал по времени: дом цел, но сильнейшая база — чужая
     const timeUp = p.alive && !!G.cfg.settings.limit && G.time >= G.cfg.settings.limit - 0.5;
-    const rw = recordMatch({ win, killed: p.st.killed, harv: Math.floor(p.st.harv), built: p.st.built }, this.init0.net ? 'net' : this.mode());
+    const rw = recordMatch({ win, killed: p.st.killed, harv: Math.floor(p.st.harv), built: p.st.built, clan: p.clan }, this.init0.net ? 'net' : this.mode());
     const Y = 88;
     const g = this.add.graphics().setScrollFactor(0).setDepth(Z_UI + 10);
     g.fillStyle(Phaser.Display.Color.HexStringToColor(PAL.ink).color, 0.88).fillRect(10, Y, W - 20, 146);
@@ -608,7 +609,8 @@ export class HryScene extends Phaser.Scene {
     const me = G.players[this.slot];
     const all = !me.alive || G.over || !!this.init0.reveal;
     for (const e of G.ents.values()) {
-      if (e.owner !== this.slot) continue;
+      // в кооперативе обзор общий с союзниками
+      if (e.owner !== this.slot && !allied(G, e.owner, this.slot)) continue;
       if (e.cat === 'u') mark(e.x, e.y, U[e.kind].sight);
       else mark(e.x, e.y, B[e.kind].sight + 1);
     }
@@ -629,8 +631,22 @@ export class HryScene extends Phaser.Scene {
     this.fogTex.refresh();
   }
 
+  /** Выбыл: база пала, а в кооперативе — ещё и вся команда (пока союзники держатся — смотришь за ними). */
+  private out(alive: boolean): boolean {
+    if (alive) return false;
+    const G = this.G;
+    return !G.cfg.settings.coop || !G.players.some((p) => p.alive && allied(G, p.slot, this.slot));
+  }
+
+  /** Победа: в кооперативе — победила своя команда (даже если твоя база уже пала). */
+  private won(): boolean {
+    const G = this.G;
+    if (!G.over || G.winner < 0) return false;
+    return G.cfg.settings.coop ? allied(G, G.winner, this.slot) : G.players[this.slot].alive && G.winner === this.slot;
+  }
+
   private seen(e: Ent): boolean {
-    if (e.owner === this.slot) return true;
+    if (e.owner === this.slot || allied(this.G, e.owner, this.slot)) return true;
     const i = tileOf(e.x, e.y);
     return e.cat === 'b' ? !!this.explored[i] : !!this.vis[i];
   }
@@ -673,7 +689,7 @@ export class HryScene extends Phaser.Scene {
       this.updatePanel();
     }
     const me = G.players[this.slot];
-    if (!this.ended && (G.over || !me.alive)) this.showEnd(me.alive && G.winner === this.slot);
+    if (!this.ended && (G.over || this.out(me.alive))) this.showEnd(this.won());
   }
 
   /**
@@ -723,7 +739,7 @@ export class HryScene extends Phaser.Scene {
       this.updatePanel();
     }
     const me = G.players[this.slot];
-    if (!this.ended && this.centered && (G.over || !me.alive)) this.showEnd(me.alive && G.winner === this.slot);
+    if (!this.ended && this.centered && (G.over || this.out(me.alive))) this.showEnd(this.won());
   }
 
   private onEvent(ev: GameEvent): void {
@@ -732,7 +748,9 @@ export class HryScene extends Phaser.Scene {
     switch (ev.e) {
       case 'm':
         if (ev.to === -1 || ev.to === this.slot) {
-          this.toast(msgText(this.d, ev), ev.tone);
+          // «грибница» в самом центре — это золотая поляна (ядро шлёт старый ключ, чтобы не сломать старые вкладки)
+          const gold = ev.k === 'bloom' && Math.hypot(ev.x - (MW * T) / 2, ev.y - (MH * T) / 2) < T;
+          this.toast(gold ? this.d.ui.gold : msgText(this.d, ev), ev.tone);
           if (ev.to === this.slot && (ev.k === 'baseAttacked' || ev.k === 'harvAttacked'))
             this.alert = { x: ev.x * SCALE, y: ev.y * SCALE, until: tn + 7000 };
           const snd = MSG_SFX[ev.k];
@@ -1191,7 +1209,7 @@ export class HryScene extends Phaser.Scene {
     const hit = this.pick(wx, wy);
     const sx = wx / SCALE;
     const sy = wy / SCALE;
-    if (hit && hit.owner !== this.slot) {
+    if (hit && hit.owner !== this.slot && !allied(this.G, hit.owner, this.slot)) {
       this.send({ t: 'attack', ids, target: hit.id });
       this.marker(hit.x * SCALE, hit.y * SCALE, PAL.red);
       return true;

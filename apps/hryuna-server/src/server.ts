@@ -217,7 +217,7 @@ export function makeServer(opts: { maxPlayers?: number; tick?: boolean; onDraine
           return;
         }
         case 'start': {
-          const e = room ? room.start(conn) : 'no_room';
+          const e = room ? room.start(conn, !!m.coop) : 'no_room';
           if (e) err(e);
           return;
         }

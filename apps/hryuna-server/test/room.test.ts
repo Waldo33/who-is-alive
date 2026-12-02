@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { applyCmd } from '@kto/hryuna-core';
-import { Room } from '../src/room';
+import { allied, applyCmd } from '@kto/hryuna-core';
+import { Room, Rooms } from '../src/room';
 import type { Conn } from '../src/room';
 import type { ServerMsg } from '../src/proto';
 
@@ -52,5 +52,20 @@ describe('комната: итоги и «Ещё раз»', () => {
     r.start(a);
     expect(r.start(a)).toBe('started');
     expect(r.join(phone(), 'x', 1)).toBe('started');
+  });
+});
+
+describe('комната: вместе против ботов', () => {
+  it('хозяин начинает кооператив — в матче люди одна команда', () => {
+    const rooms = new Rooms(12);
+    const r = rooms.create()!;
+    const a = { send: () => undefined, close: () => undefined };
+    const b = { send: () => undefined, close: () => undefined };
+    r.join(a, 'А', 0);
+    r.join(b, 'Б', 1);
+    expect(r.start(a, true)).toBeNull();
+    expect(r.G!.cfg.settings.coop).toBe(true);
+    const humans = r.G!.cfg.players.map((p, i) => (p.bot ? -1 : i)).filter((i) => i >= 0);
+    expect(allied(r.G!, humans[0], humans[1])).toBe(true);
   });
 });

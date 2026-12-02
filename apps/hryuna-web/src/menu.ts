@@ -2,7 +2,7 @@ import { HRY_DICTS, hfmt } from '@kto/hryuna-core';
 import type { UnitKind } from '@kto/hryuna-core';
 import { _draw, UNIT_FRAMES } from './art';
 import { HRY_MENU_MUSIC } from './music';
-import { LADDER_N, dailyState, levelOf, loadProgress } from './progress';
+import { CLAN_WEEK_BONUS, LADDER_N, dailyState, levelOf, loadProgress, weekClan } from './progress';
 import type { SoloMode } from './progress';
 import { getAudio } from './sound/audio';
 
@@ -279,6 +279,7 @@ function progressHtml(lang: HLang): string {
   return `<div class="hry-prog">
     <div class="hry-lv"><span>${esc(hfmt(d.menu.level, { n: lv.n, t: d.titles[lv.n - 1] }))}</span><b><i style="width:${w}%"></i></b></div>
     <p class="hry-daily${t.done ? ' done' : ''}">${esc(d.menu.daily)}: ${esc(task)} · ${t.done ? esc(d.menu.dailyDone) : `${t.p}/${t.n}`}</p>
+    <p class="hry-daily">${esc(hfmt(d.menu.clanWeek, { clan: d.clans[weekClan(p.day)].name, n: CLAN_WEEK_BONUS }))}</p>
   </div>`;
 }
 
