@@ -29,13 +29,21 @@ function menu(lang: HLang, error?: string): void {
 
   function play(l: HLang): void {
     close();
-    game(l);
+    solo(l);
   }
 
   function friends(l: HLang, code?: string): void {
     close();
     room(l, code);
   }
+}
+
+/** Матч с ботами; «Ещё раз» — новый матч с чистой сценой. */
+function solo(lang: HLang): void {
+  const stop = game(lang, undefined, undefined, () => {
+    stop();
+    solo(lang);
+  });
 }
 
 /** Матч на экране: с ботами (без net) или сетевой. Вернёт «убрать». */

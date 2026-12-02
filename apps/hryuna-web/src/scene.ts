@@ -26,6 +26,8 @@ import {
 } from '@kto/hryuna-core';
 import type { BldKind, Cmd, Ent, Game, GameEvent, GameSettings, HDict, HFrame, MsgKey, PlayerSpec, TipId, Unit } from '@kto/hryuna-core';
 import { registerFonts } from './font';
+import { DAILY_BONUS, GOALS_N, botsChoice, goalReached, levelOf, loadProgress, recordMatch, setBots } from './progress';
+import type { BotsLevel } from './progress';
 import { getAudio } from './sound/audio';
 import type { HSfx } from './sound/synth';
 import { HRY_MUSIC } from './music';
@@ -214,6 +216,13 @@ export class HryScene extends Phaser.Scene {
   private started = false;
   private ended = false;
   private clan = 0;
+  private bots: BotsLevel = 1;
+  /** Цели первых матчей: сколько пройдено (только матч с ботами), строка над панелью. */
+  private goal = GOALS_N;
+  private goalT!: Phaser.GameObjects.BitmapText;
+  private goalBg!: Phaser.GameObjects.Graphics;
+  /** Предупреждения о финале уже показаны: 3 минуты, 1 минута. */
+  private warned = 0;
 
   constructor() {
     super('hryuna');
@@ -284,20 +293,51 @@ export class HryScene extends Phaser.Scene {
     const sub = this.text(W / 2, 48, this.d.menu.pickClan, 'mist').setOrigin(0.5, 0).setDepth(Z_UI + 11);
     this.overlay.push(sub);
     this.d.clans.forEach((c, i) => {
-      const y = 68 + i * 54;
+      const y = 64 + i * 49;
       const bg = this.add
-        .rectangle(8, y, W - 16, 48, Phaser.Display.Color.HexStringToColor(PAL.night).color)
+        .rectangle(8, y, W - 16, 44, Phaser.Display.Color.HexStringToColor(PAL.night).color)
         .setOrigin(0)
         .setStrokeStyle(2, Phaser.Display.Color.HexStringToColor(teamColor(i)).color)
         .setScrollFactor(0)
         .setDepth(Z_UI + 11)
         .setInteractive();
       bg.on('pointerup', () => this.startMatch(i));
-      const pig = this.add.image(26, y + 26, UNIT_KEY('fork', i, 0)).setScale(2).setScrollFactor(0).setDepth(Z_UI + 12);
+      const pig = this.add.image(26, y + 24, UNIT_KEY('fork', i, 0)).setScale(2).setScrollFactor(0).setDepth(Z_UI + 12);
       const n = this.text(46, y + 6, c.name, 'yellow').setDepth(Z_UI + 12);
       const tg = this.text(46, y + 18, c.tag, 'sand').setDepth(Z_UI + 12);
       this.overlay.push(bg, pig, n, tg);
     });
+    // сложность ботов: новичку — лёгкие (первые два матча), выбор запоминается
+    this.bots = botsChoice();
+    const bl = this.text(W / 2, 262, this.d.menu.botsLabel, 'mist').setOrigin(0.5, 0).setDepth(Z_UI + 11);
+    this.overlay.push(bl);
+    const segs: [Phaser.GameObjects.Rectangle, Phaser.GameObjects.BitmapText][] = [];
+    const paint = () =>
+      segs.forEach(([r, t], i) => {
+        const on = i === this.bots;
+        r.setFillStyle(this.col(on ? PAL.amber : PAL.night));
+        t.setFont(on ? 'px-ink' : 'px-sand');
+      });
+    this.d.menu.bots.forEach((label, i) => {
+      const x = 8 + i * 55;
+      const r = this.add
+        .rectangle(x, 276, 54, 24, this.col(PAL.night))
+        .setOrigin(0)
+        .setStrokeStyle(1, this.col(PAL.amber))
+        .setScrollFactor(0)
+        .setDepth(Z_UI + 11)
+        .setInteractive();
+      const t = this.text(x + 27, 284, label, 'sand').setOrigin(0.5, 0).setDepth(Z_UI + 12);
+      r.on('pointerup', () => {
+        this.bots = i as BotsLevel;
+        setBots(this.bots);
+        this.audio.play('click');
+        paint();
+      });
+      segs.push([r, t]);
+      this.overlay.push(r, t);
+    });
+    paint();
   }
 
   private startMatch(clan: number): void {
@@ -312,8 +352,9 @@ export class HryScene extends Phaser.Scene {
         ? { id: 'me', nick: this.init0.lang === 'ru' ? 'Вы' : 'You', clan }
         : { id: 'b' + s, nick: this.d.clans[others[(s + (s > this.slot ? -1 : 0)) % 3]].name, clan: others[(s + (s > this.slot ? -1 : 0)) % 3], bot: true },
     );
-    // новичку — 5 минут передышки: боты сначала дерутся между собой
-    this.G = newGame(seed, players, { peace: 300 });
+    // передышка: боты сначала дерутся между собой (лёгкие — 7 минут, обычные — 5, злые — 2)
+    this.G = newGame(seed, players, { peace: [420, 300, 120][this.bots], bots: this.bots });
+    this.goal = loadProgress().goals;
     this.buildWorld();
     const home = ownBlds(this.G, this.slot).find((b) => b.kind === 'home')!;
     this.centerOn(home.x * SCALE, home.y * SCALE);
@@ -346,39 +387,61 @@ export class HryScene extends Phaser.Scene {
     this.audio.setIntensity(0);
     this.audio.music(false);
     this.audio.play(win ? 'win' : 'lose');
+    const G = this.G;
+    const p = G.players[this.slot];
+    // финал по времени: дом цел, но сильнейшая база — чужая
+    const timeUp = p.alive && !!G.cfg.settings.limit && G.time >= G.cfg.settings.limit - 0.5;
+    const rw = recordMatch({ win, killed: p.st.killed, harv: Math.floor(p.st.harv), built: p.st.built });
+    const Y = 88;
     const g = this.add.graphics().setScrollFactor(0).setDepth(Z_UI + 10);
-    g.fillStyle(Phaser.Display.Color.HexStringToColor(PAL.ink).color, 0.85).fillRect(10, 96, W - 20, 96);
-    g.lineStyle(2, Phaser.Display.Color.HexStringToColor(win ? PAL.amber : PAL.red).color).strokeRect(10, 96, W - 20, 96);
-    const t = this.text(W / 2, 112, win ? this.d.ui.win : this.d.ui.lose, win ? 'yellow' : 'red').setOrigin(0.5, 0).setDepth(Z_UI + 11);
-    const p = this.G.players[this.slot];
+    g.fillStyle(Phaser.Display.Color.HexStringToColor(PAL.ink).color, 0.88).fillRect(10, Y, W - 20, 122);
+    g.lineStyle(2, Phaser.Display.Color.HexStringToColor(win ? PAL.amber : PAL.red).color).strokeRect(10, Y, W - 20, 122);
+    const t = this.text(W / 2, Y + 10, win ? this.d.ui.win : timeUp ? this.d.ui.timeUp : this.d.ui.lose, win ? 'yellow' : 'red')
+      .setOrigin(0.5, 0)
+      .setDepth(Z_UI + 11);
     // итог: сколько разбито и сколько накопано
-    const i1 = this.add.image(46, 136, ICON_KEY('army')).setScrollFactor(0).setDepth(Z_UI + 11);
-    const t1 = this.tiny(56, 133, String(p.st.killed), 'white').setDepth(Z_UI + 11);
-    const i2 = this.add.image(98, 136, ICON_KEY('truffle')).setScrollFactor(0).setDepth(Z_UI + 11);
-    const t2 = this.tiny(108, 133, String(Math.floor(p.st.harv)), 'white').setDepth(Z_UI + 11);
-    const st = [i1, t1, i2, t2];
+    const i1 = this.add.image(46, Y + 32, ICON_KEY('army')).setScrollFactor(0).setDepth(Z_UI + 11);
+    const t1 = this.tiny(56, Y + 29, String(p.st.killed), 'white').setDepth(Z_UI + 11);
+    const i2 = this.add.image(98, Y + 32, ICON_KEY('truffle')).setScrollFactor(0).setDepth(Z_UI + 11);
+    const t2 = this.tiny(108, Y + 29, String(Math.floor(p.st.harv)), 'white').setDepth(Z_UI + 11);
+    // слава и задание дня — повод вернуться
+    const lv = levelOf(loadProgress().glory);
+    const gain = hfmt(this.d.ui.gloryGain, { n: rw.gain });
+    const gl = this.text(W / 2, Y + 44, rw.levelUp ? `${gain} · ${this.d.titles[lv.n - 1]}` : gain, 'yellow')
+      .setOrigin(0.5, 0)
+      .setDepth(Z_UI + 11);
+    const dl = rw.dailyNow
+      ? hfmt(this.d.ui.dailyDone, { n: DAILY_BONUS })
+      : rw.daily.done
+        ? `${this.d.menu.daily}: ${this.d.menu.dailyDone}`
+        : hfmt(this.d.ui.dailyLeft, { p: rw.daily.p, n: rw.daily.n });
+    const dt = this.text(W / 2, Y + 58, dl, rw.dailyNow ? 'green' : 'mist').setOrigin(0.5, 0).setDepth(Z_UI + 11);
+    const st = [i1, t1, i2, t2, gl, dt];
+    if (rw.levelUp || rw.dailyNow) this.time.delayedCall(700, () => this.audio.play('hReady'));
     // «Ещё раз» и «Меню» рядом; без меню (превью одним файлом) — одна кнопка по центру
     const exit = this.init0.onExit;
     const ax = exit ? 52 : W / 2;
+    const by = Y + 92;
     const bg = this.add
-      .rectangle(ax, 160, exit ? 68 : 100, 22, Phaser.Display.Color.HexStringToColor(PAL.amber).color)
+      .rectangle(ax, by, exit ? 68 : 100, 22, Phaser.Display.Color.HexStringToColor(PAL.amber).color)
       .setScrollFactor(0)
       .setDepth(Z_UI + 11)
       .setInteractive();
     // сетевой матч: «Ещё раз» — в лобби комнаты, новый матч начинает хозяин
     const again = this.init0.onAgain;
-    bg.on('pointerup', () => (this.init0.net ? (again ?? exit)?.() : this.scene.restart(this.init0)));
-    const a = this.text(ax, 155, this.d.ui.again, 'ink').setOrigin(0.5, 0).setDepth(Z_UI + 12);
+    // с ботами: новый матч с чистой сценой (main.ts пересоздаёт игру); превью одним файлом — перезапуск сцены
+    bg.on('pointerup', () => (this.init0.net ? (again ?? exit)?.() : again ? again() : this.scene.restart(this.init0)));
+    const a = this.text(ax, by - 5, this.d.ui.again, 'ink').setOrigin(0.5, 0).setDepth(Z_UI + 12);
     this.overlay.push(g, t, ...st, bg, a);
     if (exit) {
       const mb = this.add
-        .rectangle(128, 160, 66, 20, Phaser.Display.Color.HexStringToColor(PAL.night).color)
+        .rectangle(128, by, 66, 20, Phaser.Display.Color.HexStringToColor(PAL.night).color)
         .setStrokeStyle(2, Phaser.Display.Color.HexStringToColor(PAL.amber).color)
         .setScrollFactor(0)
         .setDepth(Z_UI + 11)
         .setInteractive();
       mb.on('pointerup', exit);
-      const m = this.text(128, 155, this.d.menu.toMenu, 'sand').setOrigin(0.5, 0).setDepth(Z_UI + 12);
+      const m = this.text(128, by - 5, this.d.menu.toMenu, 'sand').setOrigin(0.5, 0).setDepth(Z_UI + 12);
       this.overlay.push(mb, m);
     }
   }
@@ -1218,6 +1281,8 @@ export class HryScene extends Phaser.Scene {
     this.tipB = this.text(4, 0, '', 'sand').setDepth(Z_UI + 5).setMaxWidth(TIP_WRAP);
     this.tipR = this.text(4, 0, '', 'coral').setDepth(Z_UI + 5).setMaxWidth(TIP_WRAP);
     this.hotG = this.add.graphics().setScrollFactor(0).setDepth(Z_UI + 4);
+    this.goalBg = this.add.graphics().setScrollFactor(0).setDepth(Z_UI + 1);
+    this.goalT = this.text(4, PANEL_Y - 11, '', 'yellow').setDepth(Z_UI + 2);
     this.showTip(null);
     for (let i = 0; i < SLOTS; i++) {
       const x = BTN_X + (i % 5) * (BTN_W + 1);
@@ -1301,7 +1366,23 @@ export class HryScene extends Phaser.Scene {
     this.hudCred.setText(`${Math.floor(p.credits)}/${p.cap}`).setFont(p.credits >= p.cap ? 'tiny-yellow' : 'tiny-white');
     this.hudPop.setText(`${p.popUsed}/${p.popCap}`).setFont(p.popUsed >= p.popCap ? 'tiny-red' : 'tiny-white');
     const s = Math.floor(this.G.time);
-    this.hudTime.setText(`${(s / 60) | 0}:${String(s % 60).padStart(2, '0')}`);
+    const limit = this.G.cfg.settings.limit ?? 0;
+    const left = limit ? Math.max(0, Math.ceil(limit - this.G.time)) : Infinity;
+    if (left <= 180) {
+      // финал близко: обратный отсчёт красным, два предупреждения
+      this.hudTime.setText(`-${(left / 60) | 0}:${String(left % 60).padStart(2, '0')}`).setFont('tiny-red');
+      if (this.warned < 1) {
+        this.warned = 1;
+        this.toast(this.d.ui.finalSoon, 'bad', 5000);
+        this.audio.play('hAlarm');
+      }
+      if (left <= 60 && this.warned < 2) {
+        this.warned = 2;
+        this.toast(this.d.ui.finalMin, 'bad', 4000);
+        this.audio.play('hAlarm');
+      }
+    } else this.hudTime.setText(`${(s / 60) | 0}:${String(s % 60).padStart(2, '0')}`);
+    this.updateGoal(p);
     const tn = this.time.now;
     this.toasts = this.toasts.filter((t) => t.until > tn);
     const last = this.toasts[this.toasts.length - 1];
@@ -1316,6 +1397,43 @@ export class HryScene extends Phaser.Scene {
     } else if (this.G.bossSpot) {
       bg.fillStyle(this.col(PAL.red), (tn / 300) % 2 < 1 ? 1 : 0.3).fillRect(40, TOP, 100, 2);
     }
+  }
+
+  /**
+   * Цели первых матчей «за руку» (только с ботами): свинарник → 5 бойцов → хрюкомбайн → дом → 5 врагов.
+   * Строка над панелью, выполненная — звук и надпись; пройденные запоминаются (progress.ts).
+   */
+  private updateGoal(p: Game['players'][number]): void {
+    const show = !this.init0.net && this.goal < GOALS_N && p.alive && !this.ended;
+    if (show) {
+      const own = ownBlds(this.G, this.slot);
+      let army = 0;
+      let harvs = 0;
+      for (const e of this.G.ents.values())
+        if (e.cat === 'u' && e.owner === this.slot) {
+          if (e.kind === 'harv') harvs++;
+          else army++;
+        }
+      const done = [
+        () => own.some((b) => b.kind === 'pen'),
+        () => army >= 5,
+        () => harvs >= 2,
+        () => p.tier >= 2,
+        () => p.st.killed >= 5,
+      ];
+      while (this.goal < GOALS_N && done[this.goal]()) {
+        this.goal++;
+        goalReached(this.goal);
+        this.toast(this.goal >= GOALS_N ? this.d.ui.goalsAll : this.d.ui.goalDone, 'good', 2500);
+        this.audio.play('hReady');
+      }
+    }
+    const on = show && this.goal < GOALS_N && !this.placing;
+    this.goalT.setVisible(on);
+    const g = this.goalBg.clear();
+    if (!on) return;
+    this.goalT.setText(`${this.goal + 1}/${GOALS_N} ${this.d.ui.goals[this.goal]}`);
+    g.fillStyle(this.col(PAL.ink), 0.75).fillRect(0, PANEL_Y - 13, Math.round(this.goalT.width) + 8, 13);
   }
 
   private toast(s: string, tone: string, ms = 3200): void {

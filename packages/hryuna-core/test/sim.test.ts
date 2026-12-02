@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GRASS, MW, ROCK, advance, fingerprint, genMap, newGame } from '../src';
+import { GRASS, MW, ROCK, U, advance, fingerprint, genMap, newGame, power } from '../src';
 import type { Game, GameEvent } from '../src';
 
 const bots = (n: number) => Array.from({ length: n }, (_, i) => ({ id: 'b' + i, nick: 'B' + i, clan: i % 4, bot: true }));
@@ -125,5 +125,57 @@ describe('хрюкомбайн', () => {
     advance(G, [[0, { t: 'stop', ids: [h.id] }]]);
     run(G, 20 * 40);
     expect(h.hs).not.toBe('park');
+  });
+
+  it('бьют в поле — бежит к складу и сам возвращается к трюфелям, когда стало тихо', () => {
+    const G = me();
+    const h = myHarv(G);
+    for (let i = 0; i < 20 * 60 && h.hs !== 'harv'; i++) run(G, 1);
+    expect(h.hs).toBe('harv');
+    h.lastHit = G.time; // удар (как от волка): damage() ставит lastHit
+    run(G, 20 * 3);
+    expect(h.flee).toBe(true);
+    expect(['ret', 'toS', 'unl', 'park']).toContain(h.hs);
+    let parked = false;
+    for (let i = 0; i < 20 * 14; i++) {
+      run(G, 1);
+      if (h.hs === 'park') parked = true;
+    }
+    expect(parked).toBe(true);
+    expect(h.load).toBe(0);
+    run(G, 20 * 5); // 15 секунд тишины прошли — снова за работу
+    expect(h.flee).toBe(false);
+    expect(h.hs).not.toBe('park');
+  });
+
+  it('стоит дешевле: 300', () => {
+    expect(U.harv.cost).toBe(300);
+  });
+});
+
+describe('финал и сложность', () => {
+  it('время вышло — матч кончается, побеждает сильнейшая база', () => {
+    const G = newGame(31, bots(4), { limit: 60 });
+    run(G, 20 * 61);
+    expect(G.over).toBe(true);
+    const best = Math.max(...G.players.map((p) => power(G, p.slot)));
+    expect(G.winner).toBeGreaterThanOrEqual(0);
+    expect(power(G, G.winner)).toBe(best);
+  });
+
+  it('по умолчанию матч длится 15 минут, limit 0 — без финала', () => {
+    expect(newGame(1, bots(2)).cfg.settings.limit).toBe(900);
+    const G = newGame(32, bots(2), { limit: 0, wolf: false });
+    run(G, 20 * 30);
+    expect(G.over).toBe(false);
+  });
+
+  it('лёгкие боты копают медленнее злых', () => {
+    const dug = (b: 0 | 2) => {
+      const G = newGame(40, bots(4), { bots: b, wolf: false });
+      run(G, 20 * 180);
+      return G.players.reduce((a, p) => a + p.st.harv, 0);
+    };
+    expect(dug(0)).toBeLessThan(dug(2) * 0.8);
   });
 });

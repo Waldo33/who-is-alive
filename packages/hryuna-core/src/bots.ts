@@ -1,12 +1,9 @@
-import { B, MH, MW, POP_MAX, T, U, UPG } from './rules';
+import { B, MH, MW, POP_MAX, T, U, UPG, botLevel } from './rules';
 import type { BldKind, UnitKind } from './rules';
 import { applyCmd, canPlaceRaw, ownBlds, truce } from './sim';
 import type { Bld, Game, Player, Unit } from './types';
 
 /** ИИ ботов: строит базу по списку, копает, собирает волны и идёт на ближайший дом. Перенос прототипа. */
-
-/** Сколько секунд от начала боты обходят живых игроков стороной, выбирая цель волны. */
-export const HUMAN_SPARE_S = 900;
 
 /** Где поставить постройку: ближе к дому, сторожки — на 7 клеток к центру карты. */
 export function findSpot(G: Game, slot: number, k: BldKind): [number, number] | null {
@@ -113,14 +110,15 @@ export function botThink(G: Game, p: Player): void {
     ai.bossT = G.time;
     applyCmd(G, s, { t: 'attack', ids: army.filter((u) => u.kind !== 'cat').map((u) => u.id), target: boss.id });
   }
-  if (army.length >= ai.wave && G.time - ai.lastAtk > 30) {
+  const lv = botLevel(G.cfg.settings.bots);
+  if (army.length >= ai.wave && G.time - ai.lastAtk > lv.gap) {
     let tgt: Bld | null = null;
     let bd = Infinity;
     for (const e of G.ents.values())
       if (e.cat === 'b' && e.kind === 'home' && e.owner !== s && !truce(G, s, e.owner)) {
         // живой игрок — дальняя цель первые 15 минут, пока сам не полез (тогда он — «враг», ai.foe):
         // боты сперва дерутся между собой, новичок успевает отстроиться
-        const human = !G.players[e.owner].bot && e.owner !== ai.foe && G.time < HUMAN_SPARE_S ? 2.5 : 1;
+        const human = !G.players[e.owner].bot && e.owner !== ai.foe && G.time < lv.spare ? 2.5 : 1;
         const d = Math.hypot(e.x - h.x, e.y - h.y) * (0.6 + G.R() * 0.8) * (e.owner === ai.foe ? 0.7 : 1) * human;
         if (d < bd) {
           bd = d;
@@ -130,7 +128,7 @@ export function botThink(G: Game, p: Player): void {
     if (tgt) {
       applyCmd(G, s, { t: 'move', ids: army.map((u) => u.id), x: tgt.x, y: tgt.y, am: true });
       ai.lastAtk = G.time;
-      ai.wave = Math.min(40, ai.wave + 4);
+      ai.wave = Math.min(40, ai.wave + lv.grow);
     }
   }
 }
