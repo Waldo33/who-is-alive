@@ -5,6 +5,7 @@ import type { HLang } from './menu';
 import { HryNet, serverUp } from './net';
 import type { LobbyState, ResultView } from './net';
 import type { NetMatch } from './scene';
+import type { SoloMode } from './progress';
 import { hryInitFromUrl, mountHryuna } from './shell';
 import { bootTelegram, startParam } from './tg';
 
@@ -27,9 +28,9 @@ function menu(lang: HLang, error?: string): void {
     close = mountMenu(el, { lang, onPlay: play, onFriends: friends, error });
   });
 
-  function play(l: HLang): void {
+  function play(l: HLang, mode: SoloMode = 'std'): void {
     close();
-    solo(l);
+    solo(l, mode);
   }
 
   function friends(l: HLang, code?: string): void {
@@ -39,20 +40,21 @@ function menu(lang: HLang, error?: string): void {
 }
 
 /** Матч с ботами; «Ещё раз» — новый матч с чистой сценой. */
-function solo(lang: HLang): void {
+function solo(lang: HLang, mode: SoloMode = 'std'): void {
   const stop = game(lang, undefined, undefined, () => {
     stop();
-    solo(lang);
-  });
+    solo(lang, mode);
+  }, mode);
 }
 
 /** Матч на экране: с ботами (без net) или сетевой. Вернёт «убрать». */
-function game(lang: HLang, net?: NetMatch, exit?: () => void, again?: () => void): () => void {
+function game(lang: HLang, net?: NetMatch, exit?: () => void, again?: () => void, mode?: SoloMode): () => void {
   let stop: (() => void) | null = null;
   let gone = false;
   void mountHryuna(el, {
     ...hryInitFromUrl(FONT, lang),
     net,
+    mode,
     onAgain: again && (() => setTimeout(again, 0)),
     onExit: () => {
       // выход из обработчика Phaser: уничтожать игру — после текущего кадра

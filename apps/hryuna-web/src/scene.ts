@@ -29,8 +29,8 @@ import {
 } from '@kto/hryuna-core';
 import type { BldKind, Cmd, Ent, Game, GameEvent, GameSettings, HDict, HFrame, MsgKey, PlayerSpec, TipId, Unit } from '@kto/hryuna-core';
 import { registerFonts } from './font';
-import { DAILY_BONUS, GOALS_N, botsChoice, goalReached, levelOf, loadProgress, recordMatch, setBots } from './progress';
-import type { BotsLevel } from './progress';
+import { DAILY_BONUS, GOALS_N, botsChoice, goalReached, isLocked, ladderSettings, levelOf, loadProgress, recordMatch, setBots } from './progress';
+import type { BotsLevel, SoloMode } from './progress';
 import { getAudio } from './sound/audio';
 import type { HSfx } from './sound/synth';
 import { HRY_MUSIC } from './music';
@@ -116,6 +116,8 @@ export interface HryInit {
   onAgain?: () => void;
   /** Сетевой матч: считает сервер, сцена только рисует кадры и шлёт приказы (net.ts). */
   net?: NetMatch;
+  /** Матч с ботами: обычный, быстрый бой, испытание (progress.ts). */
+  mode?: SoloMode;
 }
 
 /** Матч на сервере глазами сцены. */
@@ -232,6 +234,8 @@ export class HryScene extends Phaser.Scene {
   private ended = false;
   private clan = 0;
   private bots: BotsLevel = 1;
+  /** Сколько матчей сыграно до этого (постепенное открытие юнитов и построек — только с ботами). */
+  private played = 99;
   /** Цели первых матчей: сколько пройдено (только матч с ботами), строка над панелью. */
   private goal = GOALS_N;
   private goalT!: Phaser.GameObjects.BitmapText;
@@ -334,8 +338,14 @@ export class HryScene extends Phaser.Scene {
       const tg = this.text(46, y + 18, c.tag, 'sand').setDepth(Z_UI + 12);
       this.overlay.push(bg, pig, n, tg);
     });
-    // сложность ботов: новичку — лёгкие (первые два матча), выбор запоминается
+    // сложность ботов: новичку — лёгкие (первые два матча), выбор запоминается; в испытании её задаёт ступень
     this.bots = botsChoice();
+    if (this.mode() === 'ladder') {
+      const lp = loadProgress().ladder;
+      const lt = this.text(W / 2, 262, hfmt(this.d.menu.ladder, { n: Math.min(10, lp + 1) }), 'yellow').setOrigin(0.5, 0).setDepth(Z_UI + 11);
+      this.overlay.push(lt);
+      return;
+    }
     const bl = this.text(W / 2, 262, this.d.menu.botsLabel, 'mist').setOrigin(0.5, 0).setDepth(Z_UI + 11);
     this.overlay.push(bl);
     const segs: [Phaser.GameObjects.Rectangle, Phaser.GameObjects.BitmapText][] = [];
@@ -380,8 +390,18 @@ export class HryScene extends Phaser.Scene {
         : { id: 'b' + s, nick: this.d.clans[others[(s + (s > this.slot ? -1 : 0)) % 3]].name, clan: others[(s + (s > this.slot ? -1 : 0)) % 3], bot: true },
     );
     // передышка: боты сначала дерутся между собой (лёгкие — 7 минут, обычные — 5, злые — 2)
-    this.G = newGame(seed, players, { peace: [420, 300, 120][this.bots], bots: this.bots });
-    this.goal = loadProgress().goals;
+    const pr = loadProgress();
+    const mode = this.mode();
+    const settings: Partial<GameSettings> =
+      mode === 'quick'
+        ? { peace: 0, bots: this.bots, army: true, limit: 300 }
+        : mode === 'ladder'
+          ? ladderSettings(pr.ladder)
+          : { peace: [420, 300, 120][this.bots], bots: this.bots };
+    this.G = newGame(seed, players, settings);
+    // цели «за руку» — в обычном матче; открытия по матчам — в обычном и испытании (быстрый бой — всё сразу)
+    this.goal = mode === 'std' ? pr.goals : GOALS_N;
+    this.played = mode === 'quick' ? 99 : pr.matches;
     this.buildWorld();
     const home = ownBlds(this.G, this.slot).find((b) => b.kind === 'home')!;
     this.centerOn(home.x * SCALE, home.y * SCALE);
@@ -418,7 +438,7 @@ export class HryScene extends Phaser.Scene {
     const p = G.players[this.slot];
     // финал по времени: дом цел, но сильнейшая база — чужая
     const timeUp = p.alive && !!G.cfg.settings.limit && G.time >= G.cfg.settings.limit - 0.5;
-    const rw = recordMatch({ win, killed: p.st.killed, harv: Math.floor(p.st.harv), built: p.st.built });
+    const rw = recordMatch({ win, killed: p.st.killed, harv: Math.floor(p.st.harv), built: p.st.built }, this.init0.net ? 'net' : this.mode());
     const Y = 88;
     const g = this.add.graphics().setScrollFactor(0).setDepth(Z_UI + 10);
     g.fillStyle(Phaser.Display.Color.HexStringToColor(PAL.ink).color, 0.88).fillRect(10, Y, W - 20, 146);
@@ -434,7 +454,7 @@ export class HryScene extends Phaser.Scene {
     // слава и задание дня — повод вернуться
     const lv = levelOf(loadProgress().glory);
     const gain = hfmt(this.d.ui.gloryGain, { n: rw.gain });
-    const gl = this.text(W / 2, Y + 44, rw.levelUp ? `${gain} · ${this.d.titles[lv.n - 1]}` : gain, 'yellow')
+    const gl = this.text(W / 2, Y + 44, gain, 'yellow')
       .setOrigin(0.5, 0)
       .setDepth(Z_UI + 11);
     const dl = rw.dailyNow
@@ -444,8 +464,16 @@ export class HryScene extends Phaser.Scene {
         : hfmt(this.d.ui.dailyLeft, { p: rw.daily.p, n: rw.daily.n });
     const dt = this.text(W / 2, Y + 58, dl, rw.dailyNow ? 'green' : 'mist').setOrigin(0.5, 0).setDepth(Z_UI + 11);
     const st: Phaser.GameObjects.GameObject[] = [i1, t1, i2, t2, gl, dt];
-    // проиграл — почему и что попробовать в следующий раз
-    if (!win) {
+    // испытание пройдено, что-то открылось — главное; иначе после поражения — почему и что попробовать
+    const news = rw.ladderUp
+      ? hfmt(this.d.ui.ladderUp, { n: rw.ladderUp })
+      : rw.levelUp
+        ? `${this.d.ui.levelUp} ${this.d.titles[lv.n - 1]}`
+        : rw.unlocked.length
+        ? hfmt(this.d.ui.unlocked, { list: rw.unlocked.map((k) => (k in this.d.units ? this.d.units[k as Unit['kind']].name : this.d.blds[k as BldKind].name)).join(', ') })
+        : '';
+    if (news) st.push(this.text(W / 2, Y + 74, news, 'green').setOrigin(0.5, 0).setMaxWidth(Math.floor(((W - 28) * 10) / 8)).setCenterAlign().setDepth(Z_UI + 11));
+    else if (!win) {
       const w = this.d.ui.why;
       const place = 1 + G.players.filter((q) => q.slot !== this.slot && q.alive && power(G, q.slot) > power(G, this.slot)).length;
       const tip = timeUp && !this.init0.net ? hfmt(w.power, { p: place }) : p.st.harv < 2500 ? w.harv : p.tier === 1 ? w.up : p.st.killed < 10 ? w.army : w.tower;
@@ -1505,6 +1533,15 @@ export class HryScene extends Phaser.Scene {
     }
   }
 
+  private mode(): SoloMode {
+    return this.init0.net ? 'std' : (this.init0.mode ?? 'std');
+  }
+
+  /** Закрыто постепенным открытием (только матч с ботами). */
+  private locked(k: string): boolean {
+    return !this.init0.net && isLocked(k, this.played);
+  }
+
   /**
    * Цели первых матчей «за руку» (только с ботами): свинарник → 5 бойцов → хрюкомбайн → дом → 5 врагов.
    * Строка над панелью, выполненная — звук и надпись; пройденные запоминаются (progress.ts).
@@ -1655,6 +1692,7 @@ export class HryScene extends Phaser.Scene {
     const own = ownBlds(G, this.slot);
     const adv = this.advice();
     for (const k of STRUCTS) {
+      if (this.locked(k)) continue;
       const bd = B[k];
       const name = d.blds[k].name;
       const qs = p.bqs.filter((q) => q.k === k);
@@ -1773,6 +1811,7 @@ export class HryScene extends Phaser.Scene {
       const list = TRAIN[b.kind];
       if (list)
         for (const k of list) {
+          if (this.locked(k)) continue;
           const ud = U[k];
           const n = b.q.filter((x) => x === k).length;
           let why = '';

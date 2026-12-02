@@ -246,3 +246,17 @@ describe('способность клана и защита базы', () => {
     expect(guard.ord.am).toBe(true);
   });
 });
+
+describe('режимы', () => {
+  it('быстрый бой: у всех сразу свинарник и отряд', () => {
+    const G = newGame(70, bots(4), { army: true, limit: 300, peace: 0 });
+    for (const p of G.players) {
+      const mine = [...G.ents.values()].filter((e) => e.owner === p.slot);
+      expect(mine.some((e) => e.cat === 'b' && e.kind === 'pen')).toBe(true);
+      expect(mine.filter((e) => e.cat === 'u' && e.kind !== 'harv').length).toBeGreaterThanOrEqual(12);
+    }
+    run(G, 20 * 301);
+    expect(G.over).toBe(true);
+  });
+});
+

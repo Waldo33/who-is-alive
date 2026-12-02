@@ -199,6 +199,12 @@ export function createGame(cfg: GameConfig): Game {
     addUnit(G, 'harv', p.slot, ...mp(13.5 * T, 11.4 * T));
     addUnit(G, 'fork', p.slot, ...mp(8.2 * T, 12.4 * T));
     addUnit(G, 'fork', p.slot, ...mp(9.8 * T, 12.4 * T));
+    if (cfg.settings.army) {
+      // быстрый бой: сразу свинарник и отряд — бой с первой минуты
+      addBuilding(G, 'pen', p.slot, ...mr(8, 4, 2, 2));
+      for (let i = 0; i < 6; i++) addUnit(G, 'fork', p.slot, ...mp((7.6 + i * 1.1) * T, 13.6 * T));
+      for (let i = 0; i < 4; i++) addUnit(G, 'sling', p.slot, ...mp((8.2 + i * 1.1) * T, 14.7 * T));
+    }
   }
   recalcPop(G);
   updZone(G);
@@ -639,7 +645,7 @@ function updHarv(G: Game, u: Unit): void {
   const m = clanMods(G.players[u.owner].clan);
   const cap = harvCap(G.players[u.owner].clan);
   const pl = G.players[u.owner];
-  const rate = 32 * m.hrate * (pl.bot ? botLevel(G.cfg.settings.bots).hrate : 1) * (abilOn(G, u.owner, 1) ? ABIL.harvest : 1);
+  const rate = 32 * m.hrate * (pl.bot ? botLevel(G.cfg.settings.bots).hrate * (1 + Math.min(1, Math.max(0, G.cfg.settings.boost ?? 0))) : 1) * (abilOn(G, u.owner, 1) ? ABIL.harvest : 1);
   // бьют в поле — бросить работу и к складу (довезти, что накопал); вернётся сам, когда станет тихо
   if (!u.flee && !u.stay && u.ord.t === 'idle' && G.time - u.lastHit < 0.2 && (u.hs === 'seek' || u.hs === 'go' || u.hs === 'harv')) {
     unreserve(G, u);

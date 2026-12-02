@@ -65,6 +65,9 @@ export interface HDict {
     level: string;
     daily: string;
     dailyDone: string;
+    quick: string;
+    ladder: string;
+    ladderDone: string;
   };
   /** Звания по уровням славы (с 1-го). */
   titles: string[];
@@ -124,6 +127,8 @@ export interface HDict {
     squadSaved: string;
     strongVs: string;
     armor: { light: string; heavy: string; building: string };
+    ladderUp: string;
+    unlocked: string;
   };
 }
 
@@ -247,6 +252,9 @@ const ru: HDict = {
     level: 'Ур. {n} · {t}',
     daily: 'Задание дня',
     dailyDone: 'выполнено',
+    quick: 'Быстрый бой',
+    ladder: 'Испытание {n}/10',
+    ladderDone: 'Все испытания',
   },
   titles: ['Поросёнок', 'Подсвинок', 'Хрюн', 'Копатель', 'Боров', 'Хряк', 'Вожак', 'Атаман', 'Князь фермы', 'Король трюфелей'],
   dailies: {
@@ -295,7 +303,7 @@ const ru: HDict = {
     finalMin: 'Минута до финала!',
     timeUp: 'Время вышло',
     gloryGain: '+{n} славы',
-    levelUp: 'Новое звание!',
+    levelUp: 'Новое звание:',
     dailyDone: 'Задание дня +{n}',
     dailyLeft: 'Задание: {p}/{n}',
     why: {
@@ -317,6 +325,8 @@ const ru: HDict = {
     squadSaved: 'Отряд {n} записан',
     strongVs: 'Силён против: {t}',
     armor: { light: 'лёгких', heavy: 'тяжёлых', building: 'построек' },
+    ladderUp: 'Испытание {n} пройдено!',
+    unlocked: 'Новое: {list}',
   },
 };
 
@@ -440,6 +450,9 @@ const en: HDict = {
     level: 'Lv {n} · {t}',
     daily: 'Daily task',
     dailyDone: 'done',
+    quick: 'Quick battle',
+    ladder: 'Trial {n}/10',
+    ladderDone: 'All trials',
   },
   titles: ['Piglet', 'Shoat', 'Grunter', 'Digger', 'Barrow', 'Hog', 'Leader', 'Chieftain', 'Farm Prince', 'Truffle King'],
   dailies: {
@@ -488,7 +501,7 @@ const en: HDict = {
     finalMin: 'One minute to the finale!',
     timeUp: 'Time is up',
     gloryGain: '+{n} glory',
-    levelUp: 'New rank!',
+    levelUp: 'New rank:',
     dailyDone: 'Daily task +{n}',
     dailyLeft: 'Task: {p}/{n}',
     why: {
@@ -510,6 +523,8 @@ const en: HDict = {
     squadSaved: 'Squad {n} saved',
     strongVs: 'Strong vs: {t}',
     armor: { light: 'light', heavy: 'heavy', building: 'buildings' },
+    ladderUp: 'Trial {n} cleared!',
+    unlocked: 'New: {list}',
   },
 };
 

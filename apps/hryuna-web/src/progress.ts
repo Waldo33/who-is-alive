@@ -21,7 +21,12 @@ export interface Progress {
   /** Сколько целей первых матчей пройдено (из GOALS_N). */
   goals: number;
   bots?: BotsLevel;
+  /** Испытание: сколько ступеней лестницы ботов пройдено (из LADDER_N). */
+  ladder: number;
 }
+
+/** Режим матча с ботами: обычный, быстрый бой, испытание (лестница ботов). */
+export type SoloMode = 'std' | 'quick' | 'ladder';
 
 export interface MatchStats {
   win: boolean;
@@ -32,6 +37,10 @@ export interface MatchStats {
 
 export interface MatchReward {
   gain: number;
+  /** Испытание пройдено этим матчем: номер пройденной ступени. */
+  ladderUp: number;
+  /** Что открылось этим матчем (юниты и постройки). */
+  unlocked: string[];
   levelUp: boolean;
   /** Задание дня выполнено этим матчем. */
   dailyNow: boolean;
@@ -52,7 +61,24 @@ const DAILIES: { id: DailyId; n: number; of: (s: MatchStats) => number }[] = [
   { id: 'play', n: 2, of: () => 1 },
 ];
 
-const fresh = (): Progress => ({ glory: 0, matches: 0, wins: 0, day: '', dp: 0, dd: false, goals: 0 });
+const fresh = (): Progress => ({ glory: 0, matches: 0, wins: 0, day: '', dp: 0, dd: false, goals: 0, ladder: 0 });
+
+export const LADDER_N = 10;
+export const LADDER_BONUS = 20;
+
+/** Ступень испытания: сложность, передышка и насколько боты копают быстрее. */
+export function ladderSettings(step: number): { bots: BotsLevel; peace: number; boost: number } {
+  const s = Math.max(0, Math.min(LADDER_N - 1, step));
+  return { bots: s < 3 ? 0 : s < 7 ? 1 : 2, peace: s < 3 ? 300 : s < 7 ? 180 : 60, boost: (s % 4) * 0.08 };
+}
+
+/**
+ * Постепенное открытие (матчи с ботами): первый матч — дом, склад, свинарник, корыто, вилочники;
+ * после 1-го матча — пращники, сторожка, стройдвор; после 2-го — мастерская, кабаны, хрюкоциклы; после 3-го — желудомёт.
+ * В комнатах с друзьями открыто всё.
+ */
+export const UNLOCK: Record<string, number> = { sling: 1, tower: 1, yard: 1, shop: 2, cycle: 2, boar: 2, cat: 3 };
+export const isLocked = (k: string, matches: number): boolean => (UNLOCK[k] ?? 0) > matches;
 
 export function today(now = new Date()): string {
   const p = (n: number) => String(n).padStart(2, '0');
@@ -80,7 +106,7 @@ export function loadProgress(): Progress {
   } catch {
     /* приватный режим или мусор — с нуля */
   }
-  for (const k of ['glory', 'matches', 'wins', 'dp', 'goals'] as const) if (!Number.isFinite(p[k]) || p[k] < 0) p[k] = 0;
+  for (const k of ['glory', 'matches', 'wins', 'dp', 'goals', 'ladder'] as const) if (!Number.isFinite(p[k]) || p[k] < 0) p[k] = 0;
   if (p.bots !== 0 && p.bots !== 1 && p.bots !== 2) delete p.bots;
   // новый день — новое задание
   const d = today();
@@ -117,9 +143,10 @@ export function dailyState(p = loadProgress()): MatchReward['daily'] {
   return { id: t.id, n: t.n, p: Math.min(t.n, Math.floor(p.dp)), done: p.dd };
 }
 
-/** Матч кончился: слава, задание дня. Вызывать один раз на матч. */
-export function recordMatch(s: MatchStats): MatchReward {
+/** Матч кончился: слава, задание дня, испытание, открытия. Вызывать один раз на матч. */
+export function recordMatch(s: MatchStats, mode: SoloMode | 'net' = 'std'): MatchReward {
   const p = loadProgress();
+  const m0 = p.matches;
   const lv0 = levelOf(p.glory).n;
   let gain = (s.win ? 30 : 10) + Math.min(20, Math.floor(s.killed / 3));
   const t = dailyOf(p.day);
@@ -132,11 +159,18 @@ export function recordMatch(s: MatchStats): MatchReward {
       gain += DAILY_BONUS;
     }
   }
+  let ladderUp = 0;
+  if (mode === 'ladder' && s.win && p.ladder < LADDER_N) {
+    p.ladder++;
+    ladderUp = p.ladder;
+    gain += LADDER_BONUS;
+  }
   p.glory += gain;
   p.matches++;
   if (s.win) p.wins++;
   saveProgress(p);
-  return { gain, levelUp: levelOf(p.glory).n > lv0, dailyNow, daily: dailyState(p) };
+  const unlocked = Object.keys(UNLOCK).filter((k) => isLocked(k, m0) && !isLocked(k, p.matches));
+  return { gain, levelUp: levelOf(p.glory).n > lv0, dailyNow, daily: dailyState(p), ladderUp, unlocked };
 }
 
 /** Пройдена ещё одна цель первых матчей. */
