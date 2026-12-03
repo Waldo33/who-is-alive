@@ -131,10 +131,13 @@ export default function HomeClient() {
     setBusy(true);
     setError('');
     try {
-      // ещё ни одного сыгранного матча на этом телефоне — первый матч комнаты мягкий (GameConfig.newbie)
+      // новичок: на этом телефоне ни доигранного матча, ни «Пробного дубля», и «Играть» ещё ни разу не
+      // запускало дубль сразу. Только тогда первый матч мягкий (GameConfig.newbie) и без лобби. Раньше хватало
+      // «нет доигранного матча» — и кто бросал матчи или играл в PWA/Telegram с отдельным хранилищем, тот при
+      // каждом «Играть» попадал в матч с ботами, а лобби для друзей не видел (жалоба владельца 03.12.2026)
       let fresh = false;
       try {
-        fresh = localStorage.getItem('kto:played') !== '1';
+        fresh = localStorage.getItem('kto:played') !== '1' && localStorage.getItem('kto:quick') !== '1' && !tutorialDone();
       } catch {
         /* приватный режим */
       }
@@ -144,6 +147,8 @@ export default function HomeClient() {
       if (fresh && !invite) {
         try {
           sessionStorage.setItem('kto:go', c);
+          // сразу в дубль — только один раз: дальше «Играть» ведёт в лобби, куда можно позвать друзей
+          localStorage.setItem('kto:quick', '1');
         } catch {
           /* приватный режим — обычное лобби */
         }
