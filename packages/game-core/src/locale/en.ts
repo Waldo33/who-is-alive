@@ -1048,6 +1048,17 @@ export const en: Dict = {
       more: '{n} more',
       failed: 'Couldn’t claim — try on the Shooting plan',
     },
+    /** Site without sign-in: after a match (once a day) — the “Sign in with Telegram” task. */
+    loginTask: {
+      title: 'Task: sign in with Telegram',
+      sub: 'Matches you played here will count',
+      perks: ['A sticker pack for your matches', 'Shooting plan rewards', 'Your streak and rewards on every phone'],
+      go: 'Sign in with Telegram',
+      later: 'Later',
+      wait: 'Tap “Log in” in the bot and come back',
+      done: 'Done! Your rewards are waiting in the Telegram bot',
+      fail: 'Sign-in failed. Try again',
+    },
   },
   share: {
     text: '{title} {name}: {points}, {kills}. {squares}',

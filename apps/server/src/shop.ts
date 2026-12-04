@@ -52,15 +52,43 @@ export type ShopLedger = Pick<Store, 'shopUser' | 'saveShopUser' | 'saveShopPaym
    * Связать игрока игрового сервера (по его токену — проверяет игровой сервер) с пользователем Telegram. false — токен
    * чужой; `{ played }` — игрок сыграл матчи до входа (сайт): что открылось там (бот засчитает как матч).
    */
-  linkGame(token: string, link: Omit<TgLink, 'gameUser'>): Promise<boolean | { played: string[] }>;
+  linkGame(token: string, link: Omit<TgLink, 'gameUser'>): Promise<false | LinkResult>;
 };
+
+/**
+ * Связь прошла. `played` — матчи на сайте до входа (что там открылось). `primary` — у аккаунта Telegram уже есть свой
+ * игрок, не этот: телефон переходит на него (один человек — один игрок на всех телефонах и в браузере).
+ */
+export interface LinkResult {
+  played?: string[];
+  primary?: { userId: string; token: string };
+}
+
+/** Токен для существующего игрока (auth.ts › tokenFor). */
+export type IssueToken = (userId: string) => Promise<string>;
+
+/**
+ * Главный игрок аккаунта Telegram. Выбирается один раз: из уже связанных — у кого лучшая «Смена» (старый игрок
+ * не теряет серию), нет таких — тот, кто входит сейчас.
+ */
+async function primaryOf(store: Store, tgUser: number, current: string): Promise<string> {
+  const known = await store.tgPrimary(tgUser);
+  if (known) return known;
+  let pick = current;
+  let score = -1;
+  for (const [u, s] of await store.shifts(await store.gameUsersOf(tgUser))) {
+    const sc = s.best * 10_000 + s.streak * 100 + Math.min(s.dublers, 99);
+    if (sc > score) [pick, score] = [u, sc];
+  }
+  return store.setTgPrimary(tgUser, pick);
+}
 
 /** Проверка токена игрока (auth.ts › verify): id игрока или null. */
 export type VerifyToken = (token: string) => Promise<string | null>;
 
 /** Учёт в базе игрового сервера (бот и игра в одном процессе). */
 /** onLink — игрок сервера связан с Telegram (его скин теперь известен: server.ts обновит комнату). */
-export function localLedger(store: Store, verify?: VerifyToken, onLink?: (gameUser: string) => void, onSave?: (tgUser: number) => void): ShopLedger {
+export function localLedger(store: Store, verify?: VerifyToken, onLink?: (gameUser: string) => void, onSave?: (tgUser: number) => void, issue?: IssueToken): ShopLedger {
   return {
     shopUser: (id) => store.shopUser(id),
     // учёт изменился (надел скин, взял ступень «Карьеры») — лобби, где сидит игрок, обновит его облик
@@ -83,7 +111,13 @@ export function localLedger(store: Store, verify?: VerifyToken, onLink?: (gameUs
       await store.linkTelegram({ gameUser, ...link });
       onLink?.(gameUser);
       const played = await store.takePendingEarn(gameUser);
-      return played ? { played: played.filter(isStickerId) } : true;
+      const out: LinkResult = played ? { played: played.filter(isStickerId) } : {};
+      // один человек — один игрок: выдать телефону главного игрока аккаунта (выдавать токены умеет только игровой сервер)
+      if (issue) {
+        const main = await primaryOf(store, link.tgUser, gameUser);
+        if (main !== gameUser) out.primary = { userId: main, token: await issue(main) };
+      }
+      return out;
     },
   };
 }
@@ -878,8 +912,9 @@ export class Shop {
     const ok = await this.d.ledger.linkGame(token, { tgUser: from.id, name, lang: langOf(from.language_code) });
     if (ok && isTz(tz)) await this.d.tz?.(from.id, tz).catch((e: unknown) => this.d.log('warn', 'nudge_tz', errFields(e)));
     // матчи на сайте до входа: засчитать (бесплатный пак) и открыть стикеры — с теми же лимитами, что после матча
-    if (ok && typeof ok === 'object') await this.earnOne({ tgUser: from.id, name, lang: langOf(from.language_code), stickers: ok.played });
-    return ok ? { status: 200, body: { ok: true } } : { status: 403, body: { error: 'bad_token' } };
+    if (ok && ok.played) await this.earnOne({ tgUser: from.id, name, lang: langOf(from.language_code), stickers: ok.played });
+    if (!ok) return { status: 403, body: { error: 'bad_token' } };
+    return { status: 200, body: ok.primary ? { ok: true, user: ok.primary } : { ok: true } };
   }
 
   /**

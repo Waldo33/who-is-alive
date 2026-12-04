@@ -621,7 +621,7 @@ describe('гардероб', () => {
         throw new Error('db down');
       },
       refundShopPayment: store.refundShopPayment.bind(store),
-      linkGame: async () => false,
+      linkGame: async () => false as const,
     };
     const { bot } = makeBot({ store, ledger });
     expect((await hook(bot, payment())).status).toBe(500);
@@ -779,6 +779,55 @@ describe('гардероб', () => {
       expect((await link('not a token')).status).toBe(400);
       expect((await bot.handle('POST', '/shop/link', {}, { initData: 'user=%7B%22id%22%3A78%7D&hash=00', token: me.token })).status).toBe(401);
       expect((await store.telegramOf([me.userId]))[0].tgUser).toBe(77);
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it('один человек — один игрок: второй телефон того же Telegram получает главного игрока, чужой — нет', async () => {
+    const store = new MemoryStore();
+    const { bot } = makeBot({ store });
+    const srv = new GameServer({ authSecret: 'x'.repeat(32), log: silentLogger, trustProxy: true, store, bot });
+    const port = await srv.listen(0, '127.0.0.1');
+    try {
+      const anon = async () => (await (await fetch(`http://127.0.0.1:${port}/v1/auth/anon`, { method: 'POST' })).json()) as { userId: string; token: string };
+      const link = async (token: string, init = initData(ANYA)) => (await bot.handle('POST', '/shop/link', {}, { initData: init, token })).body as { ok?: boolean; user?: { userId: string; token: string } };
+      const phone1 = await anon();
+      // первый вход — этот игрок и есть главный, отдавать нечего
+      expect(await link(phone1.token)).toEqual({ ok: true });
+      // второй телефон (или Mini App после Safari) — получает главного, и его токен сервер принимает
+      const phone2 = await anon();
+      const r = await link(phone2.token);
+      expect(r.user?.userId).toBe(phone1.userId);
+      const shift = await fetch(`http://127.0.0.1:${port}/v1/shift`, { headers: { authorization: `Bearer ${r.user!.token}` } });
+      expect(shift.status).toBe(200);
+      // повторный вход главным — без перехода
+      expect(await link(r.user!.token)).toEqual({ ok: true });
+      // другой аккаунт Telegram главного не получает, даже с токеном его телефона
+      const other = await link(phone2.token, initData({ ...ANYA, id: 78 }));
+      expect(other).toEqual({ ok: true });
+      // поддельный токен — отказ, никого не выдаём
+      const [h, b] = phone2.token.split('.');
+      expect(await link(`${h}.${b}.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA`)).toEqual({ error: 'bad_token' });
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it('главный игрок у старого аккаунта — тот, у кого лучшая «Смена»', async () => {
+    const store = new MemoryStore();
+    const { bot } = makeBot({ store });
+    const srv = new GameServer({ authSecret: 'x'.repeat(32), log: silentLogger, trustProxy: true, store, bot });
+    const port = await srv.listen(0, '127.0.0.1');
+    try {
+      const anon = async () => (await (await fetch(`http://127.0.0.1:${port}/v1/auth/anon`, { method: 'POST' })).json()) as { userId: string; token: string };
+      const safari = await anon();
+      const app = await anon();
+      // связаны до этой версии (главного ещё нет), серия — в Safari
+      await store.linkTelegram({ gameUser: safari.userId, tgUser: 77, name: 'Аня', lang: 'ru' });
+      await store.shiftUpdate(safari.userId, () => ({ day: '2026-12-03', streak: 3, best: 3, dublers: 1, today: 1, prog: {}, done: [] }) as never);
+      const r = (await bot.handle('POST', '/shop/link', {}, { initData: initData(ANYA), token: app.token })).body as { user?: { userId: string } };
+      expect(r.user?.userId).toBe(safari.userId);
     } finally {
       await srv.close();
     }

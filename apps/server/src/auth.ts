@@ -15,13 +15,17 @@ export class Auth {
 
   async issue(): Promise<{ userId: string; token: string }> {
     const userId = randomUUID();
-    const token = await new SignJWT({})
+    return { userId, token: await this.tokenFor(userId) };
+  }
+
+  /** Токен уже существующего игрока: «главный» игрок аккаунта Telegram на новом телефоне (shop.ts › linkGame). */
+  async tokenFor(userId: string): Promise<string> {
+    return new SignJWT({})
       .setProtectedHeader({ alg: 'HS256' })
       .setSubject(userId)
       .setIssuedAt()
       .setExpirationTime('400d')
       .sign(this.key);
-    return { userId, token };
   }
 
   /** id игрока или null, если токен чужой, испорчен или истёк. */

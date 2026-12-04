@@ -64,6 +64,20 @@ export interface RoomState {
   waitUntil?: number;
   /** Вернулись в лобби по «Ещё раз»: показать «Снято за матч» (только с входом в Telegram). */
   haul?: boolean;
+  /** Сайт без входа: после матча — задание «Войди через Telegram» (раз в день, ui/LoginTask). */
+  loginTask?: boolean;
+}
+
+/** Задание «Войди через Telegram» — не чаще раза в день (отметка ставится при показе). */
+function loginTaskDue(): boolean {
+  try {
+    const day = new Date().toDateString();
+    if (localStorage.getItem('kto:logintask') === day) return false;
+    localStorage.setItem('kto:logintask', day);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export class Room {
@@ -349,9 +363,18 @@ export class Room {
 
   /** Итоги матча на экране (триумф закончился): «Снято за матч» поверх них — раз за матч. */
   afterTriumph(): void {
+    if (!this.claim && this.state.status === 'game' && !this.link?.spectator && loginTaskDue()) {
+      this.set({ loginTask: true });
+      return;
+    }
     if (!this.claim || this.haulShown || this.state.status !== 'game') return;
     this.haulShown = true;
     this.set({ haul: true });
+  }
+
+  /** Задание «Войди через Telegram» закрыто (вошёл или «Позже»): до завтра не показываем. */
+  loginTaskDone(): void {
+    this.set({ loginTask: false });
   }
 
   /** «Снято за матч» закрыт: забрал награды — «Готов» сам (сейчас, если уже в лобби, иначе — при входе в него). */
