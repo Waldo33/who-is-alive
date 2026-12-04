@@ -621,7 +621,7 @@ describe('гардероб', () => {
         throw new Error('db down');
       },
       refundShopPayment: store.refundShopPayment.bind(store),
-      linkGame: async () => false,
+      linkGame: async () => false as const,
     };
     const { bot } = makeBot({ store, ledger });
     expect((await hook(bot, payment())).status).toBe(500);
