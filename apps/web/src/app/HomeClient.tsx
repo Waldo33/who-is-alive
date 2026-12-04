@@ -6,14 +6,14 @@ import { useEffect, useRef, useState } from 'react';
 import { DICTS, dailyNumber, fmt, localDateKey } from '@kto/game-core';
 import type { Lang } from '@kto/game-core';
 import { getAudio } from '@/game/audio';
-import { tutorialDone } from '@/game/tutorial';
+import { markTutorialDone, tutorialDone } from '@/game/tutorial';
 import { detectLang } from '@/lib/lang';
 import { TopBar } from '@/ui/TopBarView';
 import type { TopBar as Bar } from '@/ui/topbar';
 import { playerName } from '@/lib/name';
 import { track } from '@/lib/analytics';
 import { featureOn } from '@/lib/features';
-import { bootTelegram, inTelegram, openTelegram, premiereCached, premiereOn, premiereRef, premiereState, shopCached, shopClaim, shopSignedIn, shopState, telegramStartTarget, tgLink } from '@/lib/telegram';
+import { bootTelegram, inTelegram, linkTelegramOnce, openTelegram, premiereCached, premiereOn, premiereRef, premiereState, shopCached, shopClaim, shopSignedIn, shopState, telegramStartTarget, tgLink } from '@/lib/telegram';
 import { TG_APP } from '@/lib/env';
 import { Garland, Snow, useNewYear } from '@/ui/Festive';
 import { shareContent, withLang } from '@/lib/share';
@@ -74,11 +74,34 @@ export default function HomeClient() {
   }, []);
   // «Смена» и «План на день»: серия и план — строкой под слоганом (учёт — на игровом сервере, lib/shift.ts)
   const [shift, setShift] = useState<ShiftInfo | null>(null);
+  // уже играл, но в другом браузере: у Safari, PWA, Telegram и второго телефона своё хранилище, и по нему
+  // человек каждый раз выглядел новичком. Сервер знает его матчи через Telegram (`played` в /v1/shift),
+  // поэтому сначала связать игрока с аккаунтом Telegram (в Mini App или после входа на сайте)
+  const veteran = useRef<Promise<boolean>>(Promise.resolve(false));
   useEffect(() => {
-    void fetchShift().then((s) => {
-      setShift(s);
-      if (s?.risk) track('shift_risk_seen', { streak: s.streak });
-    });
+    let local = false;
+    try {
+      local = localStorage.getItem('kto:played') === '1';
+    } catch {
+      /* приватный режим */
+    }
+    veteran.current = (shopSignedIn() && !local ? linkTelegramOnce() : Promise.resolve())
+      .then(fetchShift)
+      .then((s) => {
+        setShift(s);
+        if (s?.risk) track('shift_risk_seen', { streak: s.streak });
+        if (!s?.played || local) return !!s?.played;
+        try {
+          localStorage.setItem('kto:played', '1');
+        } catch {
+          /* приватный режим */
+        }
+        markTutorialDone();
+        setNewbie(false);
+        track('veteran_seen', { app: inTelegram() ? 'telegram' : 'web' });
+        return true;
+      })
+      .catch(() => false);
   }, []);
   const bar = useRef<Bar | null>(null);
   const ny = useNewYear();
@@ -141,6 +164,8 @@ export default function HomeClient() {
       } catch {
         /* приватный режим */
       }
+      // и сервер не помнит его матчей под тем же Telegram (ответ ждём недолго: нет сети — значит новичок)
+      if (fresh) fresh = !(await Promise.race([veteran.current, new Promise<boolean>((r) => setTimeout(() => r(false), 2500))]));
       const c = await createRoom(playerName(t), fresh ? { ...DEFAULT_SETTINGS, newbie: true } : undefined, lang, invite);
       track('room_create', { code: c, ...(fresh ? { first: true } : {}) });
       // новичок: из лобби сразу в дубль (RoomClient › quickGo) — один тап от главной до «Мотор!»

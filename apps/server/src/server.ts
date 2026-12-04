@@ -363,7 +363,10 @@ export class GameServer {
         const user = await this.bearer(req);
         if (!user) return this.reply(res, 401, { error: 'bad_token' });
         const st = (await this.store.shifts([user])).get(user) ?? null;
-        return this.reply(res, 200, shiftBody(st, user, this.now()));
+        // `played`: человек уже доигрывал матч — здесь или под тем же Telegram в другом браузере (Safari, PWA,
+        // Mini App, второй телефон). Телефон тогда не считает его новичком (HomeClient)
+        const played = st !== null || (await this.playedViaTelegram(user));
+        return this.reply(res, 200, { ...shiftBody(st, user, this.now()), played });
       }
       if (p.startsWith('/v1/clips')) return this.clipRoute(req, res, p);
       if (p.startsWith('/v1/puzzles/')) return await this.puzzleRoute(req, res, p);
@@ -782,6 +785,15 @@ export class GameServer {
         this.log(r.ok ? 'info' : 'warn', 'stickers_to_bot', { room: room.code, status: r.status, users: users.length });
       })
       .catch((e) => this.log('warn', 'stickers_to_bot', { room: room.code, err: String(e) }));
+  }
+
+  /** Игрок связан с Telegram, и этот аккаунт уже играл матч: счётчики Telegram или «Смена» другого его игрока. */
+  private async playedViaTelegram(user: string): Promise<boolean> {
+    const link = (await this.store.telegramOf([user]))[0];
+    if (!link) return false;
+    if ((await this.store.tgStats(link.tgUser)).matches > 0) return true;
+    const others = (await this.store.gameUsersOf(link.tgUser)).filter((g) => g !== user);
+    return (await this.store.shifts(others)).size > 0;
   }
 
   /**

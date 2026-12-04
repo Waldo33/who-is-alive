@@ -362,6 +362,19 @@ const MIGRATIONS: string[] = [
    )`,
   // напоминание «Смена под угрозой» (nudges.ts › shiftAll): за какой день уже написали
   `alter table tg_nudges add column if not exists shift text`,
+  // аналитика по людям, а не по браузерам: телефон, чей игрок хоть раз связан с Telegram (tg_links), — это
+  // человек `tg:<id>`; Safari, PWA и Telegram одного человека (и его второй телефон) сливаются в одного. Остальные —
+  // `d:<device_id>`. Панели Grafana считают `person` из analytics_ev (infra/grafana/generate.py)
+  `create index if not exists analytics_events_user_idx on analytics_events (user_id)`,
+  `create or replace view analytics_people as
+     select e.device_id, coalesce('tg:' || min(l.tg_user)::text, 'd:' || e.device_id) as person
+     from analytics_events e left join tg_links l on l.game_user = e.user_id
+     where e.device_id is not null
+     group by e.device_id`,
+  `create or replace view analytics_ev as
+     select e.id, e.created_at, e.user_id, e.device_id, e.session_id, e.room_code, e.name, e.props,
+       coalesce(p.person, 'd:' || coalesce(e.device_id, '?')) as person
+     from analytics_events e left join analytics_people p on p.device_id = e.device_id`,
 ];
 
 function nudgeFrom(x: Record<string, unknown>): NudgeState {
