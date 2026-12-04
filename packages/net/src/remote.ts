@@ -47,10 +47,25 @@ const OFFSET_WINDOW = 40;
 const OWN_TOLERANCE = 6;
 /** Больше этого — уже не «догонялки», а другое место: переносим сразу. */
 const OWN_TELEPORT = 48;
-/** Доля оставшейся поправки за шаг мира (50 мс): ~0,3 с на всю поправку. */
-const OWN_BLEND = 0.2;
-/** Не больше этого за шаг (пикс.): 12 пикс./с — заметно медленнее ходьбы (18 пикс./с). */
-const OWN_MAX_STEP = 0.6;
+/**
+ * Догонка по ключевому кадру: доля оставшейся поправки за шаг мира (50 мс). 0,35 — основная часть
+ * за 100–200 мс, хвост — ещё столько же: со стороны это короткое ускорение, а не рывок.
+ */
+const FIX_BLEND = 0.35;
+/** Хвост поправки меньше этого (пикс.) добираем целиком — без бесконечного «подползания». */
+const FIX_MIN_STEP = 0.3;
+/**
+ * Свой персонаж на ходу (пикс. за шаг; ходьба — 0,9): вперёд и вбок догоняет быстро,
+ * а назад — медленнее ходьбы, чтобы шагающий не поехал спиной вперёд («лунная походка»).
+ */
+const OWN_FIX_AHEAD = 1.6;
+const OWN_FIX_SIDE = 1.2;
+const OWN_FIX_BACK = 0.6;
+/** Свой персонаж стоит: поправка без анимации шагов, поэтому тихая — 12 пикс./с. */
+const OWN_FIX_IDLE = 0.6;
+/** Чужие сущности по ключевому кадру: до этого расхождения — догонка (≤ 3 пикс. за шаг), дальше — переносим сразу. */
+const OTHER_TELEPORT = 32;
+const OTHER_FIX_STEP = 3;
 const EMOTES: EmoteKind[] = ['wave', 'dance', 'jump'];
 /** Сколько ждём подтверждения хоста, прежде чем отменить показанное заранее (мс). */
 const OPTIMISTIC_MS = 2500;
@@ -105,6 +120,8 @@ export class RemoteSession implements ClientSession {
   private wasFrozen = false;
   private lead = 0;
   private corr: { x: number; y: number } | null = null;
+  /** Чужие сущности (боты и игроки — одинаково): сколько ещё догнать до места из ключевого кадра хоста. */
+  private fixes = new Map<number, { x: number; y: number; jump?: boolean }>();
   private lastPred: { at: number; cell: number; resent?: boolean } | null = null;
   /**
    * Последнее нажатие «иди сюда», пока хост его не подтвердил. Сообщение могло потеряться —
@@ -278,6 +295,7 @@ export class RemoteSession implements ClientSession {
   private resetOwn(): void {
     this.own = [];
     this.corr = null;
+    this.fixes.clear();
     this.lastAuth = null;
     this.lastPred = null;
     this.moveResend = null;
@@ -383,6 +401,11 @@ export class RemoteSession implements ClientSession {
     if (d > (idle ? 0.05 : OWN_TOLERANCE)) this.corr = { x: dx, y: dy };
   }
 
+  /**
+   * Догонка своего персонажа: поправка добавляется только к концу шага (x), начало (px) не трогаем —
+   * сцена растягивает её на весь кадр, как обычный шаг. На ходу — ускорение или замедление по пути,
+   * стоя — тихо и медленно. В стоп-кадре не двигаем: замерший должен стоять как вкопанный.
+   */
   private applyCorrection(): void {
     const c = this.corr;
     const id = this.meMsg?.eid;
@@ -391,20 +414,53 @@ export class RemoteSession implements ClientSession {
       this.corr = null;
       return;
     }
-    // поправка медленнее ходьбы: со стороны это лёгкая смена темпа, а не рывок
-    const left = Math.hypot(c.x, c.y);
-    const k = left <= OWN_MAX_STEP ? 1 : Math.min(OWN_BLEND, OWN_MAX_STEP / left);
-    const sx = c.x * k;
-    const sy = c.y * k;
+    if (this.frozenNow()) return;
+    const [sx, sy] = fixStep(c, (wx, wy) => {
+      const mx = e.x - e.px;
+      const my = e.y - e.py;
+      const m = Math.hypot(mx, my);
+      if (m < 0.1) return OWN_FIX_IDLE;
+      // идёт: вдоль пути — вперёд быстро, назад медленнее ходьбы; поперёк — посередине
+      const along = (wx * mx + wy * my) / (m * Math.hypot(wx, wy));
+      if (along < -0.5) return OWN_FIX_BACK;
+      return along > 0.5 ? OWN_FIX_AHEAD : OWN_FIX_SIDE;
+    });
     e.x += sx;
     e.y += sy;
-    e.px += sx;
-    e.py += sy;
     c.x -= sx;
     c.y -= sy;
-    if (k === 1) this.corr = null;
+    if (c.x === 0 && c.y === 0) this.corr = null;
   }
 
+  /** Мир замер на только что сделанном шаге или замрёт на следующем — поправки ждут. */
+  private frozenNow(): boolean {
+    return this.world.isFrozen() || this.world.isFrozen(this.world.time - TICK_MS);
+  }
+
+  /** Догонка чужих сущностей по ключевому кадру — так же, как своя, только без истории. */
+  private applyFixes(): void {
+    if (!this.fixes.size || this.frozenNow()) return;
+    for (const [eid, c] of this.fixes) {
+      const e = this.world.get(eid);
+      if (!e || !e.alive) {
+        this.fixes.delete(eid);
+        continue;
+      }
+      if (c.jump) {
+        // большое расхождение, найденное в стоп-кадре: перенос после «Отомри», а не на замершей площади
+        e.x = e.px = e.x + c.x;
+        e.y = e.py = e.y + c.y;
+        this.fixes.delete(eid);
+        continue;
+      }
+      const [sx, sy] = fixStep(c, () => OTHER_FIX_STEP);
+      e.x += sx;
+      e.y += sy;
+      c.x -= sx;
+      c.y -= sy;
+      if (c.x === 0 && c.y === 0) this.fixes.delete(eid);
+    }
+  }
 
   private applySt(st: St): void {
     if (st.phase !== this.phase) {
@@ -446,7 +502,10 @@ export class RemoteSession implements ClientSession {
       this.world.step();
       steps++;
       // поправка — раз за кадр, а не за шаг: когда догоняем хоста двумя шагами, рывка не будет
-      if (steps === 1) this.applyCorrection();
+      if (steps === 1) {
+        this.applyCorrection();
+        this.applyFixes();
+      }
       this.recordOwn();
       const frozen = this.world.isFrozen();
       if (frozen && !this.wasFrozen) this.syncAtFreeze();
@@ -569,8 +628,14 @@ export class RemoteSession implements ClientSession {
         this.reconcileOwn(e, x, y, s.wt);
         continue;
       }
-      e.x = x;
-      e.y = y;
+      // мир гостя в тот же момент, что кадр хоста: небольшое расхождение догоняем за пару кадров,
+      // большое (пропал пакет, персонаж уже в другом месте) — переносим сразу
+      // (в стоп-кадре всё это ждёт «Отомри»: замершие не двигаются)
+      if (d > OTHER_TELEPORT && !this.frozenNow()) {
+        e.x = e.px = x;
+        e.y = e.py = y;
+        this.fixes.delete(eid);
+      } else this.fixes.set(eid, { x: x - e.x, y: y - e.y, jump: d > OTHER_TELEPORT });
     }
   }
 
@@ -735,4 +800,18 @@ function decodeSlot(a: readonly number[] | undefined): SlotMine | null {
   const spins: SlotMine['spins'] = [];
   for (let i = 1; i + 3 < a.length; i += 4) spins.push({ outcome: slotOutcomeAt(a[i]), reels: [slotSymbolAt(a[i + 1]), slotSymbolAt(a[i + 2]), slotSymbolAt(a[i + 3])] });
   return { at: a[0], spins };
+}
+
+/**
+ * Один шаг догонки: доля FIX_BLEND от остатка, не больше cap (пикс.), хвост меньше FIX_MIN_STEP — целиком.
+ * cap(dx, dy) получает направление поправки.
+ */
+function fixStep(c: { x: number; y: number }, cap: (dx: number, dy: number) => number): [number, number] {
+  const left = Math.hypot(c.x, c.y);
+  if (left === 0) return [0, 0];
+  const max = cap(c.x, c.y);
+  const want = Math.min(max, Math.max(left * FIX_BLEND, FIX_MIN_STEP));
+  if (want >= left) return [c.x, c.y];
+  const k = want / left;
+  return [c.x * k, c.y * k];
 }

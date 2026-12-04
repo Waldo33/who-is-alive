@@ -733,4 +733,60 @@ describe('сетевая игра', () => {
     g.dispose();
     host.dispose();
   });
+
+  it('ключевой кадр: небольшое расхождение чужой сущности догоняется за пару кадров, а не рывком', () => {
+    const rig = makeRig([60, 120], 0, 5);
+    const g = rig.guests[0];
+    for (let i = 0; i < 20 * 30 && !(g.phase === 'play' && g.world.time > 6000 && !g.world.crowd); i++) rig.step();
+    const own = g.me()!.eid;
+    // стоящая (идущая сама выправится по маршруту): пакет потерялся — у гостя она на 10 пикс. в стороне
+    const e = g.world.alive().find((x) => x.eid !== own && !x.moving && x.pi >= x.path.length)!;
+    e.x += 10;
+    e.px += 10;
+    let prev: [number, number] = [e.x, e.y];
+    let worst = 0;
+    let caught = -1;
+    for (let k = 0; k < 20 * 4; k++) {
+      const t0 = g.world.time;
+      rig.step();
+      const steps = (g.world.time - t0) / 50;
+      if (!steps || g.world.isFrozen() || g.world.isFrozen(t0)) {
+        prev = [e.x, e.y];
+        continue;
+      }
+      // сверх обычного шага (0,9 пикс.) — не больше 3 пикс. за кадр
+      worst = Math.max(worst, Math.hypot(e.x - prev[0], e.y - prev[1]) - steps * 0.9);
+      prev = [e.x, e.y];
+      const h = rig.history.get(g.world.time)?.get(e.eid);
+      if (caught < 0 && h && Math.hypot(h[0] - e.x, h[1] - e.y) < 0.5 && k > 2) caught = k;
+    }
+    expect(caught).toBeGreaterThan(0);
+    expect(worst).toBeLessThanOrEqual(3.01);
+  });
+
+  it('стоп-кадр: поправки по ключевым кадрам ждут «Отомри» — замершие стоят как вкопанные', () => {
+    const rig = makeRig([80, 250], 0.05, 9);
+    const rng = new Rng(9);
+    let frozenFrames = 0;
+    let moved = 0;
+    const prev = rig.guests.map(() => new Map<number, [number, number]>());
+    for (let i = 0; i < 20 * 120 && rig.host.phase !== 'match_end'; i++) {
+      const t0 = rig.guests.map((g) => g.world.time);
+      rig.step();
+      botFingers(rig, rng);
+      rig.guests.forEach((g, gi) => {
+        const own = g.me()?.eid;
+        const frozen = g.phase === 'play' && g.world.time > t0[gi] && g.world.isFrozen(t0[gi]) && g.world.isFrozen(g.world.time - 50);
+        for (const e of g.world.entities) {
+          const p = prev[gi].get(e.eid);
+          prev[gi].set(e.eid, [e.x, e.y]);
+          if (!frozen || !p || !e.alive || e.eid === own) continue;
+          frozenFrames++;
+          if (Math.hypot(e.x - p[0], e.y - p[1]) > 0.01) moved++;
+        }
+      });
+    }
+    expect(frozenFrames).toBeGreaterThan(1000);
+    expect(moved).toBe(0);
+  });
 });
