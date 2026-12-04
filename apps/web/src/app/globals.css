@@ -474,6 +474,8 @@ button.summary { color: var(--sand); cursor: pointer; }
 .badges-list li:first-child { margin-top: auto; }
 .badges-list li:last-child { margin-bottom: auto; }
 .badges-list li { display: flex; align-items: center; gap: 10px; padding: 6px 10px; background: var(--night); box-shadow: 0 0 0 2px var(--ink); text-align: left; opacity: 0.55; }
+.badges-list li.shop { cursor: pointer; }
+.badges-list li.shop:not(.have):active { opacity: 0.8; }
 .badges-list li.have { opacity: 1; box-shadow: 0 0 0 2px var(--ink), 0 0 0 4px #68386c; }
 .badges-icon { width: 44px; height: 48px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; }
 .badges-icon img { image-rendering: pixelated; image-rendering: crisp-edges; }
