@@ -220,6 +220,7 @@ export class GameServer {
       (tg) => {
         for (const r of this.rooms.values()) for (const u of r.members.keys()) if (this.tgOf.get(u) === tg) this.skinFor(r, u);
       },
+      (u) => this.auth.tokenFor(u),
     );
     // бот в этом процессе пишет учёт через тот же учёт: надел скин или связал Telegram — лобби обновит облик
     o.bot?.shop.useLedger(this.ledger);

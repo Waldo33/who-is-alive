@@ -75,9 +75,12 @@ export default function HomeClient() {
   // «Смена» и «План на день»: серия и план — строкой под слоганом (учёт — на игровом сервере, lib/shift.ts)
   const [shift, setShift] = useState<ShiftInfo | null>(null);
   // уже играл, но в другом браузере: у Safari, PWA, Telegram и второго телефона своё хранилище, и по нему
-  // человек каждый раз выглядел новичком. Сервер знает его матчи через Telegram (`played` в /v1/shift),
-  // поэтому сначала связать игрока с аккаунтом Telegram (в Mini App или после входа на сайте)
+  // человек каждый раз выглядел новичком. Поэтому сначала связать игрока с аккаунтом Telegram (в Mini App или
+  // после входа на сайте): у аккаунта уже есть свой игрок — телефон переходит на него (серия, план, награды),
+  // и сервер знает, что человек уже играл (`played` в /v1/shift)
   const veteran = useRef<Promise<boolean>>(Promise.resolve(false));
+  // «Играть» уже создаёт комнату: переходить на другого игрока поздно (комнату создал этот)
+  const committed = useRef(false);
   useEffect(() => {
     let local = false;
     try {
@@ -85,7 +88,7 @@ export default function HomeClient() {
     } catch {
       /* приватный режим */
     }
-    veteran.current = (shopSignedIn() && !local ? linkTelegramOnce() : Promise.resolve())
+    veteran.current = (shopSignedIn() ? linkTelegramOnce(() => !committed.current).then((moved) => moved && track('player_merged')) : Promise.resolve())
       .then(fetchShift)
       .then((s) => {
         setShift(s);
@@ -164,8 +167,11 @@ export default function HomeClient() {
       } catch {
         /* приватный режим */
       }
-      // и сервер не помнит его матчей под тем же Telegram (ответ ждём недолго: нет сети — значит новичок)
-      if (fresh) fresh = !(await Promise.race([veteran.current, new Promise<boolean>((r) => setTimeout(() => r(false), 2500))]));
+      // и сервер не помнит его матчей под тем же Telegram (ответ ждём недолго: нет сети — значит новичок);
+      // ждём и не новичка: связь может сменить игрока, комнату должен создать уже он
+      const vet = await Promise.race([veteran.current, new Promise<boolean>((r) => setTimeout(() => r(false), 2500))]);
+      committed.current = true;
+      if (fresh) fresh = !vet;
       const c = await createRoom(playerName(t), fresh ? { ...DEFAULT_SETTINGS, newbie: true } : undefined, lang, invite);
       track('room_create', { code: c, ...(fresh ? { first: true } : {}) });
       // новичок: из лобби сразу в дубль (RoomClient › quickGo) — один тап от главной до «Мотор!»
@@ -185,6 +191,7 @@ export default function HomeClient() {
       const key = e instanceof AuthError ? 'auth' : ((e as Error).message as keyof typeof t.lobby.errors);
       track('room_create_fail', { error: String(key) });
       creating.current = false;
+      committed.current = false;
       setError(t.lobby.errors[key] ?? t.lobby.errors.unknown);
       setBusy(false);
     }

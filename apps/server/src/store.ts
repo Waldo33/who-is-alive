@@ -83,6 +83,10 @@ export interface Store {
   shifts(gameUsers: string[]): Promise<Map<string, ShiftState>>;
   /** Все игры, привязанные к аккаунту Telegram (для напоминания «смена под угрозой»). */
   gameUsersOf(tgUser: number): Promise<string[]>;
+  /** «Главный» игрок аккаунта Telegram: он же — на всех телефонах и в браузере после входа (null — ещё не выбран). */
+  tgPrimary(tgUser: number): Promise<string | null>;
+  /** Выбрать главного игрока, если ещё не выбран; ответ — тот, что записан (первый выбор не перезаписывается). */
+  setTgPrimary(tgUser: number, gameUser: string): Promise<string>;
   /** Участники розыгрыша: у кого не меньше `min` контрамарок, по возрастанию id Telegram. */
   premiereEntrants(min: number): Promise<{ tgUser: number; tickets: number }[]>;
   /** Жеребьёвка сезона (premiere-draw.ts): заморозка списка, раунд, победители, выданные подарки. */
@@ -375,6 +379,12 @@ const MIGRATIONS: string[] = [
      select e.id, e.created_at, e.user_id, e.device_id, e.session_id, e.room_code, e.name, e.props,
        coalesce(p.person, 'd:' || coalesce(e.device_id, '?')) as person
      from analytics_events e left join analytics_people p on p.device_id = e.device_id`,
+  // один игрок на аккаунт Telegram: его выдаёт вход из Mini App или с сайта на любом телефоне (shop.ts › linkGame)
+  `create table if not exists tg_primary (
+     tg_user bigint primary key,
+     game_user text not null,
+     created_at timestamptz not null default now()
+   )`,
 ];
 
 function nudgeFrom(x: Record<string, unknown>): NudgeState {
@@ -653,6 +663,16 @@ export class PgStore implements Store {
   async gameUsersOf(tgUser: number): Promise<string[]> {
     const r = await this.pool.query(`select game_user from tg_links where tg_user = $1 order by updated_at desc limit 20`, [tgUser]);
     return r.rows.map((x) => x.game_user as string);
+  }
+
+  async tgPrimary(tgUser: number): Promise<string | null> {
+    const r = await this.pool.query(`select game_user from tg_primary where tg_user = $1`, [tgUser]);
+    return (r.rows[0]?.game_user as string | undefined) ?? null;
+  }
+
+  async setTgPrimary(tgUser: number, gameUser: string): Promise<string> {
+    await this.pool.query(`insert into tg_primary (tg_user, game_user) values ($1, $2) on conflict (tg_user) do nothing`, [tgUser, gameUser]);
+    return (await this.tgPrimary(tgUser)) ?? gameUser;
   }
 
   async premiereEntrants(min: number): Promise<{ tgUser: number; tickets: number }[]> {
@@ -938,6 +958,17 @@ export class MemoryStore implements Store {
 
   async gameUsersOf(tgUser: number): Promise<string[]> {
     return [...this.links.values()].filter((l) => l.tgUser === tgUser).map((l) => l.gameUser);
+  }
+
+  primaries = new Map<number, string>();
+
+  async tgPrimary(tgUser: number): Promise<string | null> {
+    return this.primaries.get(tgUser) ?? null;
+  }
+
+  async setTgPrimary(tgUser: number, gameUser: string): Promise<string> {
+    if (!this.primaries.has(tgUser)) this.primaries.set(tgUser, gameUser);
+    return this.primaries.get(tgUser)!;
   }
 
   async premiereEntrants(min: number): Promise<{ tgUser: number; tickets: number }[]> {

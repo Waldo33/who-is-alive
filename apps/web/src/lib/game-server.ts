@@ -47,6 +47,24 @@ export async function ensureGameUser(): Promise<GameUser> {
   return (cached = u);
 }
 
+/** Телефон открыт как второй (третий…) игрок для тестов: `?player=2`. */
+export function testPlayer(): boolean {
+  return storageKey() !== 'kto:auth2';
+}
+
+/**
+ * Перейти на главного игрока аккаунта Telegram (сервер выдал его при связи — telegram.ts › linkTelegramOnce):
+ * один человек — один игрок на всех телефонах и в браузере.
+ */
+export function adoptGameUser(u: GameUser): void {
+  cached = u;
+  try {
+    localStorage.setItem(storageKey(), JSON.stringify(u));
+  } catch {
+    // приватный режим: до закрытия вкладки
+  }
+}
+
 /** Токен этого телефона, если вход уже был (без запроса к серверу). */
 export function storedToken(): string | null {
   if (cached) return cached.token;
