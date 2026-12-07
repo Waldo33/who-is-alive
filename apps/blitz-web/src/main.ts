@@ -1,6 +1,6 @@
 import { App } from './app';
 import { watchErrors } from './errors';
-import { AVATAR, COVER_H, COVER_W, SPLASH, drawAvatar, drawCover, drawSplash, toSvg } from './botart';
+import { AVATAR, COVER_H, COVER_W, OG_H, OG_W, SPLASH, drawAvatar, drawCover, drawSplash, toSvg } from './botart';
 import { canvas } from './gfx';
 import { DICTS } from './locale';
 import { BADGE, BADGE_IDS, drawBadge, stickerImage } from './stickers';
@@ -100,6 +100,10 @@ function renderArt(): void {
     drawCover(cv.g, DICTS[lang].big.title, lang === 'ru' ? 'Шахматные задачи наперегонки' : 'Chess puzzles at speed');
     out[`bot/cover-${lang}`] = up(cv.c, 2);
   }
+  // превью ссылки на сайт (og:image) — едет с сайтом из apps/blitz-web/public
+  const og = canvas(OG_W, OG_H);
+  drawCover(og.g, DICTS.ru.big.title, 'Шахматные задачи наперегонки', OG_W, OG_H);
+  out['web/og'] = up(og.c, 3);
   const sp = canvas(SPLASH, SPLASH);
   drawSplash(sp.g);
   out['bot/splash'] = up(sp.c, 8);

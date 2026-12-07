@@ -26,7 +26,8 @@ let n = 0;
 for (const [k, url] of Object.entries(art)) {
   const svg = k.endsWith('-svg');
   const name = svg ? `${k.slice(0, -4)}.svg` : `${k}.png`;
-  const f = k.startsWith('bot/') ? resolve(botOut, name.slice(4)) : resolve(out, name);
+  // web/ — картинки сайта (превью ссылки og.png): apps/blitz-web/public, копируются в dist при сборке
+  const f = k.startsWith('bot/') ? resolve(botOut, name.slice(4)) : k.startsWith('web/') ? resolve(root, 'public', name.slice(4)) : resolve(out, name);
   mkdirSync(dirname(f), { recursive: true });
   writeFileSync(f, Buffer.from(url.split(',')[1], 'base64'));
   n++;

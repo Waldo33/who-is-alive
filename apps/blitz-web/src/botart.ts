@@ -33,20 +33,26 @@ export function drawAvatar(g: CanvasRenderingContext2D): void {
   drawMask(g, BOLT, AVATAR - 58, 14, BOLT_PAL, 6);
 }
 
-export function drawCover(g: CanvasRenderingContext2D, title: string, sub: string): void {
+export function drawCover(g: CanvasRenderingContext2D, title: string, sub: string, w = COVER_W, h = COVER_H): void {
   g.imageSmoothingEnabled = false;
   g.fillStyle = PAL.ink;
-  g.fillRect(0, 0, COVER_W, COVER_H);
+  g.fillRect(0, 0, w, h);
   g.fillStyle = PAL.night;
-  for (let y = 0; y < 120; y += 8) for (let x = (y / 8) % 2 ? 8 : 0; x < COVER_W; x += 16) g.fillRect(x, y, 8, 8);
-  checks(g, 0, 132, COVER_W, 48, 24);
-  text(g, title, COVER_W / 2, 18, { scale: 3, color: PAL.amber, align: 'center' });
-  text(g, sub, COVER_W / 2, 50, { color: PAL.mist, align: 'center' });
+  const dy = h - COVER_H;
+  for (let y = 0; y < 120 + dy; y += 8) for (let x = (y / 8) % 2 ? 8 : 0; x < w; x += 16) g.fillRect(x, y, 8, 8);
+  checks(g, 0, h - 48, w, 48, 24);
+  text(g, title, w / 2, 18 + dy / 2, { scale: 3, color: PAL.amber, align: 'center' });
+  text(g, sub, w / 2, 50 + dy / 2, { color: PAL.mist, align: 'center' });
   // фигуры выстроились на доске
   const row: [PieceType, 'w' | 'b'][] = [['p', 'w'], ['n', 'b'], ['b', 'w'], ['k', 'w'], ['q', 'b'], ['r', 'w'], ['p', 'b']];
-  row.forEach(([t, s], i) => g.drawImage(pieceSprite(t, s, 2), 12 + i * 43, 82 + (t === 'k' ? -4 : 0)));
-  drawMask(g, BOLT, 282, 62, BOLT_PAL, 3);
+  const x0 = 12 + Math.floor((w - COVER_W) / 2);
+  row.forEach(([t, s], i) => g.drawImage(pieceSprite(t, s, 2), x0 + i * 43, 82 + dy + (t === 'k' ? -4 : 0)));
+  drawMask(g, BOLT, x0 + 270, 62 + dy, BOLT_PAL, 3);
 }
+
+/** Превью ссылки на сайт игры (og:image): 400×210, ×3 = 1200×630. */
+export const OG_W = 400;
+export const OG_H = 210;
 
 /** Значок заставки Mini App (Telegram: Configure Splash Screen) — король с молнией на прозрачном фоне. */
 export const SPLASH = 36;
