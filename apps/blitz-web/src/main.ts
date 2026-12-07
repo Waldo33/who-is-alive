@@ -1,4 +1,5 @@
 import { App } from './app';
+import { AVATAR, COVER_H, COVER_W, drawAvatar, drawCover } from './botart';
 import { canvas } from './gfx';
 import { DICTS } from './locale';
 import { BADGE, BADGE_IDS, STICKER, drawBadge, drawSticker } from './stickers';
@@ -90,6 +91,14 @@ function renderArt(): void {
     const { c, g } = canvas(BADGE, BADGE);
     drawBadge(g, id);
     out[`badges/${id}`] = up(c, 2);
+  }
+  const av = canvas(AVATAR, AVATAR);
+  drawAvatar(av.g);
+  out['bot/avatar'] = up(av.c, 4);
+  for (const lang of ['ru', 'en'] as const) {
+    const cv = canvas(COVER_W, COVER_H);
+    drawCover(cv.g, DICTS[lang].big.title, lang === 'ru' ? 'Шахматные задачи наперегонки' : 'Chess puzzles at speed');
+    out[`bot/cover-${lang}`] = up(cv.c, 2);
   }
   (window as unknown as { __art: Record<string, string> }).__art = out;
 }
