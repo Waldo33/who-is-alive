@@ -1,0 +1,131 @@
+import { describe, expect, it } from 'vitest';
+import type { MyResult } from '@kto/blitz-core';
+import { MAX_LAG_COMP, Room, Rooms } from '../src/room';
+import { bank, fakeConn } from './helpers';
+
+const joiner = (uid: string, rating = 700) => ({ uid, nick: uid, rating, games: 0, lang: 'ru' });
+const hooks = (ends: number[] = []) => ({ bank: bank(), end: (_r: Room, m: { players: unknown[] }) => (ends.push(1), m.players.map(() => null as MyResult | null)) });
+
+/** Прокрутить время стола до первой доски. */
+function toShow(r: Room, t0: number): number {
+  let t = t0;
+  for (let i = 0; i < 100 && r.match?.round?.lanes.get(0)?.shown !== true; i++) r.tick((t += 100));
+  return t;
+}
+
+describe('стол', () => {
+  it('друзья по коду: хост, настройки, старт; пятому места нет', () => {
+    const r = new Room('ABCD', hooks());
+    const cs = [fakeConn(), fakeConn(), fakeConn(), fakeConn(), fakeConn()];
+    cs.slice(0, 4).forEach((c, i) => expect(r.join(c, joiner(`u${i}`))).toBeNull());
+    expect(r.join(cs[4], joiner('u4'))).toBe('full');
+    expect(r.set(cs[1], { target: 5 })).toBe('not_host');
+    expect(r.set(cs[0], { target: 5, handicap: false })).toBeNull();
+    expect(cs[2].of('lobby').at(-1)).toMatchObject({ code: 'ABCD', you: 2, host: 0, settings: { target: 5, handicap: false } });
+    expect(r.start(cs[1], false, 0)).toBe('not_host');
+    expect(r.start(cs[0], false, 0)).toBeNull();
+    expect(cs[3].of('start')[0]).toMatchObject({ slot: 3, target: 5 });
+    expect(r.join(fakeConn(), joiner('late'))).toBe('started');
+  });
+
+  it('один человек — стол добивается ИИ', () => {
+    const r = new Room('ABCD', hooks());
+    const c = fakeConn();
+    r.join(c, joiner('a'));
+    r.start(c, false, 0);
+    expect(r.seats).toHaveLength(4);
+    expect(r.seats.filter((s) => s.ai)).toHaveLength(3);
+    expect(c.of('start')[0].players.map((p) => p.ai)).toEqual([false, true, true, true]);
+  });
+
+  it('доска и ответы — только своему телефону; решение — только после раунда', () => {
+    const r = new Room('ABCD', hooks());
+    const a = fakeConn();
+    const b = fakeConn();
+    r.join(a, joiner('a'));
+    r.join(b, joiner('b'));
+    r.set(a, { handicap: false });
+    r.start(a, false, 0);
+    const t = toShow(r, 0);
+    const pz = r.match!.round!.puzzles[0];
+    const shows = a.of('show');
+    expect(shows).toHaveLength(1);
+    // в показе нет ни одного хода решения
+    for (const mv of pz.moves.slice(1)) expect(JSON.stringify(a.got)).not.toContain(`"${mv}"`);
+    // b решает
+    const sol = pz.moves.filter((_, i) => i % 2 === 1);
+    for (const mv of sol) r.move(b, mv, t + 4000);
+    if (sol.length > 1) expect(a.of('reply')).toHaveLength(0);
+    const won = a.of('won')[0];
+    expect(won).toMatchObject({ slot: 1 });
+    expect(won.solution).toEqual(pz.moves.slice(1));
+  });
+
+  it('поправка на пинг — не больше 150 мс', () => {
+    const r = new Room('ABCD', hooks());
+    const a = fakeConn();
+    r.join(a, joiner('a'));
+    r.start(a, false, 0);
+    const t = toShow(r, 0);
+    a.rtt = 5000;
+    const sol = r.match!.round!.puzzles[0].moves.filter((_, i) => i % 2 === 1);
+    for (const mv of sol) r.move(a, mv, t + 6000);
+    const won = a.of('won')[0];
+    if (won?.slot === 0) expect(won.ms).toBeGreaterThanOrEqual(6000 - (t - r.match!.round!.at) - MAX_LAG_COMP - 100);
+  });
+
+  it('матч против ИИ доигрывается, итоги пишутся один раз, «Ещё» — сразу новый матч', () => {
+    const ends: number[] = [];
+    const r = new Room('ABCD', hooks(ends));
+    r.solo = true;
+    const c = fakeConn();
+    r.seats.push({ uid: 'a', nick: 'a', ai: false, rating: 700, games: 0, conn: c, reactAt: 0 });
+    r.start(c, true, 0, true);
+    let t = 0;
+    while (r.phase === 'match' && t < 30 * 60_000) r.tick((t += 250));
+    expect(r.phase).toBe('done');
+    expect(ends).toHaveLength(1);
+    expect(c.of('end')).toHaveLength(1);
+    expect(r.again(c, t)).toBeNull();
+    expect(r.phase).toBe('match');
+    expect(c.of('start')).toHaveLength(2);
+  });
+
+  it('вернулся после обрыва — снова за своим местом и видит доску', () => {
+    const r = new Room('ABCD', hooks());
+    const a = fakeConn();
+    const b = fakeConn();
+    r.join(a, joiner('a'));
+    r.join(b, joiner('b'));
+    r.start(a, false, 0);
+    toShow(r, 0);
+    r.drop(a);
+    const a2 = fakeConn();
+    expect(r.join(a2, joiner('a'))).toBeNull();
+    expect(a2.of('start')[0].slot).toBe(0);
+    expect(a2.of('show')).toHaveLength(1);
+  });
+
+  it('реакции — не чаще раза в секунду', () => {
+    const r = new Room('ABCD', hooks());
+    const a = fakeConn();
+    r.join(a, joiner('a'));
+    r.react(a, 1, 1000);
+    r.react(a, 2, 1500);
+    r.react(a, 99, 3000);
+    expect(a.of('react')).toEqual([{ t: 'react', slot: 0, r: 1 }]);
+  });
+
+  it('коды столов разные, пустой стол убирается', () => {
+    const rs = new Rooms(hooks(), 50);
+    const codes = new Set(Array.from({ length: 50 }, () => rs.create('ru')!.code));
+    expect(codes.size).toBe(50);
+    expect(rs.create('ru')).toBeNull();
+    for (const code of codes) {
+      const room = rs.get(code)!;
+      room.emptySince = 1;
+    }
+    rs.tick(10 * 60_000);
+    expect(rs.rooms.size).toBe(0);
+  });
+});

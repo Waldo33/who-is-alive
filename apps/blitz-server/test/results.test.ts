@@ -1,0 +1,51 @@
+import { describe, expect, it } from 'vitest';
+import type { MatchSummary } from '@kto/blitz-core';
+import { applyEvent, applyMatch, profileOf } from '../src/results';
+import { Store, newPlayer } from '../src/store';
+
+const DAY_MS = 86_400_000;
+const T0 = Date.UTC(2026, 11, 7, 12);
+const sum = (o: Partial<MatchSummary> = {}): MatchSummary => ({
+  won: true, score: 7, wins: 5, wrongs: 1, fastest: 2500, bestStreak: 3, themes: { fork: 2 }, kinds: {}, comeback: false, humans: 2,
+  zero: false, rounds: 8, timeouts: 0, rating: 760, rating0: 700, roundsPlayed: 8, newbie: false, playoff: false, ...o,
+});
+
+describe('итоги матча на сервере', () => {
+  it('рейтинг, серия, стикеры первого матча, счёт с другом', () => {
+    const p = newPlayer('1', 'Аня', 'ru', T0);
+    const r = applyMatch(p, sum(), T0, [{ id: '2', nick: 'Боря', won: false }]);
+    expect(r).toMatchObject({ won: true, rating0: 700, rating: 760, streak: 1 });
+    expect(p.matches).toBe(1);
+    expect(p.bolts).toBe(1);
+    expect(r.stickers).toEqual(expect.arrayContaining(['blunder', 'mate', 'planned', 'knight', 'bolt']));
+    expect(p.rivals['2']).toMatchObject({ nick: 'Боря', me: 1, them: 0 });
+    // второй матч в тот же день: серия та же, стикеры не повторяются
+    const r2 = applyMatch(p, sum({ rating: 770, rating0: 760 }), T0 + 1000, []);
+    expect(r2.streak).toBe(1);
+    expect(r2.stickers).not.toContain('blunder');
+  });
+
+  it('серия растёт по дням, на третий день — стикер серии', () => {
+    const p = newPlayer('1', 'Аня', 'ru', T0);
+    applyMatch(p, sum(), T0, []);
+    applyEvent(p, 'daily', T0 + DAY_MS);
+    const ev = applyEvent(p, 'daily', T0 + 2 * DAY_MS);
+    expect(p.streak.days).toBe(3);
+    expect(ev.stickers).toContain('streak3');
+  });
+
+  it('профиль: место в Задачнике дня и статусы', () => {
+    const st = new Store(null);
+    const a = st.touch('1', 'Аня', 'ru', T0);
+    st.touch('2', 'Боря', 'ru', T0);
+    a.rating = 1300;
+    const day = Math.floor((T0 + 3 * 3600_000) / DAY_MS);
+    a.daily = { day, ms: 40_000, wrongs: 0 };
+    st.addDaily(day, '1', { ms: 40_000, wrongs: 0, nick: 'Аня' });
+    st.addDaily(day, '2', { ms: 50_000, wrongs: 1, nick: 'Боря' });
+    const pr = profileOf(a, st, T0);
+    expect(pr.daily).toEqual({ ms: 40_000, wrongs: 0, place: 1, of: 2 });
+    expect(pr.badges).toEqual(expect.arrayContaining(['rank_p', 'rank_n', 'rank_b', 'daybest']));
+    expect(pr.plan[0].id).toBe('daily');
+  });
+});

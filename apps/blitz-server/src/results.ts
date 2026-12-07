@@ -1,0 +1,102 @@
+import { dayOf, earnStickers, markDay, planEvent, planFor, planMatch, rankOf, taskGoal } from '@kto/blitz-core';
+import type { MatchSummary, MyResult, PlanResult, Profile } from '@kto/blitz-core';
+import { badgesOf, rankProgress, streakNow } from '@kto/blitz-core';
+import type { PlayerRec, Store } from './store';
+
+/**
+ * Итог для игрока — считает только сервер: рейтинг, серия, задания дня, стикеры, счёт с друзьями.
+ * Телефон присылает лишь ходы; всё, что тут, выводится из матча на сервере.
+ */
+
+function planView(rec: PlayerRec, day: number) {
+  const prog = rec.plan?.day === day ? rec.plan.prog : {};
+  return planFor(day).map((id) => ({ id, n: prog[id] ?? 0, goal: taskGoal(id) }));
+}
+
+/** Матч доигран: обновить запись игрока, вернуть его итог. `rivals` — другие люди за столом. */
+export function applyMatch(rec: PlayerRec, m: MatchSummary, now: number, rivals: { id: string; nick: string; won: boolean }[]): MyResult {
+  const day = dayOf(now);
+  const rating0 = rec.rating;
+  const rank0 = rankOf(rating0);
+  const firstMatch = rec.matches === 0;
+  rec.rating = m.rating;
+  rec.games = Math.max(rec.games, m.roundsPlayed);
+  rec.matches++;
+  if (m.won) rec.wins++;
+  if (m.fastest > 0 && m.fastest <= 3000) rec.bolts++;
+  if (m.fastest > 0 && (!rec.fastest || m.fastest < rec.fastest)) rec.fastest = m.fastest;
+  const sr = markDay(rec.streak, day);
+  rec.streak = sr.s;
+  const pr = planMatch(rec.plan, day, m);
+  rec.plan = pr.plan;
+  const firstPlan = pr.complete && !rec.planEver;
+  if (pr.complete) rec.planEver = true;
+  for (const r of rivals) {
+    const x = (rec.rivals[r.id] ??= { nick: r.nick, me: 0, them: 0, at: now });
+    x.nick = r.nick;
+    x.at = now;
+    if (m.won) x.me++;
+    else if (r.won) x.them++;
+  }
+  // держим 10 последних соперников
+  const ids = Object.keys(rec.rivals).sort((a, b) => rec.rivals[b].at - rec.rivals[a].at);
+  for (const id of ids.slice(10)) delete rec.rivals[id];
+  const stickers = earnStickers(new Set(rec.stickers), m, { firstMatch, rankUp: rankOf(rec.rating) > rank0, streakMark: sr.mark, firstPlan });
+  rec.stickers.push(...stickers);
+  return {
+    won: m.won,
+    rating0,
+    rating: rec.rating,
+    rank0,
+    rank: rankOf(rec.rating),
+    streak: rec.streak.days,
+    streakSaved: sr.saved,
+    streakMark: sr.mark,
+    plan: planView(rec, day),
+    planComplete: pr.complete,
+    stickers,
+  };
+}
+
+/** Событие вне матча (Задачник, принятый вызов): серия и задания дня; новые стикеры. */
+export function applyEvent(rec: PlayerRec, id: 'daily' | 'challenge', now: number): { pr: PlanResult; stickers: string[] } {
+  const day = dayOf(now);
+  const sr = id === 'daily' ? markDay(rec.streak, day) : null;
+  if (sr) rec.streak = sr.s;
+  const pr = planEvent(rec.plan, day, id);
+  rec.plan = pr.plan;
+  const firstPlan = pr.complete && !rec.planEver;
+  if (pr.complete) rec.planEver = true;
+  const stickers = earnStickers(new Set(rec.stickers), null, { firstMatch: false, rankUp: false, streakMark: sr?.mark ?? 0, firstPlan });
+  rec.stickers.push(...stickers);
+  return { pr, stickers };
+}
+
+export function profileOf(rec: PlayerRec, store: Store, now: number): Profile {
+  const day = dayOf(now);
+  const rows = store.dailyRows(day);
+  const place = rows.findIndex((r) => r.id === rec.id);
+  const dayBest = place === 0;
+  return {
+    nick: rec.nick,
+    rating: Math.round(rec.rating),
+    rank: rankOf(rec.rating),
+    rankP: rankProgress(rec.rating),
+    matches: rec.matches,
+    wins: rec.wins,
+    streak: streakNow(rec.streak, day),
+    spare: rec.streak.spare,
+    plan: planView(rec, day),
+    planDone: rec.plan?.day === day && rec.plan.done,
+    daily: rec.daily?.day === day ? { ms: rec.daily.ms, wrongs: rec.daily.wrongs, place: place + 1, of: rows.length } : null,
+    newbie: rec.matches === 0,
+    stickers: [...rec.stickers],
+    badges: badgesOf({ rating: rec.rating, bolts: rec.bolts, dayBest, bestStreak: rec.streak.best }),
+    rivals: Object.values(rec.rivals)
+      .sort((a, b) => b.at - a.at)
+      .slice(0, 5)
+      .map((r) => ({ nick: r.nick, me: r.me, them: r.them })),
+    bolts: rec.bolts,
+    fastest: rec.fastest,
+  };
+}
