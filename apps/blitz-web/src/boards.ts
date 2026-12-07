@@ -22,6 +22,9 @@ export type Grain = 'wood' | 'felt' | 'sand' | 'none' | 'snow' | 'moss' | 'ice' 
 export type Trim = 'brass' | 'chips' | 'shells' | 'neon' | 'garland' | 'twigs' | 'frost' | 'rivets' | 'steel';
 /** Что летает над фоном экрана. */
 export type Air = 'none' | 'snow' | 'stars' | 'fireflies' | 'bubbles';
+/** Что живёт над доской в партии (редко и мелко — читать позицию не мешает). */
+export type Play = 'none' | 'coins' | 'glints' | 'scan' | 'snow' | 'fireflies' | 'motes' | 'steam';
+
 /** Приправа музыки: свой «инструмент» темы поверх аккордов. */
 export type Spice = 'brush' | 'chips' | 'surf' | 'gate' | 'bells' | 'crickets' | 'wind' | 'sonar' | 'sizzle';
 
@@ -70,6 +73,12 @@ export interface BoardTheme {
   bg: string;
   bgCell: string;
   air: Air;
+  /** Частицы над доской в партии. */
+  play: Play;
+  /** Блеск: по фигурам раз в несколько секунд прокатывается волна (фигура на миг светлее). */
+  shine: boolean;
+  /** Пыль из-под поставленной фигуры. */
+  dust: string;
   /** Точки возможных ходов и рамка выбранной фигуры — где зелёные сливаются с доской. */
   mark?: string;
   sel?: string;
@@ -126,6 +135,9 @@ export const BOARD_THEMES: readonly BoardTheme[] = [
     bg: PAL.ink,
     bgCell: PAL.night,
     air: 'none',
+    play: 'none',
+    shine: false,
+    dust: PAL.mist,
     music: CLUB_MUSIC,
   },
   {
@@ -154,6 +166,9 @@ export const BOARD_THEMES: readonly BoardTheme[] = [
     bg: PAL.plum,
     bgCell: PAL.grape,
     air: 'none',
+    play: 'coins',
+    shine: true,
+    dust: PAL.yellow,
     music: {
       chords: [
         [41, 57, 60, 64],
@@ -197,6 +212,9 @@ export const BOARD_THEMES: readonly BoardTheme[] = [
     bg: PAL.grape,
     bgCell: PAL.orchid,
     air: 'none',
+    play: 'glints',
+    shine: true,
+    dust: PAL.sand,
     music: {
       chords: [
         [41, 57, 60, 64],
@@ -242,6 +260,9 @@ export const BOARD_THEMES: readonly BoardTheme[] = [
     bg: PAL.ink,
     bgCell: PAL.plum,
     air: 'stars',
+    play: 'scan',
+    shine: true,
+    dust: PAL.magenta,
     music: {
       chords: [
         [45, 55, 60, 64],
@@ -287,6 +308,9 @@ export const BOARD_THEMES: readonly BoardTheme[] = [
     bg: PAL.deep,
     bgCell: PAL.night,
     air: 'snow',
+    play: 'snow',
+    shine: true,
+    dust: PAL.white,
     hat: true,
     music: {
       chords: [
@@ -333,6 +357,9 @@ export const BOARD_THEMES: readonly BoardTheme[] = [
     bg: PAL.ink,
     bgCell: PAL.deep,
     air: 'fireflies',
+    play: 'fireflies',
+    shine: true,
+    dust: PAL.green,
     music: {
       chords: [
         [38, 57, 62, 65],
@@ -376,6 +403,9 @@ export const BOARD_THEMES: readonly BoardTheme[] = [
     bg: PAL.night,
     bgCell: PAL.navy,
     air: 'snow',
+    play: 'snow',
+    shine: true,
+    dust: PAL.white,
     music: {
       chords: [
         [40, 55, 59, 66],
@@ -419,6 +449,9 @@ export const BOARD_THEMES: readonly BoardTheme[] = [
     bg: PAL.ink,
     bgCell: PAL.ink,
     air: 'stars',
+    play: 'motes',
+    shine: true,
+    dust: PAL.slate,
     music: {
       chords: [
         [36, 55, 59, 66],
@@ -462,6 +495,9 @@ export const BOARD_THEMES: readonly BoardTheme[] = [
     bg: PAL.umber,
     bgCell: PAL.rust,
     air: 'bubbles',
+    play: 'steam',
+    shine: true,
+    dust: PAL.white,
     music: {
       chords: [
         [48, 57, 60, 64],

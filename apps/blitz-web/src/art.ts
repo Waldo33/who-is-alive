@@ -60,12 +60,14 @@ const BAYER = [
  * каждая строка — срез, нормаль по положению в срезе, свет слева спереди; верхние грани светлее, пояски темнее,
  * переходы — упорядоченным дизерингом 2×2. Контур — по четырём соседям (без «ступенек» в углах).
  */
-export function bigPiece(t: PieceType, side: Side | 'ghost', scale = 1, theme: BoardTheme = boardTheme()): HTMLCanvasElement {
-  const key = `big${t}${side}${scale}${theme.id}`;
+export function bigPiece(t: PieceType, side: Side | 'ghost', scale = 1, theme: BoardTheme = boardTheme(), bright = false): HTMLCanvasElement {
+  const key = `big${t}${side}${scale}${theme.id}${bright ? '+' : ''}`;
   const had = cache.get(key);
   if (had) return had;
   const art = BIG_ART[t];
-  const pal = side === 'ghost' ? GHOST_SHADE : theme[side];
+  const base = side === 'ghost' ? GHOST_SHADE : theme[side];
+  // блеск: светотень на две ступени светлее, блик — белый (волна «переливания» по доске)
+  const pal = bright ? { ...base, lv: [...base.lv.slice(2), PAL.white, PAL.white] } : base;
   const top = BH - 1 - art.length;
   const at = (x: number, y: number) => (y < 0 || y >= art.length ? '.' : (art[y][x] ?? '.'));
   const { c, g } = canvas(BW * scale, BH * scale);
