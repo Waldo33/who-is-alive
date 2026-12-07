@@ -225,11 +225,10 @@ const ru = {
   warm: {
     line1: 'Братик, остановись',
     line2: 'прогрей свой аккаунт',
-    hintW: 'белые ставят мат в 1 · ход пиши в комменты',
-    hintB: 'чёрные ставят мат в 1 · ход пиши в комменты',
-    caption: (side: 'w' | 'b', link: string) =>
-      `Вот подробная инструкция по безопасному прогреву аккаунта: 1) лайк 2) сохрани 3) напиши в комментах ход, которым ${side === 'w' ? 'белые' : 'чёрные'} ставят мат в 1 ♟ Алгоритм поймёт, что ты умный, и покажет больше шахмат. Решать наперегонки с друзьями — @blitzclubchess_bot в Telegram ${link} #прогреваккаунта #шахматы #chess #рекомендации #игрывтелеграм`,
-    comment: (link: string) => `Прогрел? Теперь ход 👇 Ответ закреплю позже. Ещё задачи наперегонки с друзьями — Блиц-клуб в Telegram: ${link}`,
+    hint: 'найдёшь мат раньше доски? пиши в комменты',
+    caption: (link: string) =>
+      `Вот подробная инструкция по безопасному прогреву аккаунта: 1) лайк 2) сохрани 3) напиши в комментах, сколько матов нашёл раньше доски ♟ Алгоритм поймёт, что ты умный, и покажет больше шахмат. Решать наперегонки с друзьями — @blitzclubchess_bot в Telegram ${link} #прогреваккаунта #шахматы #chess #рекомендации #игрывтелеграм`,
+    comment: (link: string) => `Прогрел? Сколько из 3 матов нашёл раньше доски? 👇 Ещё задачи наперегонки с друзьями — Блиц-клуб в Telegram: ${link}`,
   },
   short: {
     bigHook1: 'НАЙДЁШЬ МАТ',
@@ -464,11 +463,10 @@ const en: Dict = {
   warm: {
     line1: 'Bro, stop scrolling',
     line2: 'warm up your account',
-    hintW: 'white mates in 1 · comment the move',
-    hintB: 'black mates in 1 · comment the move',
-    caption: (side, link) =>
-      `Detailed guide to safely warming up your account: 1) like 2) save 3) comment the move where ${side === 'w' ? 'white' : 'black'} mates in 1 ♟ The algorithm will know you're smart and show you more chess. Race your friends: @blitzclubchess_bot on Telegram ${link} #chess #chesspuzzle #fyp #chesstok`,
-    comment: (link) => `Warmed up? Now the move 👇 Answer pinned later. More puzzles, race your friends: Blitz Club on Telegram ${link}`,
+    hint: 'beat the board to mate? tell me in comments',
+    caption: (link) =>
+      `Detailed guide to safely warming up your account: 1) like 2) save 3) comment how many mates you found before the board ♟ The algorithm will know you're smart and show you more chess. Race your friends: @blitzclubchess_bot on Telegram ${link} #chess #chesspuzzle #fyp #chesstok`,
+    comment: (link) => `Warmed up? How many of 3 mates did you beat the board to? 👇 More puzzles, race your friends: Blitz Club on Telegram ${link}`,
   },
   short: {
     bigHook1: 'CAN YOU FIND',
