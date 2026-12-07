@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { STAR_MS } from '@kto/game-core';
 import { Bot } from '../src/bot';
 import { silentLogger } from '../src/log';
-import { Nudges, localHour, mayWrite } from '../src/nudges';
+import { Nudges, localHour, mayWrite, shiftTime } from '../src/nudges';
 import { shiftAfterMatch } from '../src/shift';
 import { MemoryStore } from '../src/store';
 
@@ -143,26 +143,91 @@ describe('напоминания бота', () => {
     expect((await store.nudgeOf(44))?.off).toBe(false);
   });
 
-  it('«Смена под угрозой»: вечером, один раз в день, только при серии от 2 дней и угрозе обрыва', async () => {
+  const sf = { won: false, clean: 0, accused: 0, cuts: 0, survived: 0, stars: false, awards: [], themes: [] };
+  /** Матч доигран «сейчас» с телефона `game` игрока Telegram `tg`. */
+  async function played(store: MemoryStore, tg: number, game = `g${tg}`) {
+    store.links.set(game, { gameUser: game, tgUser: tg, name: 'Аня', lang: 'ru' });
+    await store.bumpTgStats(tg, { matches: 1, wins: 0, rooms: 0, winAt: null });
+    await shiftAfterMatch(store, { [game]: sf }, Date.now());
+  }
+
+  it('«Смена под угрозой»: вечером, один раз в день, тем, кто играл вчера и серия от 2 дней', async () => {
     const { store, nudges, msgs } = setup();
-    const f = { won: false, clean: 0, accused: 0, cuts: 0, survived: 0, stars: false, awards: [], themes: [] };
-    // играл 2 и 3 декабря (по Москве), 4-го пропустил — дублёр спасёт, 5-го без матча серия оборвётся
+    // играл 2 и 3 декабря (по Москве)
     vi.setSystemTime(new Date('2026-12-02T09:00:00Z'));
-    await win(store, 55);
-    await shiftAfterMatch(store, { g55: f }, Date.now());
+    await played(store, 55);
+    // после одного дня — ещё не серия
+    vi.setSystemTime(new Date('2026-12-02T16:00:00Z'));
+    expect(await nudges.shiftAll()).toBe(0);
     vi.setSystemTime(new Date('2026-12-03T09:00:00Z'));
-    await store.bumpTgStats(55, { matches: 1, wins: 0, rooms: 0, winAt: null });
-    await shiftAfterMatch(store, { g55: f }, Date.now());
-    // 4-го вечером: дублёр ещё есть — не угроза
+    await played(store, 55);
+    // 4-го днём — рано, вечером — пишем; второй раз за день — нет
+    vi.setSystemTime(new Date('2026-12-04T10:00:00Z'));
+    expect(await nudges.shiftAll()).toBe(0);
     vi.setSystemTime(new Date('2026-12-04T16:00:00Z'));
-    expect(await nudges.shiftAll()).toBe(0);
-    // 5-го днём — рано, вечером — пишем; второй раз за день — нет
-    vi.setSystemTime(new Date('2026-12-05T10:00:00Z'));
-    expect(await nudges.shiftAll()).toBe(0);
-    vi.setSystemTime(new Date('2026-12-05T16:00:00Z'));
     expect(await nudges.shiftAll()).toBe(1);
     expect(String(msgs().at(-1)?.body.text)).toContain('2 дня');
-    vi.setSystemTime(new Date('2026-12-05T18:30:00Z'));
+    vi.setSystemTime(new Date('2026-12-04T18:30:00Z'));
     expect(await nudges.shiftAll()).toBe(0);
+  });
+
+  it('«Смена под угрозой»: не пишем тому, кто не был на площадке два дня (жалоба 06.12.2026)', async () => {
+    const { store, nudges } = setup();
+    vi.setSystemTime(new Date('2026-12-02T09:00:00Z'));
+    await played(store, 56);
+    vi.setSystemTime(new Date('2026-12-03T09:00:00Z'));
+    await played(store, 56);
+    // 4-го не играл и не получил (потолок — раз в сутки) — 5-го: вчера и сегодня без матча
+    vi.setSystemTime(new Date('2026-12-05T16:00:00Z'));
+    expect(await nudges.shiftAll()).toBe(0);
+  });
+
+  it('«Смена под угрозой»: учёт по всем телефонам человека', async () => {
+    const { store, nudges } = setup();
+    // старый телефон: серия 2 дня (1 и 2 декабря), потом человек играет с другого (Mini App) — 3-го
+    vi.setSystemTime(new Date('2026-12-01T09:00:00Z'));
+    await played(store, 57, 'old');
+    vi.setSystemTime(new Date('2026-12-02T09:00:00Z'));
+    await played(store, 57, 'old');
+    vi.setSystemTime(new Date('2026-12-03T09:00:00Z'));
+    await played(store, 57, 'new');
+    // 3-го вечером: играл сегодня (с нового) — старый телефон («вчера играл») не будит
+    vi.setSystemTime(new Date('2026-12-03T16:00:00Z'));
+    expect(await nudges.shiftAll()).toBe(0);
+    // 4-го: вчера играл только с нового, его серия — 1 день: не пишем (раньше будил старый телефон)
+    vi.setSystemTime(new Date('2026-12-04T16:00:00Z'));
+    expect(await nudges.shiftAll()).toBe(0);
+    vi.setSystemTime(new Date('2026-12-04T09:00:00Z'));
+    await played(store, 57, 'new');
+    // 5-го вечером: вчера играл с нового (серия 2) — пишем
+    vi.setSystemTime(new Date('2026-12-05T16:00:00Z'));
+    expect(await nudges.shiftAll()).toBe(1);
+  });
+
+  it('«Смена под угрозой»: игрок западнее Москвы — не будим сразу после матча', async () => {
+    const { store, nudges, msgs } = setup();
+    await nudges.setTz(58, 300); // UTC−5
+    // играл 2-го и 3-го в 15:00 у себя (23:00 по Москве)
+    vi.setSystemTime(new Date('2026-12-02T20:00:00Z'));
+    await played(store, 58);
+    vi.setSystemTime(new Date('2026-12-03T20:00:00Z'));
+    await played(store, 58);
+    // 18:00 у игрока — в Москве уже 4-е, 2:00: «сыграй сегодня» тому, кто играл три часа назад, — нет
+    vi.setSystemTime(new Date('2026-12-03T23:00:00Z'));
+    expect(await nudges.shiftAll()).toBe(0);
+    // 4-го в 10:00 у игрока (18:00 по Москве, до конца суток 6 часов) — пора
+    vi.setSystemTime(new Date('2026-12-04T15:00:00Z'));
+    expect(await nudges.shiftAll()).toBe(1);
+    expect(msgs().at(-1)?.body.chat_id).toBe(58);
+  });
+
+  it('shiftTime: окно напоминания о смене', () => {
+    // Москва: с 18:00
+    expect(shiftTime(new Date('2026-12-04T14:50:00Z').getTime(), null, 'ru')).toBe(false);
+    expect(shiftTime(new Date('2026-12-04T15:00:00Z').getTime(), null, 'ru')).toBe(true);
+    // Новосибирск (UTC+7): 18:00 у игрока — 14:00 по Москве, до конца суток 10 часов
+    expect(shiftTime(new Date('2026-12-04T11:00:00Z').getTime(), -420, 'ru')).toBe(true);
+    // английский без пояса (UTC): 22:00 — в Москве уже следующие сутки
+    expect(shiftTime(new Date('2026-12-04T22:00:00Z').getTime(), null, 'en')).toBe(false);
   });
 });

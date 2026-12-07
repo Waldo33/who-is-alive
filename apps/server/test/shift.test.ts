@@ -48,8 +48,14 @@ describe('«Смена» на сервере', () => {
     await shiftAfterMatch(store, { g1: facts() }, NOON);
     await shiftAfterMatch(store, { g1: facts() }, NOON + 24 * 3600_000);
     expect(await shiftRiskOf(store, 77, NOON + 24 * 3600_000)).toMatchObject({ playedToday: true });
-    expect(await shiftRiskOf(store, 77, NOON + 48 * 3600_000)).toMatchObject({ streak: 2, risk: false });
-    expect(await shiftRiskOf(store, 77, NOON + 72 * 3600_000)).toMatchObject({ streak: 2, risk: true });
+    // вчера играл, сегодня ещё нет — напоминаем
+    expect(await shiftRiskOf(store, 77, NOON + 48 * 3600_000)).toMatchObject({ streak: 2, risk: true });
+    // пропустил вчера — не напоминаем, хоть дублёр и держит серию (решение владельца 06.12.2026)
+    expect(await shiftRiskOf(store, 77, NOON + 72 * 3600_000)).toMatchObject({ risk: false });
+    // другой телефон того же человека играл сегодня — не напоминаем
+    await store.linkTelegram({ gameUser: 'g2', tgUser: 77, name: 'A', lang: 'ru' });
+    await shiftAfterMatch(store, { g2: facts() }, NOON + 72 * 3600_000);
+    expect(await shiftRiskOf(store, 77, NOON + 72 * 3600_000)).toMatchObject({ playedToday: true, risk: false });
   });
 
   it('отметка серии (3 дня) — в ответе для выдачи стикера', async () => {
