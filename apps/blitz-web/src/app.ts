@@ -121,7 +121,8 @@ export class App {
   }
 
   back(): void {
-    if (this.screen === 'match' || this.screen === 'lobby' || this.screen === 'run') this.send({ t: 'leave' });
+    // уйти со стола; сервер в ответ пришлёт свежий профиль (рейтинг, стикеры, план)
+    if (['match', 'lobby', 'run', 'result', 'runDone'].includes(this.screen)) this.send({ t: 'leave' });
     this.match = null;
     this.run = null;
     this.clearSolution();

@@ -134,6 +134,13 @@ export function makeServer(o: ServerOpts): BlitzServer {
               now: t,
             },
       );
+      // профиль после партии — каждому, кто в сети (рейтинг, стикеры, план на меню)
+      setTimeout(() => {
+        for (const r of reqs) {
+          const c = r && users.get(r.uid);
+          if (c && r) me(c, r.uid);
+        }
+      }, 50);
       if (!self.draining || !drainTo) return reqs.map((r) => (r ? applyOne(r) : null));
       return Promise.all(
         reqs.map((r) =>
