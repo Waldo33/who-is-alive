@@ -101,6 +101,14 @@ export class App {
   runDone: Extract<ServerMsg, { t: 'runDone' }> | null = null;
   banner: Banner | null = null;
   toast: { text: string; until: number } | null = null;
+  /** Шторка-клетки при смене экрана: когда началась. */
+  private wipeAt = 0;
+  /** Когда и кто сел за стол в лобби (въезд строки). */
+  private seatAt = new Map<string, number>();
+  /** Карточки игроков в матче: когда подпрыгнула (взял раунд). */
+  private bumpAt = new Map<number, number>();
+  /** Рейтинг в меню набегает от прошлого показа. */
+  private shownRating: { from: number; to: number; at: number } | null = null;
   /** Открытая карточка «как выполнить» задания дня (id задания). */
   taskCard: string | null = null;
   online = false;
@@ -135,6 +143,10 @@ export class App {
   }
 
   go(s: Screen): void {
+    if (s !== this.screen && this.screen !== 'boot') {
+      this.wipeAt = performance.now();
+      audio().play('whoosh');
+    }
     this.screen = s;
     guardClose(s === 'match' || s === 'run');
     backButton(s === 'menu' || s === 'boot' || s === 'outside' ? null : () => this.back());
@@ -173,10 +185,25 @@ export class App {
         }
         return;
       }
-      case 'lobby':
+      case 'lobby': {
+        // кто-то новый сел за стол — строка въезжает со стуком
+        const old = new Set((this.lobby?.seats ?? []).map((s) => s.nick + s.ai));
+        let joined = false;
+        m.seats.forEach((s) => {
+          const id = s.nick + s.ai;
+          if (!old.has(id) && !this.seatAt.has(id)) {
+            this.seatAt.set(id, now);
+            if (this.lobby) joined = true;
+          }
+        });
+        if (joined) {
+          audio().play('join');
+          haptic('light');
+        }
         this.lobby = { code: m.code, you: m.you, host: m.host, seats: m.seats, settings: m.settings };
         if (this.screen !== 'lobby') this.go('lobby');
         return;
+      }
       case 'start':
         this.match = {
           slot: m.slot,
@@ -234,7 +261,11 @@ export class App {
         ma.view = m.view;
         ma.until = now + m.left;
         this.showPuzzle(m.view, now, ma.kind === 'find' ? 'find' : 'move');
-        if (ma.kind === 'fog') setTimeout(() => (this.board.fog = true), 3000 + 400);
+        if (ma.kind === 'fog')
+          setTimeout(() => {
+            this.board.fog = true;
+            audio().play('fog');
+          }, 3000 + 400);
         return;
       }
       case 'reply':
@@ -258,6 +289,10 @@ export class App {
           this.board.mode = this.match?.kind === 'find' ? 'find' : 'move';
         }
         this.board.shake = { sq: this.board.last?.to ?? 'a1', at: now };
+        // фигура отскакивает на место, рамка вспыхивает красным
+        if (this.board.last) this.board.bounce(this.board.last.to, this.board.last.from, now);
+        fx.flash = { until: now + 420, c: PAL.red };
+        fx.shake(now, 2, 160);
         haptic('error');
         audio().play('wrong');
         if (this.run) {
@@ -296,14 +331,28 @@ export class App {
           at: now,
           until: now + 2800,
         };
-        ma.combo = mine ? (ma.combo ?? 0) + 1 : 0;
+        const was = ma.combo ?? 0;
+        ma.combo = mine ? was + 1 : 0;
+        this.bumpAt.set(m.slot, now);
+        // серия сбита — огонёк гаснет с дымком
+        if (!mine && was >= 2) {
+          const b = this.board;
+          fx.dust(b.x + 20, b.y - 66, 60, now, PAL.slate);
+        }
         if (ma.pauseMs) ma.openAt = now + ma.pauseMs + (ma.players[ma.slot]?.delay ?? 0);
         if (mine) {
-          haptic('success');
-          audio().play(m.bonus.includes('bolt') ? 'bolt' : 'roundWin');
-          this.celebrate(now, m.points, m.bonus.includes('bolt'), 1, ma.combo);
+          // мат — удар и падающий король, салют чуть позже (пауза на ударе)
+          const hit = this.mateHit(now, true);
+          const go = () => {
+            haptic('success');
+            audio().play(m.bonus.includes('bolt') ? 'bolt' : 'roundWin');
+            this.celebrate(performance.now(), m.points, m.bonus.includes('bolt'), 1, ma.combo);
+          };
+          if (hit) setTimeout(go, 280);
+          else go();
         } else {
-          audio().play('roundLose');
+          haptic('warning');
+          audio().play('rival');
           this.playSolution(m.solution);
         }
         return;
@@ -358,6 +407,7 @@ export class App {
         };
         if (fresh && m.i > 0) {
           audio().play('roundWin');
+          audio().ding(m.i);
           this.celebrate(now, 0, false, 0.6);
         }
         this.showPuzzle(m.view, now, 'move');
@@ -448,6 +498,9 @@ export class App {
     this.board.setPosition(v.before, side);
     this.board.mode = 'off';
     this.board.frozenUntil = 0;
+    // фигуры падают на доску волной, ряд за рядом — с тихим стуком на каждый ряд
+    const dur = this.board.reveal(now);
+    for (let r = 0; r < 8; r++) this.solutionTimers.push(setTimeout(() => audio().play('deal'), r * 30 + 160));
     // ход соперника — анимацией, потом доска твоя
     this.solutionTimers.push(
       setTimeout(() => {
@@ -455,9 +508,8 @@ export class App {
         audio().play('move');
         this.board.mode = mode;
         this.fenBefore = this.board.chess.fen();
-      }, 350),
+      }, dur + 120),
     );
-    void now;
   }
 
   private myMove(uci: string): void {
@@ -469,6 +521,29 @@ export class App {
   }
 
   /** Показать решение: с позиции задачи ходы по очереди. */
+  /**
+   * Мат на доске: короля сторона-на-ходу заваливает набок, удар по столу, доска вздрагивает.
+   * true — был мат (салют ждёт, пока король упадёт: пауза на ударе).
+   */
+  private mateHit(now: number, mine: boolean): boolean {
+    const b = this.board;
+    if (!b.chess.isCheckmate()) return false;
+    const turn = b.chess.turn();
+    const king = b.chess
+      .board()
+      .flat()
+      .find((c) => c && c.type === 'k' && c.color === turn);
+    if (!king) return false;
+    b.mated = { sq: king.square, at: now };
+    audio().play('mate');
+    haptic('heavy');
+    fx.shake(now, mine ? 5 : 3, 240);
+    fx.flash = { until: now + 260, c: PAL.white };
+    const at = b.sqXY(king.square);
+    setTimeout(() => fx.dust(at.x - 4, at.y + SQ - 3, SQ + 8, performance.now(), PAL.mist), 260);
+    return true;
+  }
+
   private playSolution(sol: string[]): void {
     const v = this.match?.view;
     if (!v) return;
@@ -479,6 +554,7 @@ export class App {
         setTimeout(() => {
           this.board.play(mv, performance.now(), 220);
           audio().play('reply');
+          if (i === sol.length - 1) setTimeout(() => this.mateHit(performance.now(), false), 240);
         }, 300 + i * 550),
       ),
     );
@@ -508,7 +584,11 @@ export class App {
     const was = this.ui.pressed;
     this.ui.pressed = null;
     if (b && b.id === was) {
+      // щелчок: главная кнопка — ниже и плотнее, остальные — короткий тик; лёгкая вибрация
       audio().play('tap');
+      if (b.kind === 'main') audio().blip(-12, 0.08);
+      haptic('light');
+      this.ui.released = { id: b.id, at: now };
       b.on();
       return;
     }
@@ -560,6 +640,7 @@ export class App {
     }
     fx.draw(gx, now);
     gx.g.restore();
+    this.drawWipe(now);
     if (this.toast && now < this.toast.until) {
       const w = Math.min(W - 20, measure(this.toast.text) + 20);
       const y = gx.h - 46;
@@ -577,6 +658,8 @@ export class App {
       if (left <= 5 && left > 0 && left !== this.lastTick) {
         this.lastTick = left;
         audio().play('tick');
+        audio().play('heart');
+        haptic(left === 1 ? 'heavy' : 'light');
       }
       audio().tension = Math.max(0, Math.min(1, 1 - (ma.until - now) / ma.roundMs));
     } else audio().tension = 0;
@@ -615,8 +698,10 @@ export class App {
     const k = h >= 600 ? 1 : 0;
     // заголовок: король и ферзь по бокам; на высоком экране всё ниже (середина)
     let y = 14 + k * 12 + Math.max(0, Math.floor((h - 700) / 2));
-    g.drawImage(pieceSprite('k', 'w'), 26, y - 2);
-    g.drawImage(pieceSprite('q', 'b'), W - 50, y - 2);
+    // король и ферзь по бокам заголовка покачиваются в противофазе
+    const bob = Math.round(Math.sin(now / 420) * 2);
+    g.drawImage(pieceSprite('k', 'w'), 26, y - 2 + bob);
+    g.drawImage(pieceSprite('q', 'b'), W - 50, y - 2 - bob);
     text(g, this.t.big.title, W / 2, y + 6, { scale: 3, color: PAL.amber, align: 'center' });
     y += 44 + k * 8;
     if (me) {
@@ -638,8 +723,21 @@ export class App {
         on: () => this.editNick(),
       });
       text(g, this.t.ranks[me.rank] ?? '', 52, y + 26, { color: PAL.amber });
-      text(g, `${me.rating}`, W - 22, y + 8, {
-        color: PAL.white,
+      // рейтинг набегает от прошлого показа (вернулся из партии — видно, сколько прибавил)
+      if (!this.shownRating || this.shownRating.to !== me.rating) {
+        const prev = Number(localStorage.getItem('blitz:shownRating') || me.rating);
+        this.shownRating = { from: prev, to: me.rating, at: now };
+        localStorage.setItem('blitz:shownRating', String(me.rating));
+      }
+      const sr = this.shownRating;
+      const rk = Math.min(1, (now - sr.at - 300) / 900);
+      const rv = rk <= 0 ? sr.from : Math.round(sr.from + (sr.to - sr.from) * (1 - (1 - rk) ** 3));
+      if (rk > 0 && rk < 1 && rv !== this.ratingTick) {
+        this.ratingTick = rv;
+        if (rv % 2 === 0) audio().blip(Math.round(rk * 12), 0.03);
+      }
+      text(g, `${rv}`, W - 22, y + 8, {
+        color: rk > 0 && rk < 1 ? (sr.to >= sr.from ? PAL.green : PAL.red) : PAL.white,
         scale: 2,
         align: 'right',
       });
@@ -652,13 +750,23 @@ export class App {
       gx.box(53, y + 41, Math.round(178 * me.rankP), 4, PAL.amber);
       if (me.rank < RANKS.length - 1) g.drawImage(rankIcon(PIECES[me.rank + 1] ?? 'k'), 236, y + 36);
       // серия
-      drawMask(g, FLAME, 52, y + 50, FLAME_PAL, 1);
+      // огонёк серии мерцает
+      drawMask(g, FLAME, 52, y + 50 - (me.streak && (now >> 7) % 3 === 0 ? 1 : 0), FLAME_PAL, 1);
       text(g, me.streak ? this.t.streak(me.streak) : this.t.noStreak, 64, y + 52, { color: me.streak ? PAL.orange : PAL.slate });
       y += 72 + k * 6;
     }
     const bw = W - 40;
     const tall = h >= 620 ? 8 : 0;
     this.ui.button(gx, 'play', 20, y, bw, 48 + tall, this.t.big.play, () => this.send({ t: 'play' }), 'main');
+    // блик по главной кнопке раз в 3 секунды
+    const sh = (now % 3000) / 600;
+    if (sh < 1 && this.ui.pressed !== 'play') {
+      const sx = 20 + Math.round(sh * (bw + 40)) - 20;
+      for (let i = 0; i < 6; i++) {
+        const bx = sx + i * 2 - (i >> 1);
+        if (bx > 22 && bx < 20 + bw - 4) gx.box(bx, y + 4, 2, 40 + tall - 6, i % 3 === 0 ? PAL.white : PAL.yellow);
+      }
+    }
     y += 56 + tall;
     this.ui.button(gx, 'friends', 20, y, bw, 36 + tall, this.t.big.friends, () => this.send({ t: 'create' }));
     y += 42 + tall;
@@ -706,6 +814,22 @@ export class App {
     }, 'ghost', 1);
     if (this.taskCard) this.drawTaskCard(this.taskCard);
     void now;
+  }
+
+  /** Шторка между экранами: клетки шахматной доски тают волной по диагонали, открывая новый экран. */
+  private drawWipe(now: number): void {
+    const el = now - this.wipeAt;
+    if (el > 700) return;
+    const gx = this.gx;
+    const T = 40;
+    for (let ty = 0; ty * T < gx.h; ty++)
+      for (let tx = 0; tx * T < W; tx++) {
+        const k = (el - (tx + ty) * 14) / 110;
+        if (k >= 1) continue;
+        const s = k <= 0 ? T : Math.round(T * (1 - k) / 2) * 2;
+        const o = (T - s) / 2;
+        gx.box(tx * T + o, ty * T + o, s, s, (tx + ty) % 2 ? PAL.night : PAL.dusk);
+      }
   }
 
   /** Карточка задания дня: что сделать, простыми словами, и кнопка прямо к делу. */
@@ -761,8 +885,15 @@ export class App {
     const rh = 40 + tall * 8;
     for (let i = 0; i < 4; i++) {
       const s = l.seats[i];
-      gx.panel(16, y, W - 32, rh, s ? PAL.night : PAL.ink, s ? PLAYER_COLORS[i] : PAL.dusk);
+      if (!s) gx.panel(16, y, W - 32, rh, PAL.ink, PAL.dusk);
+      // новенький въезжает справа и «ставится» с отскоком
+      const ja = s ? performance.now() - (this.seatAt.get(s.nick + s.ai) ?? -1e9) : 1e9;
+      const jk = Math.min(1, ja / 260);
+      const jx = jk < 1 ? Math.round((1 - jk) ** 3 * (W - 16)) : 0;
       if (s) {
+        g.save();
+        g.translate(jx, 0);
+        gx.panel(16, y, W - 32, rh, PAL.night, ja < 700 && (ja >> 7) % 2 === 1 ? PAL.white : PLAYER_COLORS[i]);
         g.drawImage(pieceSprite(PIECES[s.rank] ?? 'p', s.ai ? 'b' : 'w'), 22, y + Math.floor((rh - 30) / 2));
         text(g, [...s.nick].slice(0, 13).join(''), 52, y + 6 + tall * 2, {
           color: s.online ? PAL.white : PAL.slate,
@@ -774,6 +905,7 @@ export class App {
           color: PAL.amber,
           align: 'right',
         });
+        g.restore();
       } else
         text(g, this.t.empty, W / 2, y + rh / 2 - 4, {
           color: PAL.steel,
@@ -818,6 +950,8 @@ export class App {
     });
     y += 52 + tall * 4;
     if (host) {
+      // за столом двое и больше — «Начать» зовёт: рамка пульсирует
+      if (l.seats.filter((x) => !x.ai).length >= 2 && (performance.now() >> 8) % 2 === 0) gx.frame(12, y - 4, W - 24, 56 + tall * 4, PAL.yellow, 2);
       this.ui.button(gx, 'start', 16, y, W - 32, 48 + tall * 4, this.t.big.start, () => this.send({ t: 'start' }), 'main');
       y += 56 + tall * 4;
       if (l.seats.length < 4) this.ui.button(gx, 'bots', 16, y, W - 32, 32, this.t.addBots, () => this.send({ t: 'start', ai: true }), 'ghost', 1);
@@ -842,13 +976,27 @@ export class App {
       const me = i === ma.slot;
       const wrong = ma.wrongAt.get(i);
       const shake = wrong && now - wrong < 400 ? Math.round(Math.sin((now - wrong) / 30) * 2) : 0;
-      gx.panel(x + 2 + shake, y, w - 4, 46, me ? PAL.dusk : PAL.night, PLAYER_COLORS[i] ?? PAL.white);
-      g.drawImage(rankIcon(PIECES[p.rank] ?? 'p', p.ai ? 'b' : 'w'), x + 6 + shake, y + 6);
-      text(g, [...p.nick].slice(0, 7).join(''), x + 22 + shake, y + 6, { color: me ? PAL.yellow : PAL.white });
-      text(g, String(ma.scores[i] ?? 0), x + 22 + shake, y + 20, { color: PAL.white, scale: 2 });
+      // взял раунд: карточка подпрыгивает, очко — крупнее, новая точка мигает
+      const bump = now - (this.bumpAt.get(i) ?? -1e9);
+      const hop = bump < 320 ? -Math.round(Math.sin((bump / 320) * Math.PI) * 6) : 0;
+      const yy = y + hop;
+      gx.panel(x + 2 + shake, yy, w - 4, 46, me ? PAL.dusk : PAL.night, bump < 600 && (bump >> 7) % 2 === 0 ? PAL.white : PLAYER_COLORS[i] ?? PAL.white);
+      g.drawImage(rankIcon(PIECES[p.rank] ?? 'p', p.ai ? 'b' : 'w'), x + 6 + shake, yy + 6);
+      text(g, [...p.nick].slice(0, 7).join(''), x + 22 + shake, yy + 6, { color: me ? PAL.yellow : PAL.white });
+      const score = ma.scores[i] ?? 0;
+      text(g, String(score), x + 22 + shake, yy + 20 - (bump < 250 ? 4 : 0), { color: bump < 600 ? PAL.yellow : PAL.white, scale: bump < 250 ? 3 : 2 });
+      // своя серия — огонёк у очков, растёт с каждой победой подряд
+      const combo = me ? ma.combo ?? 0 : 0;
+      if (combo >= 2) {
+        const flick = Math.round(Math.sin(now / 70) + 1);
+        drawMask(g, FLAME, x + w - 18 + shake, yy + 22 - flick - Math.min(4, combo - 2), FLAME_PAL, combo >= 4 ? 2 : 1);
+      }
       // очки до цели — точки
       const dots = Math.min(ma.target, 10);
-      for (let d = 0; d < dots; d++) gx.box(x + 6 + d * 7 + shake, y + 38, 5, 4, d < (ma.scores[i] ?? 0) ? PLAYER_COLORS[i] ?? PAL.white : PAL.ink);
+      for (let d = 0; d < dots; d++) {
+        const fresh = d === score - 1 && bump < 900 && (bump >> 7) % 2 === 0;
+        gx.box(x + 6 + d * 7 + shake, yy + 38, 5, 4, fresh ? PAL.white : d < score ? PLAYER_COLORS[i] ?? PAL.white : PAL.ink);
+      }
       if (p.delay > 0) drawMask(g, CLOCK, x + w - 16, y + 20, CLOCK_PAL, 1);
       if (wrong && now - wrong < 1500) text(g, 'x', x + w - 14, y + 6, { color: PAL.red });
       // реакция над фишкой
@@ -875,12 +1023,16 @@ export class App {
     text(g, `${this.t.big.round} ${Math.max(1, ma.n)}${kindName ? ` · ${kindName}` : ''}`, 20, y, { color: ma.kind === 'normal' ? PAL.mist : PAL.yellow });
     if (ma.view && !ma.over) {
       const left = Math.max(0, ma.until - now);
-      text(g, `${Math.ceil(left / 1000)}`, W - 20, y, {
-        color: left < 5000 ? PAL.red : PAL.white,
+      const ball = ma.kind === 'matchball';
+      // последние 5 секунд: полоса толстеет на каждом ударе сердца
+      const beat = left < 5000 && left % 1000 > 800 ? 2 : 0;
+      text(g, `${Math.ceil(left / 1000)}`, W - 20, y - (beat ? 2 : 0), {
+        color: left < 5000 ? PAL.red : ball ? PAL.yellow : PAL.white,
         align: 'right',
+        scale: beat ? 2 : 1,
       });
-      gx.box(BX, y + 11, BOARD_PX, 3, PAL.ink);
-      gx.box(BX, y + 11, Math.round((BOARD_PX * left) / ma.roundMs), 3, left < 5000 ? PAL.red : PAL.amber);
+      gx.box(BX, y + 11 - beat, BOARD_PX, 3 + beat * 2, PAL.ink);
+      gx.box(BX, y + 11 - beat, Math.round((BOARD_PX * left) / ma.roundMs), 3 + beat * 2, left < 5000 ? PAL.red : ball ? PAL.yellow : PAL.amber);
     } else if (ma.over && ma.openAt > now) {
       // между раундами: «дальше через 3…2…1» на месте таймера
       const s = Math.ceil((ma.openAt - now) / 1000);
@@ -916,7 +1068,45 @@ export class App {
       for (let r = 0; r < REACTIONS; r++) this.ui.button(gx, `r${r}`, 20 + r * (rw + 2), ry, rw - 2, 22, this.t.reactions[r], () => this.send({ t: 'react', r }), 'ghost', 1);
     }
     this.drawBanner(now, this.board.y + 110);
+    this.drawPressure(ma, now);
   }
+
+  /**
+   * Давление: последние 5 секунд — красные края экрана в такт сердцу; «Матчбол» — кино-полосы.
+   * Серия от 3 побед — искры вокруг доски.
+   */
+  private drawPressure(ma: MatchState, now: number): void {
+    const gx = this.gx;
+    const live = ma.view && !ma.over;
+    if (live && ma.kind === 'matchball') {
+      gx.box(0, 0, W, 10, PAL.ink);
+      gx.box(0, gx.h - 10, W, 10, PAL.ink);
+      gx.box(0, 10, W, 1, PAL.yellow);
+      gx.box(0, gx.h - 11, W, 1, PAL.yellow);
+    }
+    if (live) {
+      const left = ma.until - now;
+      if (left < 5000 && left > 0) {
+        const k = (left % 1000) / 1000;
+        const t = k > 0.8 ? 6 : k > 0.6 ? 4 : 2;
+        const c = k > 0.8 ? PAL.red : PAL.wine;
+        gx.box(0, 0, W, t, c);
+        gx.box(0, gx.h - t, W, t, c);
+        gx.box(0, 0, t, gx.h, c);
+        gx.box(W - t, 0, t, gx.h, c);
+      }
+    }
+    if (live && (ma.combo ?? 0) >= 3 && Math.floor(now / 380) !== this.sparkTick) {
+      this.sparkTick = Math.floor(now / 380);
+      const b = this.board;
+      const side = this.sparkTick % 4;
+      const sx = side === 0 ? b.x : side === 1 ? b.x + BOARD_PX : b.x + ((this.sparkTick * 97) % BOARD_PX);
+      const sy = side >= 2 ? (side === 2 ? b.y : b.y + BOARD_PX) : b.y + ((this.sparkTick * 61) % BOARD_PX);
+      fx.burst(sx, sy, now, 6, [PAL.yellow, PAL.amber, PAL.orange], 0.4);
+    }
+  }
+  private sparkTick = 0;
+  private ratingTick = 0;
 
   /**
    * До задачи: доска гаснет, посередине — крупные «3, 2, 1» с толчком на каждой секунде.
@@ -1145,7 +1335,12 @@ export class App {
       const ahead = ms < gt;
       text(g, `${this.t.ghost}: ${fmtS(gt)} ${this.t.s}`, W - 20, y + 14, { color: ahead ? PAL.green : PAL.red, align: 'right' });
     }
-    for (let i = 0; i < r.of; i++) gx.box(20 + i * 14, y + 14, 10, 6, i < r.i ? PAL.green : i === r.i ? PAL.amber : PAL.dusk);
+    // шкала задач: только что решённая вспыхивает и подпрыгивает
+    const fresh = now - r.shownAt;
+    for (let i = 0; i < r.of; i++) {
+      const pop = i === r.i - 1 && fresh < 500;
+      gx.box(20 + i * 14 - (pop ? 1 : 0), y + 14 - (pop ? 2 : 0), 10 + (pop ? 2 : 0), 6 + (pop ? 2 : 0), pop && (fresh >> 6) % 2 === 0 ? PAL.white : i < r.i ? PAL.green : i === r.i ? PAL.amber : PAL.dusk);
+    }
     y += 30;
     this.board.x = BX;
     this.board.y = y;

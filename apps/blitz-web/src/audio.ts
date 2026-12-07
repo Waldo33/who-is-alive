@@ -5,7 +5,7 @@
  * Музыка — шаговый секвенсор: в меню — клубный лаунж (джазовые септаккорды, мягкий бас),
  * в партии — напряжённый пульс, к концу раунда быстрее.
  */
-export type Sfx = 'tap' | 'move' | 'capture' | 'wrong' | 'freeze' | 'roundWin' | 'roundLose' | 'bolt' | 'tick' | 'special' | 'matchWin' | 'matchLose' | 'reply' | 'sticker';
+export type Sfx = 'tap' | 'move' | 'capture' | 'wrong' | 'freeze' | 'roundWin' | 'roundLose' | 'bolt' | 'tick' | 'special' | 'matchWin' | 'matchLose' | 'reply' | 'sticker' | 'mate' | 'deal' | 'rival' | 'heart' | 'whoosh' | 'join' | 'fog';
 
 const KEY = 'blitz:sound';
 const MUSIC_KEY = 'blitz:music';
@@ -286,6 +286,42 @@ export class Audio {
         break;
       case 'sticker':
         [84, 88, 91, 96].forEach((n, k) => this.tone(NOTE(n), t + k * 0.06, 0.15, 'sine', 0.08, o));
+        break;
+      case 'mate':
+        // мат: глухой удар по столу и падение короля — до салюта
+        this.duckFor(0.6);
+        this.tone(NOTE(36), t, 0.35, 'sine', 0.45, o, 0.3);
+        this.tone(NOTE(43), t, 0.2, 'triangle', 0.25, o, 0.4);
+        this.hiss(t, 0.08, 0.4, 1200, o);
+        this.hiss(t + 0.24, 0.06, 0.3, 2200, o);
+        this.tone(200, t + 0.24, 0.08, 'triangle', 0.25, o, 0.6);
+        break;
+      case 'deal':
+        // фигура падает на доску при появлении задачи — тихий деревянный стук
+        this.hiss(t, 0.015, 0.1, 3200, o);
+        this.tone(260, t, 0.04, 'triangle', 0.1, o, 0.7);
+        break;
+      case 'rival':
+        // соперник взял раунд: короткое «у-у» вниз
+        [76, 72, 67].forEach((n, k) => this.tone(NOTE(n), t + k * 0.06, 0.1, 'square', 0.05, o));
+        break;
+      case 'heart':
+        // последние секунды: сердце — два глухих удара
+        this.tone(NOTE(33), t, 0.12, 'sine', 0.4, o, 0.4);
+        this.tone(NOTE(31), t + 0.16, 0.12, 'sine', 0.3, o, 0.4);
+        break;
+      case 'whoosh':
+        this.hiss(t, 0.18, 0.12, 2500, o);
+        break;
+      case 'join':
+        // друг сел за стол: стук фигуры + звоночек
+        this.tone(230, t, 0.06, 'triangle', 0.25, o, 0.6);
+        this.hiss(t, 0.03, 0.2, 2600, o);
+        [79, 84].forEach((n, k) => this.tone(NOTE(n), t + 0.08 + k * 0.07, 0.15, 'sine', 0.07, o));
+        break;
+      case 'fog':
+        this.hiss(t, 0.7, 0.12, 900, o);
+        this.tone(NOTE(55), t, 0.7, 'sine', 0.05, o, 0.9);
         break;
     }
   }
