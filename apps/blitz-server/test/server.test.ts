@@ -313,6 +313,68 @@ describe('сервер Блиц-клуба', () => {
     expect((await http(port, 'POST', '/internal/drain', {}, JSON.stringify({ to: 'http://evil.example' }))).code).toBe(400);
   });
 
+  it('метрики, состояние бота и список ошибок — только изнутри машины (сторож через туннель), снаружи — 404', async () => {
+    const { port } = await up();
+    for (const p of ['/metrics', '/tg/status', '/internal/errors']) {
+      expect((await http(port, 'GET', p, { 'X-Forwarded-For': '1.2.3.4' })).code).toBe(404);
+      // внутренний вход Caddy :8279 ставит X-Forwarded-For 127.0.0.1 — пускаем
+      expect((await http(port, 'GET', p, { 'X-Forwarded-For': '127.0.0.1' })).code).toBe(200);
+    }
+    // поддельный «127.0.0.1» вторым адресом не помогает: смотрим на первый (его ставит Caddy)
+    expect((await http(port, 'GET', '/metrics', { 'X-Forwarded-For': '1.2.3.4, 127.0.0.1' })).code).toBe(404);
+    // POST /internal/* — по-прежнему только напрямую, без Caddy
+    expect((await http(port, 'POST', '/internal/reload', { 'X-Forwarded-For': '127.0.0.1' }, '{}')).code).toBe(404);
+    const c = await client(port);
+    c.send({ t: 'hello', init: init(42, 'Аня') });
+    await c.wait('me');
+    const m = (await http(port, 'GET', '/metrics')).body;
+    expect(m).toMatch(/^blitz_players_online 1$/m);
+    expect(m).toMatch(/^blitz_logins_total 1$/m);
+    expect(m).toMatch(/^blitz_players_registered 1$/m);
+    expect(m).toMatch(/^blitz_players_new_24h 1$/m);
+    expect(m).toMatch(/^blitz_errors_total\{source="server"\} 0$/m);
+    // имён и id игроков в метриках нет
+    expect(m).not.toMatch(/42|Аня/);
+    c.ws.close();
+  });
+
+  it('ошибки с телефонов: в счётчик и группу, с лимитом по адресу; мусор — 400', async () => {
+    const { port } = await up();
+    const post = (b: unknown, ip = '5.5.5.5') => http(port, 'POST', '/v1/errors', { 'X-Forwarded-For': ip, 'Content-Type': 'application/json' }, JSON.stringify(b));
+    expect((await post({ m: 'TypeError: x is undefined\u202e', at: 'app.ts › draw', v: 'abc123' })).code).toBe(200);
+    expect((await post({ m: 42 })).code).toBe(400);
+    const list = JSON.parse((await http(port, 'GET', '/internal/errors')).body) as { groups: { src: string; title: string; where: string; n: number }[] };
+    expect(list.groups).toHaveLength(1);
+    expect(list.groups[0]).toMatchObject({ src: 'web', where: 'app.ts › draw', n: 1 });
+    // невидимые символы вырезаны
+    expect(list.groups[0].title).not.toMatch(/\u202e/);
+    for (let i = 0; i < 12; i++) await post({ m: `e${i}` });
+    expect((await post({ m: 'ещё' })).code).toBe(429);
+    // другой адрес — своё окно
+    expect((await post({ m: 'ещё' }, '6.6.6.6')).code).toBe(200);
+    expect((await http(port, 'GET', '/metrics')).body).toMatch(/^blitz_errors_total\{source="web"\} 1\d$/m);
+  });
+
+  it('ошибка в шаге одного стола не роняет сервер: попадает в трекер, остальные столы идут', async () => {
+    const { port } = await up();
+    const c = await client(port);
+    c.send({ t: 'hello', init: init(7, 'Ира') });
+    await c.wait('me');
+    const r = srv!.rooms.create('ru')!;
+    r.tick = () => {
+      throw new Error('сломался стол 17');
+    };
+    srv!.rooms.tick(Date.now());
+    srv!.rooms.tick(Date.now());
+    const g = srv!.errors.list();
+    expect(g).toHaveLength(1);
+    expect(g[0]).toMatchObject({ src: 'server', n: 2, title: 'сломался стол 17' });
+    // сервер жив
+    c.send({ t: 'ping', n: 1 });
+    expect((await c.wait('pong')).n).toBe(1);
+    c.ws.close();
+  });
+
   it('с одного адреса — не больше 8 соединений', async () => {
     const { port } = await up();
     const cs = await Promise.all(Array.from({ length: 8 }, () => client(port, { 'X-Forwarded-For': '9.9.9.9' })));
