@@ -7,6 +7,7 @@ import { dailySet, dayOf } from '@kto/blitz-core';
 import type { Bank, MatchSummary, MyResult, ServerMsg } from '@kto/blitz-core';
 import { CARD_ID, CARD_MAX_BYTES, Cards, isJpeg } from './cards';
 import { cleanNick, devUser, tgNick, rudeNick, verifyInitData } from './auth';
+import { funnelMetrics, markBack, sourceOf } from './funnel';
 
 /** Смен ника в сутки. */
 const NICK_PER_DAY = 5;
@@ -72,6 +73,8 @@ export interface Stats {
   challengesNew: number;
   challengesReplies: number;
   rejected: number;
+  /** Новые игроки по источнику (воронка, funnel.ts). */
+  newBySrc: Record<string, number>;
 }
 
 export interface BlitzServer {
@@ -178,7 +181,7 @@ export function makeServer(o: ServerOpts): BlitzServer {
   let drainTo = '';
   const errors = o.errors ?? new ErrorBook(VERSION, now);
   const cards = o.cards ?? new Cards(null, now);
-  const stats: Stats = { logins: 0, matchesPeople: 0, matchesAi: 0, matchSeats: 0, daily: 0, challengesNew: 0, challengesReplies: 0, rejected: 0 };
+  const stats: Stats = { logins: 0, matchesPeople: 0, matchesAi: 0, matchSeats: 0, daily: 0, challengesNew: 0, challengesReplies: 0, rejected: 0, newBySrc: {} };
   /** Ошибка сервера: в трекер и в журнал (первый случай группы и дальше каждый сотый — без потока строк). */
   const fail = (what: string, e: unknown) => {
     const g = errors.capture('server', e);
@@ -205,6 +208,17 @@ export function makeServer(o: ServerOpts): BlitzServer {
   const rooms = new Rooms({
     bank,
     error: (e) => fail('ошибка в шаге стола', e),
+    // воронка: первая партия новичка (и против ИИ, и с друзьями)
+    started: (room: Room) => {
+      const t = now();
+      for (const s of room.seats) {
+        const f = s.ai ? undefined : store.player(s.uid)?.fun;
+        if (f && !f.start) {
+          f.start = t;
+          store.save();
+        }
+      }
+    },
     end: (room: Room, m) => {
       const t = now();
       const people = room.seats.filter((s) => !s.ai).length;
@@ -479,6 +493,8 @@ export function makeServer(o: ServerOpts): BlitzServer {
       `blitz_challenges_total{kind="new"} ${stats.challengesNew}`,
       `blitz_challenges_total{kind="reply"} ${stats.challengesReplies}`,
       `blitz_ws_rejected_total ${stats.rejected}`,
+      ...Object.entries(stats.newBySrc).map(([k, v]) => `blitz_new_players_total{src="${k}"} ${v}`),
+      ...funnelMetrics(Object.values(store.st.players), t),
       ...Object.entries(errors.total).map(([k, v]) => `blitz_errors_total{source="${k}"} ${v}`),
       `blitz_error_groups ${errors.groups.size}`,
       `blitz_players_registered ${registered}`,
@@ -624,8 +640,15 @@ export function makeServer(o: ServerOpts): BlitzServer {
           return ws.close(4001, 'auth');
         }
         const lang = m.lang ?? (/^(ru|uk|be|kk)/.test(user.lang) ? 'ru' : 'en');
-        store.touch(user.id, tgNick(user.name, lang === 'ru' ? 'Игрок' : 'Player'), lang, t);
+        const fresh = !store.player(user.id);
+        const rec = store.touch(user.id, tgNick(user.name, lang === 'ru' ? 'Игрок' : 'Player'), lang, t);
         stats.logins++;
+        // воронка: новичок — откуда пришёл; старый — вернулся ли назавтра / через неделю
+        if (fresh) {
+          const src = sourceOf(user.src ? `s_${user.src}` : user.start, m.src);
+          rec.fun = { src };
+          stats.newBySrc[src] = (stats.newBySrc[src] ?? 0) + 1;
+        } else markBack(rec, t);
         // второй телефон того же игрока выбивает первый
         users.get(user.id)?.close();
         users.set(user.id, conn);

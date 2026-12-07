@@ -110,6 +110,18 @@ export function startParam(): string | null {
   return p && /^[A-Za-z0-9_]{1,64}$/.test(p) ? p : null;
 }
 
+/**
+ * Метка источника для воронки (сервер — funnel.ts): `startapp=s_<метка>` / кнопка бота `?start=s_<метка>`,
+ * сайт `?src=<метка>`. Кнопки бота сами ставят `?src=tg` — это «пришёл из чата с ботом» (bot).
+ */
+export function sourceTag(): string | undefined {
+  const s = /^s_([a-z0-9]{1,16})$/i.exec(startParam() ?? '')?.[1];
+  if (s) return s.toLowerCase();
+  const q = new URLSearchParams(location.search).get('src')?.toLowerCase();
+  if (q === 'tg') return 'bot';
+  return q && /^[a-z0-9]{1,16}$/.test(q) ? q : undefined;
+}
+
 export function haptic(kind: 'light' | 'heavy' | 'success' | 'error' | 'warning'): void {
   try {
     if (kind === 'light' || kind === 'heavy') app?.HapticFeedback?.impactOccurred(kind);

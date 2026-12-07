@@ -118,7 +118,8 @@ export type ServerMsg =
 
 /** Телефон → сервер. */
 export type ClientMsgT =
-  | { t: 'hello'; init: string; lang?: string }
+  /** src — метка источника для воронки (кнопка бота `?start=s_<метка>`, сайт `?src=`), funnel.ts сервера. */
+  | { t: 'hello'; init: string; lang?: string; src?: string }
   | { t: 'play'; theme?: Theme }
   | { t: 'create' }
   | { t: 'join'; code: string }

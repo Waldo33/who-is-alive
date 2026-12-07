@@ -10,7 +10,7 @@ import type { Store } from './store';
 /**
  * Telegram-бот «Блиц-клуба» — свой (не бот Массовки), живёт в процессе сервера Блиц-клуба.
  * Вебхук: https://<сайт>/tg/hook (подпись — secret_token, выводится из ключа: синий и зелёный знают один).
- * Умеет: /start (кнопка игры; r_КОД — стол друзей, c_КОД — вызов), /play, /friends, /daily, /stickers, /help;
+ * Умеет: /start (кнопка игры; r_КОД — стол друзей, c_КОД — вызов, s_метка — источник для воронки), /play, /friends, /daily, /stickers, /help;
  * inline-режим (карточки «Позвать» и «Вызов»), вечернее напоминание о серии, личный стикерпак
  * (картинки рисует код: `pnpm --filter blitz-web stickers` → apps/blitz-server/stickers), набор эмодзи
  * для статусов (custom emoji, setEmojiStatus — на телефоне). Ключ — BLITZ_BOT_TOKEN, в журнал не пишется.
@@ -241,7 +241,9 @@ export class BlitzBot implements BotLike {
             const c = this.o.store.challenge(ch, this.now());
             if (c) return await this.say(msg.chat.id, t.challenge(esc(c.nick), fmtMs(c.ms, lang)), [[btn(t.accept, `c_${ch}`)]]);
           }
-          return await this.say(msg.chat.id, t.start, [[btn(t.play)], [btn(t.friends, 'friends')]]);
+          // метка источника (t.me/<бот>?start=s_shorts) — дальше в кнопку игры, сервер запишет её новичку (funnel.ts)
+          const src = /^s_[a-z0-9]{1,16}$/i.test(arg) ? arg.toLowerCase() : undefined;
+          return await this.say(msg.chat.id, t.start, [[btn(t.play, src)], [btn(t.friends, 'friends')]]);
         }
         case 'play':
           return await this.say(msg.chat.id, t.start, [[btn(t.play)]]);

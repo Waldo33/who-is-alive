@@ -53,6 +53,8 @@ export interface RoomHooks {
   end(room: Room, m: BlitzMatch): (MyResult | null)[] | Promise<(MyResult | null)[]>;
   /** Ошибка в шаге стола (стол пропускает шаг, остальные идут дальше). */
   error?(e: unknown): void;
+  /** Матч начался (воронка: первая партия). */
+  started?(room: Room): void;
 }
 
 export interface Joiner {
@@ -182,6 +184,7 @@ export class Room {
     );
     this.phase = 'match';
     this.seats.forEach((_, i) => this.sendStart(i));
+    this.hooks.started?.(this);
     return null;
   }
 
