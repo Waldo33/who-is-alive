@@ -3,6 +3,8 @@
  * Фразы с именами — без рода и падежей (имена бывают любыми). Строки `big` — крупным шрифтом (×2):
  * не длиннее 21 знака — проверяет test/locale.test.ts.
  */
+import type { BoardId } from './boards';
+
 export type Lang = 'ru' | 'en';
 
 const ru = {
@@ -219,6 +221,21 @@ const ru = {
   } as Record<string, string>,
   sound: 'Звук',
   music: 'Музыка',
+  settings: 'Настройки',
+  boardTheme: 'Тема доски',
+  boardHint: 'Видишь только ты',
+  /** Названия тем доски (boards.ts) — на плитке шириной 104 px: не длиннее 12 знаков. */
+  boards: {
+    club: 'Клуб',
+    casino: 'Казино',
+    miami: 'Майами',
+    neon: 'Ночь Майами',
+    party: 'Корпоратив',
+    kupala: 'Купала',
+    ice: 'Каток',
+    moon: 'Луна',
+    kitchen: 'Кухня',
+  } as Record<BoardId, string>,
   back: '< Назад',
   newbieHint: 'Найди лучший ход и сделай его: коснись фигуры, потом клетки',
   newbieWrong: 'Не тот ход — попробуй другой',
@@ -444,6 +461,20 @@ const en: Dict = {
   },
   sound: 'Sound',
   music: 'Music',
+  settings: 'Settings',
+  boardTheme: 'Board theme',
+  boardHint: 'Only you see it',
+  boards: {
+    club: 'Club',
+    casino: 'Casino',
+    miami: 'Miami',
+    neon: 'Miami Night',
+    party: 'Office Party',
+    kupala: 'Midsummer',
+    ice: 'Ice Rink',
+    moon: 'Moon',
+    kitchen: 'Kitchen',
+  } as Record<BoardId, string>,
   back: '< Back',
   newbieHint: 'Find the best move: tap a piece, then a square',
   newbieWrong: 'Not that one: try another move',

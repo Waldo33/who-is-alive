@@ -1,4 +1,6 @@
 import { PAL } from '@kto/assets';
+import { BOARD_THEMES, boardTheme } from './boards';
+import type { BoardTheme } from './boards';
 import { canvas } from './gfx';
 import { BH, BIG_ART, BW, KNIGHT_EYE, PH, PIECE_ART, PW } from './pieces';
 import type { PieceType } from './pieces';
@@ -41,26 +43,12 @@ export function pieceSprite(t: PieceType, side: Side | 'ghost', scale = 1): HTML
   return c;
 }
 
-/** Светотень крупных фигур: уровни от глубокой тени до блика. */
-const SHADE: Record<Side | 'ghost', { lv: string[]; o: string; x: string; e: string }> = {
-  w: {
-    lv: [PAL.fawn, PAL.tan, PAL.peach, PAL.sand, PAL.sand, PAL.white],
-    o: PAL.ink,
-    x: PAL.umber,
-    e: PAL.ink,
-  },
-  b: {
-    lv: [PAL.ink, PAL.night, PAL.night, PAL.dusk, PAL.steel, PAL.slate],
-    o: PAL.ink,
-    x: PAL.ink,
-    e: PAL.yellow,
-  },
-  ghost: {
-    lv: [PAL.steel, PAL.steel, PAL.steel, PAL.steel, PAL.steel, PAL.slate],
-    o: PAL.dusk,
-    x: PAL.dusk,
-    e: PAL.dusk,
-  },
+/** Фигура-призрак крупно («Туман», фора): одним цветом. Остальные — светотень темы доски (boards.ts). */
+const GHOST_SHADE = {
+  lv: [PAL.steel, PAL.steel, PAL.steel, PAL.steel, PAL.steel, PAL.slate],
+  o: PAL.dusk,
+  x: PAL.dusk,
+  e: PAL.dusk,
 };
 const BAYER = [
   [0, 2],
@@ -72,12 +60,12 @@ const BAYER = [
  * каждая строка — срез, нормаль по положению в срезе, свет слева спереди; верхние грани светлее, пояски темнее,
  * переходы — упорядоченным дизерингом 2×2. Контур — по четырём соседям (без «ступенек» в углах).
  */
-export function bigPiece(t: PieceType, side: Side | 'ghost', scale = 1): HTMLCanvasElement {
-  const key = `big${t}${side}${scale}`;
+export function bigPiece(t: PieceType, side: Side | 'ghost', scale = 1, theme: BoardTheme = boardTheme()): HTMLCanvasElement {
+  const key = `big${t}${side}${scale}${theme.id}`;
   const had = cache.get(key);
   if (had) return had;
   const art = BIG_ART[t];
-  const pal = SHADE[side];
+  const pal = side === 'ghost' ? GHOST_SHADE : theme[side];
   const top = BH - 1 - art.length;
   const at = (x: number, y: number) => (y < 0 || y >= art.length ? '.' : (art[y][x] ?? '.'));
   const { c, g } = canvas(BW * scale, BH * scale);
@@ -113,57 +101,139 @@ export function bigPiece(t: PieceType, side: Side | 'ghost', scale = 1): HTMLCan
       const v = d * 4.4 + (BAYER[y & 1][x & 1] / 4 - 0.375) * 0.9;
       put(x, y, pal.lv[Math.max(0, Math.min(5, Math.floor(v)))]);
     }
+  // Корпоратив: праздничный колпак вместо креста на короле
+  if (theme.hat && t === 'k' && side !== 'ghost') {
+    g.clearRect(0, top * scale, BW * scale, 7 * scale);
+    const cx = Math.floor((BW - HAT[0].length) / 2);
+    drawMask(g, HAT, cx * scale, Math.max(0, top - 2) * scale, HAT_PAL, scale);
+  }
   cache.set(key, c);
   return c;
 }
 
+/** Праздничный колпак 16×13 с помпоном: садится на корону короля вместо креста. */
+const HAT = [
+  '......oooo......',
+  '.....oyyyyo.....',
+  '.....oyyyyo.....',
+  '......oooo......',
+  '......o##o......',
+  '.....o#++#o.....',
+  '.....o++##o.....',
+  '....o##++##o....',
+  '....o++##++o....',
+  '...o##++##++o...',
+  '...o++##++##o...',
+  '..oyyyyyyyyyyo..',
+  '..oooooooooooo..',
+];
+const HAT_PAL = { o: PAL.ink, '#': PAL.red, '+': PAL.white, y: PAL.yellow };
+
 /** Клетка доски. */
 export const SQ = 43;
 
-export const BOARD = {
-  light: PAL.tan,
-  lightGrain: PAL.peach,
-  dark: PAL.brick,
-  darkGrain: PAL.fawn,
-  /** Тени фигур и нижняя фаска клеток. */
-  lightShade: PAL.fawn,
-  darkShade: PAL.umber,
-  /** Верхняя фаска (блик) клеток. */
-  lightEdge: PAL.peach,
-  darkEdge: PAL.clay,
-  frame: PAL.umber,
-  frameEdge: PAL.plum,
-};
+/** Цвета клубной доски (аватар и обложка бота рисуются ею, какая бы тема ни стояла у игрока). */
+export const BOARD = BOARD_THEMES[0];
 
-/** Доска 8×8 с прожилками — рисуется один раз (одинаковая для всех). */
-export function boardSprite(): HTMLCanvasElement {
-  const had = cache.get('board');
+/** Доска 8×8 с фактурой темы — рисуется один раз на тему. */
+export function boardSprite(theme: BoardTheme = boardTheme()): HTMLCanvasElement {
+  const key = `board${theme.id}`;
+  const had = cache.get(key);
   if (had) return had;
   const { c, g } = canvas(SQ * 8, SQ * 8);
-  // псевдослучайные прожилки — одно и то же зерно, доска одинаковая всегда
+  // псевдослучайная фактура — одно и то же зерно, доска одинаковая всегда
   let seed = 1234567;
   const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+  const n = (k: number) => Math.floor(rnd() * k);
   for (let r = 0; r < 8; r++)
     for (let f = 0; f < 8; f++) {
       const light = (r + f) % 2 === 0;
-      g.fillStyle = light ? BOARD.light : BOARD.dark;
-      g.fillRect(f * SQ, r * SQ, SQ, SQ);
-      g.fillStyle = light ? BOARD.lightGrain : BOARD.darkGrain;
-      // волокна: короткие горизонтальные штрихи
-      for (let k = 0; k < 7; k++) {
-        const y = Math.floor(rnd() * (SQ - 2)) + 1;
-        const x = Math.floor(rnd() * (SQ - 12));
-        g.fillRect(f * SQ + x, r * SQ + y, 4 + Math.floor(rnd() * 9), 1);
+      const X = f * SQ;
+      const Y = r * SQ;
+      g.fillStyle = light ? theme.light : theme.dark;
+      g.fillRect(X, Y, SQ, SQ);
+      const grain = light ? theme.lightGrain : theme.darkGrain;
+      g.fillStyle = grain;
+      switch (theme.grain) {
+        case 'wood':
+          // волокна: короткие горизонтальные штрихи
+          for (let k = 0; k < 7; k++) {
+            const y = n(SQ - 2) + 1;
+            const x = n(SQ - 12);
+            g.fillRect(X + x, Y + y, 4 + n(9), 1);
+          }
+          break;
+        case 'felt':
+          for (let k = 0; k < 40; k++) g.fillRect(X + n(SQ), Y + n(SQ), 1, 1);
+          break;
+        case 'sand':
+          // песок — редкие крупинки, вода — блики волн
+          if (light) for (let k = 0; k < 14; k++) g.fillRect(X + 1 + n(SQ - 2), Y + 1 + n(SQ - 2), 1, 1);
+          else
+            for (let k = 0; k < 3; k++) {
+              const x = X + 3 + n(SQ - 14);
+              const y = Y + 4 + n(SQ - 8);
+              g.fillRect(x, y, 3, 1);
+              g.fillRect(x + 3, y - 1, 3, 1);
+              g.fillRect(x + 6, y, 3, 1);
+            }
+          break;
+        case 'snow':
+          // снег — сугробы-крупинки, хвоя — веточки
+          if (light) for (let k = 0; k < 10; k++) g.fillRect(X + 1 + n(SQ - 3), Y + 1 + n(SQ - 3), 2, 1);
+          else
+            for (let k = 0; k < 3; k++) {
+              const x = X + 4 + n(SQ - 10);
+              const y = Y + 4 + n(SQ - 10);
+              for (let i = 0; i < 4; i++) g.fillRect(x + i, y + i, 1, 1);
+              for (let i = 0; i < 3; i++) g.fillRect(x + 4 + i, y + 2 - i, 1, 1);
+            }
+          break;
+        case 'moss':
+          for (let k = 0; k < 18; k++) g.fillRect(X + n(SQ - 3), Y + n(SQ - 2), 2 + n(2), 1);
+          break;
+        case 'ice':
+          // трещинки во льду
+          for (let k = 0; k < 2; k++) {
+            let x = X + 4 + n(SQ - 14);
+            let y = Y + 4 + n(SQ - 10);
+            for (let i = 0; i < 9; i++) {
+              g.fillRect(x, y, 1, 1);
+              x += 1;
+              y = Math.max(Y + 1, Math.min(Y + SQ - 2, y + (rnd() < 0.5 ? 1 : -1)));
+            }
+          }
+          break;
+        case 'crater':
+          for (let k = 0; k < 2; k++) {
+            const x = X + 5 + n(SQ - 16);
+            const y = Y + 5 + n(SQ - 16);
+            const s = 4 + n(5);
+            g.fillStyle = grain;
+            g.fillRect(x, y, s, 1);
+            g.fillRect(x - 1, y + 1, 1, s - 2);
+            g.fillStyle = light ? theme.lightShade : theme.darkShade;
+            g.fillRect(x, y + s - 1, s, 1);
+            g.fillRect(x + s, y + 1, 1, s - 2);
+          }
+          break;
+        case 'tile':
+          // блик глазури в углу плитки
+          g.fillRect(X + 4, Y + 4, 4, 1);
+          g.fillRect(X + 4, Y + 4, 1, 4);
+          break;
+        case 'none':
+          break;
       }
       // фаска: блик сверху-слева, тень снизу-справа — клетка как выточенная плитка
-      g.fillStyle = light ? BOARD.lightEdge : BOARD.darkEdge;
-      g.fillRect(f * SQ, r * SQ, SQ - 1, 1);
-      g.fillRect(f * SQ, r * SQ, 1, SQ - 1);
-      g.fillStyle = light ? BOARD.lightShade : BOARD.darkShade;
-      g.fillRect(f * SQ + 1, r * SQ + SQ - 1, SQ - 1, 1);
-      g.fillRect(f * SQ + SQ - 1, r * SQ + 1, 1, SQ - 1);
+      g.fillStyle = light ? theme.lightEdge : theme.darkEdge;
+      g.fillRect(X, Y, SQ - 1, 1);
+      g.fillRect(X, Y, 1, SQ - 1);
+      g.fillStyle = light ? theme.lightShade : theme.darkShade;
+      g.fillRect(X + 1, Y + SQ - 1, SQ - 1, 1);
+      g.fillRect(X + SQ - 1, Y + 1, 1, SQ - 1);
     }
-  cache.set('board', c);
+  cache.set(key, c);
   return c;
 }
 

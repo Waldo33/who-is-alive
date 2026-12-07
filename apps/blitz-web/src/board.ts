@@ -1,7 +1,9 @@
 import { Chess } from 'chess.js';
 import type { Square } from 'chess.js';
 import { PAL } from '@kto/assets';
-import { BOARD, SQ, bigPiece, boardSprite } from './art';
+import { SQ, bigPiece, boardSprite } from './art';
+import { boardTheme } from './boards';
+import type { BoardTheme } from './boards';
 import type { Side } from './art';
 import { text } from './font';
 import type { Gfx } from './gfx';
@@ -226,32 +228,19 @@ export class BoardView {
 
   draw(gx: Gfx, now: number): void {
     const g = gx.g;
-    // рамка: орех с латунными уголками
-    gx.box(this.x - 6, this.y - 6, BOARD_PX + 12, BOARD_PX + 12, BOARD.frameEdge);
-    gx.box(this.x - 5, this.y - 5, BOARD_PX + 10, BOARD_PX + 10, BOARD.frame);
-    // рамка-орех с фаской: блик сверху, тень снизу, латунная нить по краю доски
-    gx.box(this.x - 5, this.y - 5, BOARD_PX + 10, 1, PAL.rust);
-    gx.box(this.x - 5, this.y + BOARD_PX + 4, BOARD_PX + 10, 1, PAL.plum);
-    gx.frame(this.x - 2, this.y - 2, BOARD_PX + 4, BOARD_PX + 4, PAL.amber);
-    gx.box(this.x - 1, this.y - 1, BOARD_PX + 2, BOARD_PX + 2, PAL.ink);
-    for (const [cx, cy] of [
-      [this.x - 6, this.y - 6],
-      [this.x + BOARD_PX + 2, this.y - 6],
-      [this.x - 6, this.y + BOARD_PX + 2],
-      [this.x + BOARD_PX + 2, this.y + BOARD_PX + 2],
-    ])
-      gx.box(cx, cy, 4, 4, PAL.amber);
-    g.drawImage(boardSprite(), this.x, this.y);
+    const th = boardTheme();
+    this.drawFrame(gx, th, now);
+    g.drawImage(boardSprite(th), this.x, this.y);
     // координаты — мелко в углах клеток
     for (let i = 0; i < 8; i++) {
       const f = String.fromCharCode(97 + (this.flip ? 7 - i : i));
       const r = String(this.flip ? i + 1 : 8 - i);
       const lightF = (7 + i) % 2 === 0;
-      text(g, f, this.x + i * SQ + SQ - 8, this.y + BOARD_PX - 9, { color: lightF ? BOARD.dark : BOARD.light, outline: null });
-      text(g, r, this.x + 1, this.y + i * SQ + 1, { color: i % 2 === 0 ? BOARD.dark : BOARD.light, outline: null });
+      text(g, f, this.x + i * SQ + SQ - 8, this.y + BOARD_PX - 9, { color: lightF ? th.dark : th.light, outline: null });
+      text(g, r, this.x + 1, this.y + i * SQ + 1, { color: i % 2 === 0 ? th.dark : th.light, outline: null });
     }
     if (this.last) for (const sq of [this.last.from, this.last.to]) this.ring(gx, sq, PAL.yellow, 2);
-    if (this.sel) this.ring(gx, this.sel, PAL.green, 3);
+    if (this.sel) this.ring(gx, this.sel, th.sel ?? PAL.green, 3);
     if (this.hint) this.ring(gx, this.hint, (now >> 8) % 2 ? PAL.cyan : PAL.white, 3);
     // шах — клетка короля пульсирует красным, мат — золотом; в «Тумане» не подсказываем
     const check = this.fog ? null : this.checkInfo();
@@ -292,10 +281,10 @@ export class BoardView {
           [0, SQ - 6],
           [SQ - 6, SQ - 6],
         ])
-          gx.box(x + ox, y + oy, 6, 6, PAL.forest);
+          gx.box(x + ox, y + oy, 6, 6, th.mark ?? PAL.forest);
       } else {
         gx.box(x + SQ / 2 - 4, y + SQ / 2 - 4, 8, 8, PAL.ink);
-        gx.box(x + SQ / 2 - 3, y + SQ / 2 - 3, 6, 6, PAL.forest);
+        gx.box(x + SQ / 2 - 3, y + SQ / 2 - 3, 6, 6, th.mark ?? PAL.forest);
       }
     }
     if (check && !animating.size) this.drawAttack(gx, check, now);
@@ -329,6 +318,91 @@ export class BoardView {
     if (now < this.frozenUntil) this.drawFrost(gx, now);
     const fl = fx.flash;
     if (fl && now < fl.until && ((fl.until - now) >> 7) % 2 === 0) gx.frame(this.x - 6, this.y - 6, BOARD_PX + 12, BOARD_PX + 12, fl.c, 4);
+  }
+
+  /**
+   * Рамка доски в цветах темы: край, тело с бликом и тенью, нить у клеток, уголки — и украшение темы
+   * (латунь клуба, фишки казино, неон Майами, гирлянда корпоратива…). Только PAL, мигание — сменой цвета.
+   */
+  private drawFrame(gx: Gfx, th: BoardTheme, now: number): void {
+    const x0 = this.x - 6;
+    const y0 = this.y - 6;
+    const S = BOARD_PX + 12;
+    gx.box(x0, y0, S, S, th.frameEdge);
+    gx.box(x0 + 1, y0 + 1, S - 2, S - 2, th.frame);
+    gx.box(x0 + 1, y0 + 1, S - 2, 1, th.frameHi);
+    gx.box(x0 + 1, y0 + S - 2, S - 2, 1, th.frameLo);
+    gx.frame(this.x - 2, this.y - 2, BOARD_PX + 4, BOARD_PX + 4, th.thread);
+    gx.box(this.x - 1, this.y - 1, BOARD_PX + 2, BOARD_PX + 2, PAL.ink);
+    // украшение — по середине рамки (полоса x0+1..x0+4), каждые `step` пикселей
+    const along = (step: number, put: (x: number, y: number, k: number) => void) => {
+      let k = 0;
+      for (let i = 4; i <= S - 6; i += step, k++) {
+        put(x0 + i, y0 + 1, k);
+        put(x0 + i, y0 + S - 5, k + 1);
+        put(x0 + 1, y0 + i, k + 1);
+        put(x0 + S - 5, y0 + i, k);
+      }
+    };
+    const blink = Math.floor(now / 500);
+    switch (th.trim) {
+      case 'chips':
+        along(10, (x, y, k) => gx.box(x, y + 1, 4, 2, k % 2 ? PAL.yellow : PAL.white));
+        break;
+      case 'shells':
+        along(24, (x, y) => {
+          gx.box(x, y + 1, 4, 2, PAL.peach);
+          gx.box(x + 1, y + 1, 2, 1, PAL.white);
+        });
+        break;
+      case 'neon': {
+        // неоновые трубки: розовая сверху и снизу, голубая по бокам, иногда «моргают»
+        const flick = (blink * 7) % 23 === 0;
+        gx.box(x0 + 2, y0 + 2, S - 4, 2, flick ? PAL.orchid : PAL.magenta);
+        gx.box(x0 + 2, y0 + S - 4, S - 4, 2, PAL.magenta);
+        gx.box(x0 + 2, y0 + 2, 2, S - 4, PAL.cyan);
+        gx.box(x0 + S - 4, y0 + 2, 2, S - 4, PAL.cyan);
+        break;
+      }
+      case 'garland': {
+        // гирлянда: лампочки перемигиваются по кругу
+        const cols = [PAL.red, PAL.yellow, PAL.green, PAL.cyan, PAL.orchid];
+        along(14, (x, y, k) => {
+          const on = (k + blink) % 3 !== 0;
+          gx.box(x - 1, y, 5, 4, PAL.ink);
+          gx.box(x, y + 1, 3, 2, on ? cols[k % cols.length] : PAL.night);
+          if (on) gx.box(x, y + 1, 1, 1, PAL.white);
+        });
+        break;
+      }
+      case 'twigs':
+        along(18, (x, y, k) => gx.box(x, y + 1, k % 3 ? 3 : 1, 2, k % 3 ? PAL.pine : PAL.green));
+        break;
+      case 'frost':
+        along(16, (x, y) => {
+          gx.box(x + 1, y, 1, 4, PAL.white);
+          gx.box(x, y + 1, 3, 2, PAL.cyan);
+        });
+        break;
+      case 'rivets':
+        along(20, (x, y) => {
+          gx.box(x + 1, y + 1, 2, 2, PAL.slate);
+          gx.box(x + 1, y + 1, 1, 1, PAL.mist);
+        });
+        break;
+      case 'steel':
+        along(30, (x, y) => gx.box(x + 1, y + 1, 2, 2, PAL.dusk));
+        break;
+      case 'brass':
+        break;
+    }
+    for (const [cx, cy] of [
+      [x0, y0],
+      [x0 + S - 4, y0],
+      [x0, y0 + S - 4],
+      [x0 + S - 4, y0 + S - 4],
+    ])
+      gx.box(cx, cy, 4, 4, th.corner);
   }
 
   /**
@@ -399,7 +473,8 @@ export class BoardView {
     const col = Math.floor((x - this.x + SQ / 2) / SQ);
     const row = Math.floor((y - this.y + SQ / 2) / SQ);
     const light = (col + row) % 2 === 0;
-    const s = light ? BOARD.lightShade : BOARD.darkShade;
+    const th = boardTheme();
+    const s = light ? th.lightShade : th.darkShade;
     const w = flying ? 20 : 28;
     const bx = x + Math.floor((SQ - w) / 2) + 2;
     const by = y + SQ - 4;
