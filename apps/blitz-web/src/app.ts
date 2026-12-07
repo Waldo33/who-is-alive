@@ -145,6 +145,16 @@ export class App {
       this.net.send({ t: 'move', uci: sq });
     };
     this.board.onSelect = () => audio().play('tap');
+    this.board.onChip = () => {
+      this.send({ t: 'chip' });
+      audio().play('chip');
+      haptic('light');
+    };
+    this.board.onShatter = () => {
+      audio().play('shatter');
+      haptic('heavy');
+      fx.shake(performance.now(), 2, 140);
+    };
     net.onMsg = (m) => this.onMsg(m);
     net.onState = (on) => (this.online = on);
   }
@@ -323,6 +333,10 @@ export class App {
         }
         return;
       }
+      case 'thaw':
+        // удар по льду засчитан сервером: заморозка короче (0 — лёд разбит, осколки)
+        if (this.board.frozenUntil > now) this.board.frozenUntil = now + m.ms;
+        return;
       case 'hint':
         this.board.hint = m.sq;
         return;
@@ -1214,7 +1228,7 @@ export class App {
     if (now < this.board.frozenUntil) {
       gx.panel(80, y + 136, W - 160, 44, PAL.navy, PAL.cyan);
       text(g, this.t.big.frozen, W / 2, y + 144, { color: PAL.white, align: 'center' });
-      text(g, this.t.frozenFor(fmtS(this.board.frozenUntil - now)), W / 2, y + 160, { color: PAL.cyan, scale: 1, align: 'center' });
+      text(g, `${this.t.iceTap} · ${this.t.frozenFor(fmtS(this.board.frozenUntil - now))}`, W / 2, y + 160, { color: PAL.cyan, scale: 1, align: 'center' });
     }
     y += BOARD_PX + 10;
     // подпись под доской: чей ход и задание

@@ -99,6 +99,8 @@ export type ServerMsg =
   | { t: 'show'; n: number; idx: number; view: PuzzleView; left: number }
   | { t: 'reply'; reply: string; fen: string }
   | { t: 'wrong'; slot: number; ms: number; out: boolean }
+  /** Удар по льду засчитан: заморозка ещё ms (0 — лёд разбит). */
+  | { t: 'thaw'; ms: number }
   | { t: 'hint'; sq: string }
   | { t: 'won'; n: number; slot: number; ms: number; points: number; bonus: string[]; solution: string[]; scores: number[] }
   | { t: 'timeout'; n: number; solution: string[] }
@@ -126,6 +128,8 @@ export type ClientMsgT =
   | { t: 'set'; settings: Partial<RoomSettings> }
   | { t: 'start'; ai?: boolean }
   | { t: 'move'; uci: string }
+  /** Тап по замороженной доске — удар по льду. */
+  | { t: 'chip' }
   | { t: 'react'; r: number }
   | { t: 'again' }
   | { t: 'leave' }

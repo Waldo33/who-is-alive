@@ -18,6 +18,12 @@ import type { PieceType } from './pieces';
  * Правила знает chess.js; верен ли ход задаче — решает только сервер.
  */
 export const BOARD_PX = SQ * 8;
+/** Лёд: нарастает за ICE_IN мс, трещины сами — в последние ICE_CRACK мс, осколки летят SHARD_MS мс. */
+const ICE_IN = 380;
+const ICE_CRACK = 650;
+const SHARD_MS = 550;
+/** Сколько ударов по льду до полных трещин. */
+export const ICE_HITS = 8;
 
 /** Волна появления задачи: задержка на ряд и на столбец, время падения одной фигуры (мс). */
 const REVEAL_ROW = 30;
@@ -189,6 +195,12 @@ export class BoardView {
   down(px: number, py: number, now: number): boolean {
     const sq = this.sqAt(px, py);
     if (!sq) return false;
+    // замороженная доска: тап — удар по льду
+    if (this.ice && now < this.frozenUntil && this.mode !== 'off') {
+      this.crackIce(px, py, now);
+      this.onChip();
+      return true;
+    }
     if (!this.canTouch(now)) return true;
     const p = this.chess.get(sq as Square);
     if (this.mode === 'find') {
@@ -324,7 +336,7 @@ export class BoardView {
       if (!this.fogAt) this.fogAt = now;
       this.drawFog(gx, now);
     } else this.fogAt = 0;
-    if (now < this.frozenUntil) this.drawFrost(gx, now);
+    this.tickIce(gx, now);
     const fl = fx.flash;
     if (fl && now < fl.until && ((fl.until - now) >> 7) % 2 === 0) gx.frame(this.x - 6, this.y - 6, BOARD_PX + 12, BOARD_PX + 12, fl.c, 4);
   }
@@ -624,20 +636,185 @@ export class BoardView {
     gx.g.drawImage(c, this.x, this.y, BOARD_PX, BOARD_PX);
   }
 
-  /** Иней по доске: узор из «снежинок» по сетке, без полупрозрачности. */
-  private frost: { until: number; from: number } | null = null;
-  private drawFrost(gx: Gfx, now: number): void {
-    if (this.frost?.until !== this.frozenUntil) this.frost = { until: this.frozenUntil, from: now };
-    // иней тает к концу заморозки: снежинки исчезают по одной
-    const left = (this.frozenUntil - now) / Math.max(1, this.frozenUntil - this.frost.from);
-    for (let i = 0; i < 64; i++) {
-      if (((i * 37) % 64) / 64 > left + 0.1) continue;
-      const fx = this.x + (i % 8) * SQ + ((i * 13) % 23) + 6;
-      const fy = this.y + Math.floor(i / 8) * SQ + ((i * 7) % 19) + 8;
-      const c = (i + (now >> 7)) % 5 === 0 ? PAL.white : PAL.cyan;
-      gx.box(fx, fy - 2, 1, 5, c);
-      gx.box(fx - 2, fy, 5, 1, c);
+  /**
+   * Лёд при заморозке: корка нарастает волной от клетки ошибки (ICE_IN мс), к концу — трещины от той же
+   * клетки, в конце — лёд разлетается осколками. Корка — растр (без полупрозрачности), фигуры видно сквозь неё.
+   */
+  private ice: { from: number; until: number; ox: number; oy: number; cracks: number; rays: [number, number][][] } | null = null;
+  private iceBuf: HTMLCanvasElement | null = null;
+  private shards: { x: number; y: number; vx: number; vy: number; s: number; c: string; at: number }[] = [];
+  /** Лёд разбит (заморозка кончилась сама или тапами) — звук и вибрация снаружи. */
+  onShatter: () => void = () => undefined;
+
+  /** Тап по льду (сервер решает, засчитан ли удар). */
+  onChip: () => void = () => undefined;
+
+  /** Удар по льду: трещины растут (каждый тап — ещё одна доля, всего ICE_HITS), из-под пальца — крошка. */
+  crackIce(px: number, py: number, now: number): void {
+    if (!this.ice) return;
+    this.ice.cracks = Math.min(ICE_HITS, this.ice.cracks + 1);
+    for (let k = 0; k < 4; k++)
+      this.shards.push({
+        x: px,
+        y: py,
+        vx: (Math.random() - 0.5) * 0.24,
+        vy: -0.12 - Math.random() * 0.14,
+        s: 2 + (k % 2) * 2,
+        c: k % 2 ? PAL.white : PAL.cyan,
+        at: now,
+      });
+  }
+
+  private iceSheet(): HTMLCanvasElement {
+    if (this.iceBuf) return this.iceBuf;
+    const c = document.createElement('canvas');
+    c.width = BOARD_PX;
+    c.height = BOARD_PX;
+    const g = c.getContext('2d')!;
+    // растр Байера 4×4 клетками по 2 пикселя: голубая корка ~1/4, редкие белые блики косыми полосами
+    for (let j = 0; j < BOARD_PX / 2; j++)
+      for (let i = 0; i < BOARD_PX / 2; i++) {
+        const v = BAYER4[j & 3]![i & 3]!;
+        // плотность пятнами (сумма медленных волн) и гуще к краям доски — как иней на стекле
+        const n = Math.sin(i * 0.21 + j * 0.07) + Math.sin(j * 0.17 - i * 0.11 + 1.3) + Math.sin((i + j) * 0.05 + 2.1);
+        const edge = Math.max(0, 1 - Math.min(i, j, BOARD_PX / 2 - 1 - i, BOARD_PX / 2 - 1 - j) / 22);
+        const thr = 3 + n * 1.6 + edge * 7;
+        const glint = (i + j) % 37;
+        if (glint < 2 && v < 8) g.fillStyle = PAL.white;
+        else if (v < thr - 6) g.fillStyle = PAL.white;
+        else if (v < thr) g.fillStyle = PAL.cyan;
+        else continue;
+        g.fillRect(i * 2, j * 2, 2, 2);
+      }
+    this.iceBuf = c;
+    return c;
+  }
+
+  private drawIce(gx: Gfx, now: number): void {
+    const g = gx.g;
+    // корка: клетки покрываются по мере того, как до них доходит волна от клетки ошибки
+    const el = now - this.ice!.from;
+    const { ox, oy } = this.ice!;
+    const sheet = this.iceSheet();
+    for (let r = 0; r < 8; r++)
+      for (let c = 0; c < 8; c++) {
+        const cx = c * SQ + SQ / 2;
+        const cy = r * SQ + SQ / 2;
+        const d = Math.hypot(cx - ox, cy - oy) / BOARD_PX;
+        const k = (el - d * ICE_IN) / 90;
+        if (k <= 0) continue;
+        // клетка «намерзает» от центра к краям за 90 мс
+        const m = Math.round((SQ / 2) * Math.min(1, k));
+        g.drawImage(sheet, cx - m, cy - m, m * 2, m * 2, this.x + cx - m, this.y + cy - m, m * 2, m * 2);
+      }
+    if (el > ICE_IN) gx.frame(this.x, this.y, BOARD_PX, BOARD_PX, PAL.cyan, 3);
+    // трещины: от тапов и в последние ICE_CRACK мс сами
+    const left = this.ice!.until - now;
+    const part = Math.max(this.ice!.cracks / ICE_HITS, left < ICE_CRACK ? 1 - left / ICE_CRACK : 0);
+    if (part <= 0) return;
+    for (const ray of this.ice!.rays) {
+      const n = Math.floor(ray.length * part);
+      for (let i = 0; i + 1 < Math.max(2, n); i++) {
+        const [x0, y0] = ray[i]!;
+        const [x1, y1] = ray[i + 1]!;
+        const steps = Math.max(1, Math.round(Math.hypot(x1 - x0, y1 - y0) / 2));
+        for (let t = 0; t <= steps; t++) {
+          const px = Math.round(x0 + ((x1 - x0) * t) / steps);
+          const py = Math.round(y0 + ((y1 - y0) * t) / steps);
+          gx.box(this.x + px + 1, this.y + py + 1, 2, 2, PAL.navy);
+          gx.box(this.x + px, this.y + py, 2, 2, PAL.white);
+        }
+      }
     }
-    gx.frame(this.x, this.y, BOARD_PX, BOARD_PX, PAL.cyan, 3);
+  }
+
+  /** Лучи трещин от клетки ошибки: ломаные со сдвигом, зерно — от клетки (одинаковые на одной клетке). */
+  private crackRays(ox: number, oy: number): [number, number][][] {
+    let seed = (ox * 31 + oy * 17) | 1;
+    const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+    const rays: [number, number][][] = [];
+    const N = 7;
+    for (let k = 0; k < N; k++) {
+      let a = (k / N) * Math.PI * 2 + rnd() * 0.6;
+      let x = ox;
+      let y = oy;
+      const ray: [number, number][] = [[x, y]];
+      for (let i = 0; i < 9; i++) {
+        a += (rnd() - 0.5) * 0.9;
+        const len = 14 + rnd() * 22;
+        x = Math.max(0, Math.min(BOARD_PX - 2, x + Math.cos(a) * len));
+        y = Math.max(0, Math.min(BOARD_PX - 2, y + Math.sin(a) * len));
+        ray.push([x, y]);
+      }
+      rays.push(ray);
+    }
+    return rays;
+  }
+
+  /** Лёд в такт заморозке: появился, срок сдвинулся (тапы), кончился — разлетелся. */
+  private tickIce(gx: Gfx, now: number): void {
+    if (now < this.frozenUntil) {
+      if (!this.ice) {
+        const o = this.shake ? this.sqXY(this.shake.sq) : { x: this.x + BOARD_PX / 2 - SQ / 2, y: this.y + BOARD_PX / 2 - SQ / 2 };
+        const ox = o.x - this.x + SQ / 2;
+        const oy = o.y - this.y + SQ / 2;
+        this.ice = { from: now, until: this.frozenUntil, ox, oy, cracks: 0, rays: this.crackRays(ox, oy) };
+      }
+      this.ice.until = this.frozenUntil;
+      this.drawIce(gx, now);
+    } else if (this.ice) {
+      // кончилась сама или тапами — осколки; сброс раунда (frozenUntil = 0) — лёд просто исчезает
+      if (this.frozenUntil > 0 && now - this.frozenUntil < 300) this.shatter(now);
+      this.ice = null;
+    }
+    this.drawShards(gx, now);
+  }
+
+  private shatter(now: number): void {
+    const { ox, oy } = this.ice!;
+    for (let r = 0; r < 8; r++)
+      for (let c = 0; c < 8; c++)
+        for (let k = 0; k < 1; k++) {
+          const x = c * SQ + 6 + ((r * 13 + c * 7 + k * 17) % (SQ - 12));
+          const y = r * SQ + 6 + ((r * 5 + c * 11 + k * 23) % (SQ - 12));
+          const dx = x - ox;
+          const dy = y - oy;
+          const d = Math.max(20, Math.hypot(dx, dy));
+          const sp = 0.12 + Math.random() * 0.16;
+          this.shards.push({
+            x: this.x + x,
+            y: this.y + y,
+            vx: (dx / d) * sp + (Math.random() - 0.5) * 0.08,
+            vy: (dy / d) * sp - 0.18 - Math.random() * 0.12,
+            s: 4 + ((r * 3 + c) % 3) * 2,
+            c: (r + c) % 3 === 0 ? PAL.white : PAL.cyan,
+            at: now,
+          });
+        }
+    this.onShatter();
+  }
+
+  private drawShards(gx: Gfx, now: number): void {
+    if (!this.shards.length) return;
+    this.shards = this.shards.filter((p) => now - p.at < SHARD_MS);
+    for (const p of this.shards) {
+      const t = now - p.at;
+      const x = Math.round(p.x + p.vx * t);
+      const y = Math.round(p.y + p.vy * t + 0.0011 * t * t);
+      // к концу осколки мельчают
+      const s = Math.max(1, Math.round(p.s * (1 - t / SHARD_MS) + 0.5));
+      // осколок — пиксельный клин с тёмной кромкой, грань у острия светлая
+      const flip = (p.s + Math.round(p.vx * 100)) % 2 === 0;
+      for (let i = 0; i < s; i++) {
+        const w = s - i;
+        const xi = flip ? x + i : x;
+        gx.box(xi - 1, y + i - 1, w + 2, 3, PAL.navy);
+      }
+      for (let i = 0; i < s; i++) {
+        const w = s - i;
+        const xi = flip ? x + i : x;
+        gx.box(xi, y + i, w, 1, i === 0 ? PAL.white : p.c);
+      }
+    }
   }
 }

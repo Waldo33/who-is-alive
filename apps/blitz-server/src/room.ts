@@ -228,6 +228,12 @@ export class Room {
     this.route(this.match.move(slot, uci, Math.max(t, now - MAX_LAG_COMP)));
   }
 
+  chip(conn: Conn, now: number): void {
+    const slot = this.slotOf(conn);
+    if (slot < 0 || !this.match) return;
+    this.route(this.match.chip(slot, now));
+  }
+
   react(conn: Conn, r: number, now: number): void {
     const slot = this.slotOf(conn);
     if (slot < 0 || r < 0 || r >= REACTIONS || now - this.seats[slot].reactAt < 1000) return;
@@ -299,6 +305,9 @@ export class Room {
           break;
         case 'wrong':
           this.broadcast({ t: 'wrong', slot: ev.slot, ms: Math.max(0, ev.until - now), out: ev.out });
+          break;
+        case 'thaw':
+          this.to(ev.slot, { t: 'thaw', ms: Math.max(0, ev.until - now) });
           break;
         case 'won':
           this.broadcast({ t: 'won', n: ev.n, slot: ev.slot, ms: ev.ms, points: ev.points, bonus: ev.bonus, solution: ev.solution, scores: ev.scores });

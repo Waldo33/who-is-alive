@@ -742,6 +742,9 @@ export function makeServer(o: ServerOpts): BlitzServer {
           room?.move(conn, m.uci, t);
           return;
         }
+        case 'chip':
+          room?.chip(conn, t);
+          return;
         case 'react':
           room?.react(conn, m.r, t);
           return;

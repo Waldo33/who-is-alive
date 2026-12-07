@@ -9,7 +9,7 @@
 import { boardTheme } from './boards';
 import type { MusicStyle } from './boards';
 
-export type Sfx = 'tap' | 'move' | 'capture' | 'wrong' | 'freeze' | 'roundWin' | 'roundLose' | 'bolt' | 'tick' | 'special' | 'matchWin' | 'matchLose' | 'reply' | 'sticker' | 'mate' | 'deal' | 'rival' | 'heart' | 'whoosh' | 'join' | 'fog' | 'check';
+export type Sfx = 'tap' | 'move' | 'capture' | 'wrong' | 'freeze' | 'roundWin' | 'roundLose' | 'bolt' | 'tick' | 'special' | 'matchWin' | 'matchLose' | 'reply' | 'sticker' | 'mate' | 'deal' | 'rival' | 'heart' | 'whoosh' | 'join' | 'fog' | 'check' | 'shatter' | 'chip';
 
 const KEY = 'blitz:sound';
 const MUSIC_KEY = 'blitz:music';
@@ -310,7 +310,21 @@ export class Audio {
         this.tone(147, t, 0.25, 'square', 0.08, o, 0.7);
         break;
       case 'freeze':
-        for (let k = 0; k < 4; k++) this.tone(1800 + k * 300, t + k * 0.04, 0.12, 'sine', 0.05, o);
+        // лёд намерзает: шорох и звенящий подъём
+        this.hiss(t, 0.35, 0.08, 5000, o);
+        for (let k = 0; k < 5; k++) this.tone(1600 + k * 320, t + k * 0.06, 0.14, 'sine', 0.05, o);
+        break;
+      case 'chip':
+        // удар по льду: короткий щелчок и звон
+        this.hiss(t, 0.05, 0.18, 3000, o);
+        this.tone(2400 + Math.random() * 600, t, 0.07, 'triangle', 0.06, o, 0.3);
+        break;
+      case 'shatter':
+        // лёд разлетается: хруст и россыпь звонких осколков вниз
+        this.duckFor(0.4);
+        this.hiss(t, 0.22, 0.35, 2500, o);
+        this.tone(220, t, 0.12, 'triangle', 0.18, o, 0.5);
+        [3400, 2900, 3100, 2500, 2700, 2200].forEach((f, k) => this.tone(f, t + 0.03 + k * 0.035, 0.09, 'sine', 0.05, o));
         break;
       case 'roundWin':
         // решено: удар баса, взлёт арпеджио, звон-россыпь сверху — коротко и сладко
