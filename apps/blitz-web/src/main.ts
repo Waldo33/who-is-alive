@@ -1,6 +1,7 @@
 import { App } from './app';
 import { watchErrors } from './errors';
 import { AVATAR, COVER_H, COVER_W, OG_H, OG_W, SPLASH, drawAvatar, drawCover, drawSplash, toSvg } from './botart';
+import { drawResultCard } from './card';
 import { canvas } from './gfx';
 import { DICTS } from './locale';
 import { BADGE, BADGE_IDS, drawBadge, stickerImage } from './stickers';
@@ -21,6 +22,7 @@ async function main(): Promise<void> {
   await Promise.race([document.fonts.load("8px 'Press Start 2P'", 'АБВЁ abc 123'), new Promise((r) => setTimeout(r, 1500))]);
   initFont();
   if (new URLSearchParams(location.search).has('art')) return renderArt();
+  if (new URLSearchParams(location.search).has('cards')) return renderCards();
   const tg = await bootTelegram();
   const q = new URLSearchParams(location.search);
   const local = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
@@ -70,6 +72,18 @@ async function main(): Promise<void> {
   requestAnimationFrame(loop);
   // пинг раз в 10 с — держать соединение (сервер сам меряет круг своим ping)
   setInterval(() => net.send({ t: 'ping', n: Date.now() % 1e9 }), 10_000);
+}
+
+/** `?cards` — проверить глазами картинки результата (вызов, ответ, задачник) на двух языках: window.__cards. */
+function renderCards(): void {
+  const out: Record<string, string> = {};
+  for (const lang of ['ru', 'en'] as const) {
+    const t = DICTS[lang];
+    out[`${lang}-challenge`] = drawResultCard({ t: 'runDone', kind: 'challenge', ms: 42_130, wrongs: 1, place: 1, of: 1, code: 'AbC123' }, 'Аня', t, 'BlitzClubBot').toDataURL('image/png');
+    out[`${lang}-answer`] = drawResultCard({ t: 'runDone', kind: 'challenge', ms: 31_200, wrongs: 0, place: 1, of: 2, vs: { nick: 'Аня', ms: 42_130 }, vsCode: 'AbC123' }, 'Гроссмейстер', t, 'BlitzClubBot').toDataURL('image/png');
+    out[`${lang}-daily`] = drawResultCard({ t: 'runDone', kind: 'daily', ms: 58_400, wrongs: 2, place: 3, of: 57 }, 'Женя', t, 'BlitzClubBot').toDataURL('image/png');
+  }
+  (window as unknown as { __cards: Record<string, string> }).__cards = out;
 }
 
 /**

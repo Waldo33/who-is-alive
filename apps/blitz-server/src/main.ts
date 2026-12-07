@@ -4,6 +4,7 @@ import { Bank, fromRows } from '@kto/blitz-core';
 import type { BankRow } from '@kto/blitz-core';
 import { botFromEnv } from './bot';
 import { ErrorBook, oneLine } from './errors';
+import { Cards } from './cards';
 import { makeServer, VERSION } from './server';
 import { Store } from './store';
 
@@ -69,6 +70,7 @@ const server = makeServer({
   devAuth: process.env.BLITZ_DEV_AUTH === '1',
   bot,
   errors,
+  cards: new Cards(join(stateDir, 'cards')),
   onDrained: () => {
     console.log('выкладка: матчи доиграны — выхожу');
     void server.close().then(() => process.exit(0));

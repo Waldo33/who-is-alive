@@ -5,6 +5,7 @@ import { WebSocketServer } from 'ws';
 import type { RawData, WebSocket } from 'ws';
 import { dailySet, dayOf } from '@kto/blitz-core';
 import type { Bank, MatchSummary, MyResult, ServerMsg } from '@kto/blitz-core';
+import { CARD_ID, CARD_MAX_BYTES, Cards, isJpeg } from './cards';
 import { cleanNick, devUser, tgNick, rudeNick, verifyInitData } from './auth';
 
 /** Смен ника в сутки. */
@@ -12,7 +13,7 @@ const NICK_PER_DAY = 5;
 import type { TgUser } from './auth';
 import { ErrorBook, oneLine } from './errors';
 import { ClientMsg } from './proto';
-import { applyEvent, applyMatch, profileOf } from './results';
+import { applyEvent, applyMatch, dailyBoard, profileOf } from './results';
 import { Room, Rooms } from './room';
 import type { Conn } from './room';
 import { Run, challengeSet } from './runs';
@@ -33,6 +34,8 @@ const PER_IP = 8;
 const MSG_PER_SEC = 20;
 /** Готовых карточек shareMessage — не больше 10 в минуту на игрока (каждая — запрос к Telegram). */
 const SHARE_PER_MIN = 10;
+/** Картинок результата с одного адреса в минуту (POST /v1/card — до 600 КБ каждая). */
+const CARDS_PER_MIN = 10;
 /** Отчётов об ошибках с одного адреса в минуту (POST /v1/errors — без входа, кто угодно). */
 const ERRORS_PER_MIN = 10;
 /** Сколько ждать, пока доиграются матчи (матч — до ~10 минут). */
@@ -51,6 +54,8 @@ export interface BotLike {
   challengeDone(owner: string, nick: string, ms: number, ownerMs: number): void;
   /** Готовая карточка «Позвать»/«Вызов» для WebApp.shareMessage. */
   prepare?(uid: string, query: string, lang: 'ru' | 'en'): Promise<string | null>;
+  /** Готовое сообщение с картинкой результата (карточка из cards.ts). */
+  preparePhoto?(uid: string, query: string, lang: 'ru' | 'en', card: string): Promise<string | null>;
   /** Вебхук на месте и очередь Telegram — сторожу (GET /tg/status). */
   status?(): Promise<Record<string, unknown>>;
   /** Счётчики для /metrics. */
@@ -92,6 +97,8 @@ export interface ServerOpts {
   onDrained?: () => void;
   now?: () => number;
   errors?: ErrorBook;
+  /** Картинки результата для Telegram; нет — в памяти. */
+  cards?: Cards;
 }
 
 /** Внутренние маршруты — только изнутри машины и не через Caddy (он ставит X-Forwarded-For). */
@@ -117,6 +124,21 @@ function ipOf(req: IncomingMessage): string {
   const xff = req.headers['x-forwarded-for'];
   const first = (Array.isArray(xff) ? xff[0] : xff)?.split(',')[0]?.trim();
   return first || req.socket.remoteAddress || '-';
+}
+
+/** Тело запроса как есть, не больше max байт. */
+function raw(req: IncomingMessage, max: number): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const parts: Buffer[] = [];
+    // лишнее дочитываем впустую, чтобы успеть ответить 413 (снаружи тело и так режет Caddy)
+    req.on('data', (c: Buffer) => {
+      size += c.length;
+      if (size <= max) parts.push(c);
+    });
+    req.on('end', () => (size > max ? reject(new Error('too_big')) : resolve(Buffer.concat(parts))));
+    req.on('error', reject);
+  });
 }
 
 function body(req: IncomingMessage, max = 64 * 1024): Promise<unknown> {
@@ -155,6 +177,7 @@ export function makeServer(o: ServerOpts): BlitzServer {
   const { store, bank } = o;
   let drainTo = '';
   const errors = o.errors ?? new ErrorBook(VERSION, now);
+  const cards = o.cards ?? new Cards(null, now);
   const stats: Stats = { logins: 0, matchesPeople: 0, matchesAi: 0, matchSeats: 0, daily: 0, challengesNew: 0, challengesReplies: 0, rejected: 0 };
   /** Ошибка сервера: в трекер и в журнал (первый случай группы и дальше каждый сотый — без потока строк). */
   const fail = (what: string, e: unknown) => {
@@ -245,6 +268,12 @@ export function makeServer(o: ServerOpts): BlitzServer {
       res.statusCode = code;
       res.end(JSON.stringify(j));
     };
+    // локальная разработка (сайт на :3140, сервер на :8290): картинке результата нужен CORS
+    if (o.devAuth && !o.token) {
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Access-Control-Allow-Headers', 'x-init, content-type');
+      if (req.method === 'OPTIONS') return send(204, {});
+    }
     if (req.method === 'GET' && url.pathname === '/health') {
       return send(200, { ok: true, version: VERSION, players: users.size, rooms: rooms.rooms.size, draining: self.draining, bot: o.bot?.username || undefined, bank: bank.size });
     }
@@ -283,6 +312,50 @@ export function makeServer(o: ServerOpts): BlitzServer {
           send(200, { ok: true });
         },
         () => send(400, { error: 'bad_msg' }),
+      );
+      return;
+    }
+    // картинка результата — Telegram забирает её по ссылке из сообщения (адрес случайный, живёт 2 суток)
+    const cardPath = /^\/card\/([A-Za-z0-9_-]{16})\.jpg$/.exec(url.pathname);
+    if (req.method === 'GET' && cardPath && CARD_ID.test(cardPath[1])) {
+      const buf = cards.get(cardPath[1]);
+      if (!buf) return send(404, { error: 'not_found' });
+      res.setHeader('Content-Type', 'image/jpeg');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.statusCode = 200;
+      return res.end(buf);
+    }
+    // картинка результата с телефона → готовое сообщение с фото для shareMessage. Вход — initData в заголовке;
+    // делиться можно только своим (свой вызов, свой ответ на вызов, свой задачник), подпись считает бот из учёта
+    if (req.method === 'POST' && url.pathname === '/v1/card') {
+      const ip = ipOf(req);
+      const t = now();
+      if (!cardRate.hit(ip, t)) return send(429, { error: 'rate_limited' });
+      const init = req.headers['x-init'];
+      const user = typeof init === 'string' ? (verifyInitData(init, o.token, Math.floor(t / 1000)) ?? devUser(init, { devAuth: !!o.devAuth, token: o.token })) : null;
+      const rec = user ? store.player(user.id) : undefined;
+      if (!user || !rec) return send(401, { error: 'auth' });
+      const q = url.searchParams.get('q') ?? '';
+      const ch = /^c_([A-Za-z0-9]{6})$/.exec(q)?.[1];
+      const c = ch ? store.challenge(ch, t) : undefined;
+      const mine = ch ? !!c && (c.owner === user.id || c.tries[user.id] !== undefined) : q === 'd' && rec.daily?.day === dayOf(t);
+      if (!mine) return send(403, { error: 'not_yours' });
+      const bot = o.bot;
+      void raw(req, CARD_MAX_BYTES).then(
+        (buf) => {
+          if (!isJpeg(buf)) return send(400, { error: 'bad_image' });
+          // нет бота или делится слишком часто — телефон пойдёт старым путём (ссылка без картинки)
+          if (!bot?.preparePhoto || !shareRate.hit(user.id, t)) return send(200, { id: null });
+          const id = cards.put(buf);
+          return bot.preparePhoto!(user.id, q, rec.lang === 'en' ? 'en' : 'ru', id).then(
+            (pid) => send(200, { id: pid }),
+            (e: unknown) => {
+              errors.capture('bot', e, 'бот › карточка');
+              send(200, { id: null });
+            },
+          );
+        },
+        () => send(413, { error: 'too_big' }),
       );
       return;
     }
@@ -362,6 +435,7 @@ export function makeServer(o: ServerOpts): BlitzServer {
     };
   };
   const errRate = perMinute(ERRORS_PER_MIN);
+  const cardRate = perMinute(CARDS_PER_MIN);
 
   /** Метрики в формате Prometheus: сейчас (онлайн, столы), с запуска (счётчики), по учёту (игроки за день). */
   const metrics = (): string => {
@@ -455,6 +529,7 @@ export function makeServer(o: ServerOpts): BlitzServer {
       if (ev.stickers.length) o.bot?.stickers(uid);
       const rows = store.dailyRows(day);
       c.send({ t: 'runDone', kind: 'daily', ms: run.total, wrongs: run.wrongs, place: rows.findIndex((r) => r.id === uid) + 1, of: rows.length });
+      c.send({ t: 'board', ...dailyBoard(rec, store, t) });
     } else if (!run.code) {
       stats.challengesNew++;
       let code = '';
@@ -483,7 +558,7 @@ export function makeServer(o: ServerOpts): BlitzServer {
         store.save();
         o.bot?.challengeDone(ch.owner, rec.nick, run.total, ch.ms);
         const all = [ch.ms, ...Object.values(ch.tries)].sort((a, b) => a - b);
-        c.send({ t: 'runDone', kind: 'challenge', ms: run.total, wrongs: run.wrongs, place: all.indexOf(run.total) + 1, of: all.length, vs: { nick: ch.nick, ms: ch.ms } });
+        c.send({ t: 'runDone', kind: 'challenge', ms: run.total, wrongs: run.wrongs, place: all.indexOf(run.total) + 1, of: all.length, vs: { nick: ch.nick, ms: ch.ms }, vsCode: ch.code });
       }
     }
     me(c, uid);
@@ -669,6 +744,8 @@ export function makeServer(o: ServerOpts): BlitzServer {
           conn.send(run.msg(t));
           return;
         }
+        case 'board':
+          return conn.send({ t: 'board', ...dailyBoard(rec, store, t) });
         case 'challenge': {
           leaveRoom(true);
           if (m.code) {

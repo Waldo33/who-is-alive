@@ -152,6 +152,39 @@ describe('бот Блиц-клуба', () => {
     expect(await bot.prepare('42', 'c_Zz99Zz', 'ru')).toBeNull();
   });
 
+  it('картинка результата: подпись из учёта (вызов, ответ, задачник), фото по ссылке сайта, чужое — null', async () => {
+    const tg = fakeTg();
+    const store = new Store(null);
+    const t0 = Date.UTC(2026, 11, 7, 12);
+    const bot = new BlitzBot({ token: TOKEN, site: 'https://blitz.example', store, fetch: tg.f, now: () => t0 });
+    await bot.setup();
+    store.touch('1', 'Аня', 'ru', t0);
+    const b = store.touch('2', '<Боря>', 'ru', t0);
+    store.addChallenge({ code: 'AbC123', owner: '1', nick: 'Аня', ids: [], times: [], ms: 40_000, wrongs: 0, at: t0, tries: { '2': 31_200 } });
+    type Res = { result: { type: string; photo_url: string; caption: string; parse_mode: string; reply_markup: { inline_keyboard: { text: string; url: string }[][] } } };
+    expect(await bot.preparePhoto('1', 'c_AbC123', 'ru', 'abcdefghijklmnop')).toBe('P1');
+    let r = (tg.calls.at(-1)!.body as Res).result;
+    expect(r).toMatchObject({ type: 'photo', photo_url: 'https://blitz.example/card/abcdefghijklmnop.jpg', parse_mode: 'HTML' });
+    expect(r.caption).toBe(BOT_TEXT.ru.challenge('Аня', fmtMs(40_000, 'ru')));
+    expect(r.reply_markup.inline_keyboard[0][0].url).toBe('https://t.me/BlitzClubBot?startapp=c_AbC123');
+    await bot.preparePhoto('2', 'c_AbC123', 'ru', 'abcdefghijklmnop');
+    r = (tg.calls.at(-1)!.body as Res).result;
+    expect(r.caption).toBe(BOT_TEXT.ru.challengeCard('&lt;Боря&gt;', fmtMs(31_200, 'ru'), 'Аня', fmtMs(40_000, 'ru')));
+    // задачник: не пройден — null; пройден — место из таблицы, кнопка «Решить задачник»
+    expect(await bot.preparePhoto('2', 'd', 'ru', 'abcdefghijklmnop')).toBeNull();
+    const day = Math.floor((t0 + 3 * 3600_000) / 86_400_000);
+    b.daily = { day, ms: 50_000, wrongs: 1 };
+    store.addDaily(day, '1', { ms: 30_000, wrongs: 0, nick: 'Аня' });
+    store.addDaily(day, '2', { ms: 50_000, wrongs: 1, nick: '<Боря>' });
+    await bot.preparePhoto('2', 'd', 'ru', 'abcdefghijklmnop');
+    r = (tg.calls.at(-1)!.body as Res).result;
+    expect(r.caption).toBe(BOT_TEXT.ru.dailyCard('&lt;Боря&gt;', fmtMs(50_000, 'ru'), 2, 2));
+    expect(r.reply_markup.inline_keyboard[0][0]).toEqual({ text: BOT_TEXT.ru.solve, url: 'https://t.me/BlitzClubBot?startapp=daily' });
+    // чужой вызов, который не принимал
+    store.touch('3', 'Вера', 'ru', t0);
+    expect(await bot.preparePhoto('3', 'c_AbC123', 'ru', 'abcdefghijklmnop')).toBeNull();
+  });
+
   it('напоминание о серии — вечером, раз в день, только тем, кто разрешил', async () => {
     const tg = fakeTg();
     const store = new Store(null);
