@@ -1,7 +1,9 @@
 /* global window, Buffer */
 // Ролик дня «Найдёшь мат за 3 секунды?» для YouTube Shorts и TikTok: задача дня из банка (blitz-core › shortPuzzle),
 // кадры рисует код клиента (src/short.ts) в Chromium, звук — тот же синтез в OfflineAudioContext, склейка — ffmpeg.
-//   pnpm --filter @kto/blitz-web short [--date 2026-12-08] [--lang ru|en] [--out папка]
+//   pnpm --filter @kto/blitz-web short [--date 2026-12-08] [--lang ru|en] [--out папка] [--kind warm]
+// --kind warm — ролик для TikTok «Остановись и прогрей свой аккаунт» (src/warm.ts): три мата в 1 (лёгкий → трудный),
+// кадр в рамке безопасной зоны TikTok, ×2 вместо ×3.
 // Результат: blitz-short-<дата>-<язык>.mp4 (1080×1920, 30 к/с, громкость под Shorts −14 LUFS), .jpg (обложка),
 // .txt — название, описание и закреплённый комментарий со ссылкой с меткой источника (s_shorts / s_tiktok).
 // Chromium: CHROME_PATH (в Actions — google-chrome раннера), иначе браузер Playwright.
@@ -25,6 +27,8 @@ const FIRST = '2026-12-08';
 const mskToday = new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10);
 const date = arg('date', mskToday);
 const lang = arg('lang', 'ru');
+const kind = arg('kind', 'short');
+if (kind !== 'short' && kind !== 'warm') throw new Error('--kind — short или warm');
 const out = resolve(arg('out', 'dist/shorts'));
 if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('--date — ГГГГ-ММ-ДД');
 if (lang !== 'ru' && lang !== 'en') throw new Error('--lang — ru или en');
@@ -33,7 +37,7 @@ if (lang !== 'ru' && lang !== 'en') throw new Error('--lang — ru или en');
 const tmp = mkdtempSync(join(tmpdir(), 'blitz-short-'));
 const pickJs = join(tmp, 'pick.mjs');
 await build({
-  stdin: { contents: "export { Bank, fromRows, shortPuzzle, dayOf } from '@kto/blitz-core';", resolveDir: root, loader: 'ts' },
+  stdin: { contents: "export { Bank, fromRows, shortPuzzle, dayOf, Rng, hashSeed, isMate1 } from '@kto/blitz-core';", resolveDir: root, loader: 'ts' },
   bundle: true,
   format: 'esm',
   platform: 'node',
@@ -47,24 +51,41 @@ const dayOfDate = (s) => core.dayOf(Date.parse(`${s}T12:00:00+03:00`));
 const day = dayOfDate(date);
 const dayN = day - dayOfDate(FIRST) + 1;
 const puzzle = core.shortPuzzle(bank, day);
+// «Прогрей аккаунт»: три мата в 1 по нарастающей, не из ролика дня
+const warmRng = new core.Rng(core.hashSeed(`warm:${day}`));
+const used = new Set([puzzle.id]);
+const puzzles = [700, 1000, 1300].map((r) => {
+  const p = bank.pick(r, warmRng, used, core.isMate1);
+  used.add(p.id);
+  return p;
+});
 const links = {
   shorts: `https://t.me/${BOT}?startapp=s_shorts`,
   tiktok: `https://t.me/${BOT}?startapp=s_tiktok`,
 };
-console.log(`${date} (№${dayN}): задача ${puzzle.id}, рейтинг ${puzzle.rating}`);
+if (kind === 'short') console.log(`${date} (№${dayN}): задача ${puzzle.id}, рейтинг ${puzzle.rating}`);
+else console.log(`${date}: задачи ${puzzles.map((p) => `${p.id} (${p.rating})`).join(', ')}`);
 
 execFileSync(process.execPath, ['scripts/build.mjs', '--single'], { cwd: root, stdio: 'inherit' });
 const browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {});
 const page = await browser.newPage();
 await page.addInitScript((inp) => {
   window.__shortIn = inp;
-}, { puzzle, lang, bot: BOT, dayN, links });
+}, { kind, puzzle, puzzles, lang, bot: BOT, dayN, links });
 await page.goto(pathToFileURL(resolve(root, 'dist/blitz.html')).href + '?short');
 await page.waitForFunction(() => window.__short, null, { timeout: 15000 });
-const { frames, fps, meta } = await page.evaluate(() => ({ frames: window.__short.frames, fps: window.__short.fps, meta: window.__short.meta }));
+const { frames, fps, meta, w, h } = await page.evaluate(() => ({
+  frames: window.__short.frames,
+  fps: window.__short.fps,
+  meta: window.__short.meta,
+  w: window.__short.w,
+  h: window.__short.h,
+}));
+// целое увеличение до 1080 по ширине: 360 → ×3, 540 → ×2
+const zoom = Math.round(1080 / w);
 
 mkdirSync(out, { recursive: true });
-const base = join(out, `blitz-short-${date}-${lang}`);
+const base = join(out, `blitz-${kind === 'warm' ? 'warm' : 'short'}-${date}-${lang}`);
 const wav = join(tmp, 'sound.wav');
 writeFileSync(join(tmp, 'raw.wav'), Buffer.from(await page.evaluate(() => window.__short.wav()), 'base64'));
 // громкость под Shorts и TikTok (−14 LUFS): два прохода loudnorm — короткий ролик одним проходом выходит тише
@@ -86,7 +107,7 @@ const ff = spawn(
     '-y', '-loglevel', 'error',
     '-f', 'image2pipe', '-framerate', String(fps), '-c:v', 'png', '-i', '-',
     '-i', wav,
-    '-vf', 'scale=1080:1920:flags=neighbor,format=yuv420p',
+    '-vf', `scale=${w * zoom}:${h * zoom}:flags=neighbor,format=yuv420p`,
     '-c:v', 'libx264', '-preset', 'medium', '-crf', '16', '-r', String(fps),
     '-c:a', 'aac', '-b:a', '192k', '-ar', '48000',
     '-shortest', '-movflags', '+faststart',
@@ -99,7 +120,7 @@ let cover = null;
 for (let i = 0; i < frames; i++) {
   const png = Buffer.from((await page.evaluate((k) => window.__short.frame(k), i)).split(',')[1], 'base64');
   // обложка — кадр с задачей и отсчётом (до ответа)
-  if (i === Math.round(2.2 * fps)) cover = png;
+  if (i === Math.round((kind === 'warm' ? 1.0 : 2.2) * fps)) cover = png;
   if (!ff.stdin.write(png)) await new Promise((r) => ff.stdin.once('drain', r));
 }
 ff.stdin.end();
@@ -107,9 +128,9 @@ await done;
 await browser.close();
 if (cover) {
   writeFileSync(join(tmp, 'cover.png'), cover);
-  execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-i', join(tmp, 'cover.png'), '-vf', 'scale=1080:1920:flags=neighbor', '-q:v', '3', `${base}.jpg`]);
+  execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-i', join(tmp, 'cover.png'), '-vf', `scale=${w * zoom}:${h * zoom}:flags=neighbor`, '-q:v', '3', `${base}.jpg`]);
 }
-const txt = [
+const txt = kind === 'warm' ? [`Задачи ${meta.id} · ответы: ${meta.answer}`, '', '— TikTok: подпись —', meta.tiktok, '', '— Закреплённый комментарий —', meta.comment, ''].join('\n') : [
   `Задача ${meta.id} · ответ: ${meta.answer}`,
   '',
   '— YouTube Shorts: название —',

@@ -7,6 +7,7 @@ import { BADGE, BADGE_IDS, drawBadge, stickerImage } from './stickers';
 import { STICKERS } from '@kto/blitz-core';
 import type { Puzzle } from '@kto/blitz-core';
 import { FPS, Short, wavBase64 } from './short';
+import { Warm } from './warm';
 import { initFont } from './font';
 import { Gfx } from './gfx';
 import { pickLang } from './locale';
@@ -115,16 +116,18 @@ function renderArt(): void {
 }
 
 /**
- * `?short` — ролик дня (scripts/short.mjs): задачу, язык, бота и номер дня скрипт кладёт в window.__shortIn,
+ * `?short` — ролики (scripts/short.mjs): ролик дня или «Прогрей аккаунт» (`kind: 'warm'`): задачу, язык, бота и номер дня скрипт кладёт в window.__shortIn,
  * страница отдаёт window.__short — кадры по одному (PNG 360×640), звук (WAV) и тексты для публикации.
  */
 function renderShort(root: HTMLElement): void {
   const w = window as unknown as { __shortIn: ShortIn; __short: unknown };
   const inp = w.__shortIn;
-  const s = new Short(root, inp.puzzle, DICTS[inp.lang], inp.bot, inp.dayN);
+  const s = inp.kind === 'warm' ? new Warm(root, inp.puzzles ?? [], DICTS[inp.lang], inp.bot) : new Short(root, inp.puzzle, DICTS[inp.lang], inp.bot, inp.dayN);
   w.__short = {
     frames: s.frames,
     fps: FPS,
+    w: s.gx.c.width,
+    h: s.gx.c.height,
     meta: s.meta(inp.links),
     frame: (i: number) => {
       s.frame(i);
@@ -135,7 +138,10 @@ function renderShort(root: HTMLElement): void {
 }
 
 interface ShortIn {
+  /** short — ролик дня (по умолчанию), warm — «Прогрей свой аккаунт» для TikTok (три задачи). */
+  kind?: 'short' | 'warm';
   puzzle: Puzzle;
+  puzzles?: Puzzle[];
   lang: 'ru' | 'en';
   bot: string;
   dayN: number;

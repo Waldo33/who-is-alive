@@ -221,6 +221,22 @@ const ru = {
    * Ролик дня для Shorts и TikTok (src/short.ts, scripts/short.mjs). Строки `big*` — крупно (×3 и ×2), ≤ 21 знака.
    * Публикация (название, описание, комментарий) — текст для владельца, на холст не идёт.
    */
+  /** Ролик для TikTok «Остановись и прогрей свой аккаунт» (src/warm.ts): 3 мата по 3 секунды. */
+  warm: {
+    bigStop: 'СТОП!',
+    bigWarm1: 'ПРОГРЕЙ',
+    bigWarm2: 'СВОЙ АККАУНТ',
+    rule1: 'Реши 3 мата в 1 ход',
+    rule2: 'по 3 секунды на каждый',
+    bigN: (n: number) => `МАТ №${n} ИЗ 3`,
+    heat: 'ПРОГРЕВ',
+    bigDone: 'АККАУНТ ПРОГРЕТ!',
+    score1: 'Сколько решил?',
+    score2: 'Пиши счёт в комменты',
+    caption: (link: string) =>
+      `Остановись и прогрей свой аккаунт ♟🔥 3 мата в 1 ход, по 3 секунды на каждый. Сколько решил? Пиши счёт в комменты! Наперегонки с друзьями — @blitzclubchess_bot в Telegram ${link} #шахматы #шахматныезадачи #прогреваккаунта #chess #игрывтелеграм`,
+    comment: (link: string) => `Сколько из 3 успел? 👇 Ещё задачи наперегонки с друзьями — Блиц-клуб в Telegram: ${link}`,
+  },
   short: {
     bigHook1: 'НАЙДЁШЬ МАТ',
     bigHook2: 'ЗА 3 СЕКУНДЫ?',
@@ -451,6 +467,21 @@ const en: Dict = {
   inviteText: (code) => `Join my table in Blitz Club! Code ${code}`,
   challengeText: (s) => `My Blitz Club challenge: 5 puzzles in ${s} s. Can you beat it?`,
   s: 's',
+  warm: {
+    bigStop: 'STOP!',
+    bigWarm1: 'WARM UP',
+    bigWarm2: 'YOUR ACCOUNT',
+    rule1: 'Solve 3 mates in 1',
+    rule2: '3 seconds for each',
+    bigN: (n) => `MATE ${n} OF 3`,
+    heat: 'WARM-UP',
+    bigDone: 'ACCOUNT WARMED!',
+    score1: 'How many did you get?',
+    score2: 'Comment your score',
+    caption: (link) =>
+      `Stop and warm up your account ♟🔥 3 mates in 1, 3 seconds each. How many did you get? Comment your score! Race your friends: @blitzclubchess_bot on Telegram ${link} #chess #chesspuzzle #checkmate #chesstok`,
+    comment: (link) => `How many of 3 did you get? 👇 More puzzles, race your friends: Blitz Club on Telegram ${link}`,
+  },
   short: {
     bigHook1: 'CAN YOU FIND',
     bigHook2: 'MATE IN 3 SEC?',
