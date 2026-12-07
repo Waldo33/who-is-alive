@@ -16,7 +16,8 @@ const out = await build({
   format: 'iife',
   target: ['es2020', 'safari15'],
   write: false,
-  define: { 'process.env.NODE_ENV': '"production"', WEBGL_RENDERER: 'true', CANVAS_RENDERER: 'true' },
+  // process.env.NEXT_PUBLIC_* — в автономном файле пусто (песочнице сеть не нужна), иначе «process is not defined»
+  define: { 'process.env.NODE_ENV': '"production"', 'process.env': '{}', WEBGL_RENDERER: 'true', CANVAS_RENDERER: 'true' },
   legalComments: 'none',
 });
 const js = out.outputFiles[0].text.replace(/<\/script/gi, '<\\/script');
