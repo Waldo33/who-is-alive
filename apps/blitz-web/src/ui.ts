@@ -13,6 +13,7 @@ export interface Btn {
   w: number;
   h: number;
   on: () => void;
+  kind?: BtnKind;
 }
 
 export type BtnKind = 'main' | 'second' | 'ghost' | 'chip' | 'chipOn';
@@ -28,6 +29,8 @@ const STYLE: Record<BtnKind, { fill: string; edge: string; text: string; outline
 export class UI {
   btns: Btn[] = [];
   pressed: string | null = null;
+  /** Отпущенная кнопка пружинит: какая и когда (performance.now()). */
+  released: { id: string; at: number } | null = null;
   /** Сдвиг по вертикали (экран нарисован с translate): кнопки запоминаются в координатах холста. */
   shift = 0;
 
@@ -43,11 +46,19 @@ export class UI {
   button(gx: Gfx, id: string, x: number, y: number, w: number, h: number, label: string, on: () => void, kind: BtnKind = 'second', scale: 1 | 2 = 2, disabled = false): void {
     const s = STYLE[kind];
     const down = this.pressed === id && !disabled;
+    // нажата — сплющена и ниже; отпущена — на миг шире и выше (пружина), потом на место
+    const rel = this.released?.id === id ? performance.now() - this.released.at : 1e9;
+    const spring = !down && rel < 140 ? 2 : 0;
+    const sq = down ? 2 : 0;
     const oy = down ? 2 : 0;
-    gx.panel(x, y + oy, w, h, disabled ? PAL.night : s.fill, s.edge, down ? null : PAL.ink);
-    if (!down && kind === 'main') gx.box(x + 3, y + 2, w - 6, 2, PAL.yellow);
-    text(gx.g, label, x + w / 2, y + oy + Math.round((h - 8 * scale) / 2), { color: disabled ? PAL.steel : s.text, outline: s.outline, scale, align: 'center' });
-    if (!disabled) this.add({ id, x, y, w, h, on });
+    const bx = x + sq - spring;
+    const bw = w - sq * 2 + spring * 2;
+    const by = y + oy - spring;
+    const bh = h + spring * 2 - sq;
+    gx.panel(bx, by, bw, bh, disabled ? PAL.night : s.fill, s.edge, down ? null : PAL.ink);
+    if (!down && kind === 'main') gx.box(bx + 3, by + 2, bw - 6, 2, PAL.yellow);
+    text(gx.g, label, x + w / 2, by + Math.round((bh - 8 * scale) / 2), { color: disabled ? PAL.steel : s.text, outline: s.outline, scale, align: 'center' });
+    if (!disabled) this.add({ id, x, y, w, h, on, kind });
   }
 
   hit(px: number, py: number): Btn | null {

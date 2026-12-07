@@ -17,6 +17,24 @@ import type { PieceType } from './pieces';
  */
 export const BOARD_PX = SQ * 8;
 
+/** Волна появления задачи: задержка на ряд и на столбец, время падения одной фигуры (мс). */
+const REVEAL_ROW = 30;
+const REVEAL_COL = 6;
+const REVEAL_FALL = 240;
+/** Мат: король качается, потом лежит. */
+const MATE_WOBBLE = 260;
+/** «Туман»: фигуры тонут в дымке за это время; клетка дымки — FOG_PX экранных пикселей. */
+const FOG_IN = 700;
+const FOG_PX = 4;
+const FOG_N = BOARD_PX / FOG_PX;
+const BAYER4 = [
+  [0, 8, 2, 10],
+  [12, 4, 14, 6],
+  [3, 11, 1, 9],
+  [15, 7, 13, 5],
+];
+const hex = (h: string): [number, number, number] => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+
 interface Anim {
   type: PieceType;
   side: Side;
@@ -45,6 +63,13 @@ export class BoardView {
   frozenUntil = 0;
   /** Клетка, которая трясётся (ошибка), и когда. */
   shake: { sq: string; at: number } | null = null;
+  /** Появление задачи: фигуры падают на доску волной сверху вниз (с какого момента). */
+  revealAt = 0;
+  /** Мат: король качается и падает набок (клетка короля, когда). */
+  mated: { sq: string; at: number } | null = null;
+  /** Когда опустился «Туман» (0 — нет): фигуры растворяются в дымке за FOG_IN мс. */
+  private fogAt = 0;
+  private fogBuf: { c: HTMLCanvasElement; g: CanvasRenderingContext2D; img: ImageData } | null = null;
   private anims: Anim[] = [];
   private drag: { sq: string; x: number; y: number; moved: boolean } | null = null;
   onMove: (uci: string) => void = () => undefined;
@@ -64,6 +89,27 @@ export class BoardView {
     this.hint = null;
     this.anims = [];
     this.last = null;
+    this.mated = null;
+  }
+
+  /** Фигуры падают на доску волной (ряд за рядом сверху вниз); возвращает длительность, мс. */
+  reveal(now: number): number {
+    this.revealAt = now;
+    return REVEAL_ROW * 7 + REVEAL_COL * 7 + REVEAL_FALL;
+  }
+
+  /** Сдвиг фигуры при появлении задачи: null — ещё не упала в кадр, иначе — сколько пикселей над клеткой. */
+  private dropOf(x: number, y: number, now: number): number | null {
+    if (!this.revealAt) return 0;
+    const row = Math.round((y - this.y) / SQ);
+    const col = Math.round((x - this.x) / SQ);
+    const t = now - this.revealAt - row * REVEAL_ROW - col * REVEAL_COL;
+    if (t < 0) return null;
+    if (t >= REVEAL_FALL) return 0;
+    const k = t / REVEAL_FALL;
+    // падение с отскоком: вниз за 70% времени, потом подпрыгивает на 3 пикселя
+    if (k < 0.7) return Math.round(-36 * (1 - (k / 0.7) ** 2));
+    return Math.round(-3 * Math.sin(((k - 0.7) / 0.3) * Math.PI));
   }
 
   sqXY(sq: string): { x: number; y: number } {
@@ -116,6 +162,13 @@ export class BoardView {
     this.sel = null;
     this.targets = [];
     return cap;
+  }
+
+  /** Неверный ход: фигура отскакивает с клетки обратно (позиция уже откачена). */
+  bounce(fromSq: string, toSq: string, now: number): void {
+    const p = this.chess.get(toSq as Square);
+    if (!p) return;
+    this.anims.push({ type: p.type as PieceType, side: p.color as Side, from: this.sqXY(fromSq), to: this.sqXY(toSq), t0: now, dur: 180, sq: toSq });
   }
 
   private canTouch(now: number): boolean {
@@ -211,11 +264,20 @@ export class BoardView {
         const { x, y } = this.sqXY(cell.square);
         let dx = 0;
         if (this.shake?.sq === cell.square && now - this.shake.at < 300) dx = Math.round(Math.sin((now - this.shake.at) / 25) * 3);
-        if (this.fog) continue;
-        this.shadow(gx, x + dx, y);
+        if (this.fog && now - this.fogAt >= FOG_IN) continue;
+        const drop = this.dropOf(x, y, now);
+        if (drop === null) continue;
+        const spr = bigPiece(cell.type as PieceType, cell.color as Side);
+        const px = x + Math.floor((SQ - BW) / 2) + dx;
+        const py = y + SQ - BH - 1;
+        if (this.mated?.sq === cell.square) {
+          this.drawMated(gx, spr, px, py, now - this.mated.at);
+          continue;
+        }
+        this.shadow(gx, x + dx, y, drop < -8);
         // выбранная фигура приподнята и покачивается
         const lift = this.sel === cell.square ? 3 + Math.round(Math.sin(now / 120)) : 0;
-        g.drawImage(bigPiece(cell.type as PieceType, cell.color as Side), x + Math.floor((SQ - BW) / 2) + dx, y + SQ - BH - 1 - lift);
+        g.drawImage(spr, px, py - lift + drop);
       }
     // точки возможных ходов
     for (const sq of this.targets) {
@@ -256,9 +318,32 @@ export class BoardView {
       const p = this.chess.get(this.drag.sq as Square);
       if (p) g.drawImage(bigPiece(p.type as PieceType, p.color as Side), this.drag.x - BW / 2, this.drag.y - BH - 10);
     }
+    if (this.fog) {
+      if (!this.fogAt) this.fogAt = now;
+      this.drawFog(gx, now);
+    } else this.fogAt = 0;
     if (now < this.frozenUntil) this.drawFrost(gx, now);
     const fl = fx.flash;
     if (fl && now < fl.until && ((fl.until - now) >> 7) % 2 === 0) gx.frame(this.x - 6, this.y - 6, BOARD_PX + 12, BOARD_PX + 12, fl.c, 4);
+  }
+
+  /**
+   * Поверженный король: сначала качается на месте, потом лежит на боку (поворот ровно на 90° —
+   * пиксели остаются пикселями), у основания — пыль.
+   */
+  private drawMated(gx: Gfx, spr: CanvasImageSource, px: number, py: number, el: number): void {
+    const g = gx.g;
+    if (el < MATE_WOBBLE) {
+      const dx = Math.round(Math.sin(el / 22) * (2 + el / 80));
+      g.drawImage(spr, px + dx, py);
+      return;
+    }
+    // лежит: корона в сторону, основание у края клетки
+    g.save();
+    g.translate(px + BW / 2, py + BH);
+    g.rotate(Math.PI / 2);
+    g.drawImage(spr, -BW + 4, -BH / 2);
+    g.restore();
   }
 
   /** Тень под фигурой: тёмный овал у основания (цвет — темнее клетки, без полупрозрачности). */
@@ -280,9 +365,56 @@ export class BoardView {
     gx.frame(x, y, SQ, SQ, c, t);
   }
 
+  /**
+   * «Туман»: клубы дымки ползут по доске (сумма медленных волн), растр Байера вместо полупрозрачности.
+   * Первые FOG_IN мс плотность растёт — фигуры тонут в дымке, а не пропадают разом.
+   * Рисуется в маленький буфер (клетка 4×4) и растягивается целым масштабом без сглаживания.
+   */
+  private drawFog(gx: Gfx, now: number): void {
+    if (!this.fogBuf) {
+      const c = document.createElement('canvas');
+      c.width = FOG_N;
+      c.height = FOG_N;
+      const g = c.getContext('2d')!;
+      this.fogBuf = { c, g, img: g.createImageData(FOG_N, FOG_N) };
+    }
+    const { c, g, img } = this.fogBuf;
+    const d = img.data;
+    const t = now - this.fogAt;
+    const ramp = Math.min(1, t / FOG_IN);
+    const thick = hex(PAL.mist);
+    const thin = hex(PAL.slate);
+    const glow = hex(PAL.white);
+    for (let y = 0; y < FOG_N; y++)
+      for (let x = 0; x < FOG_N; x++) {
+        const v =
+          0.42 +
+          0.22 * Math.sin(x * 0.17 + t * 0.0009) +
+          0.18 * Math.sin(y * 0.21 - t * 0.0006 + x * 0.06) +
+          0.14 * Math.sin((x + y) * 0.09 + t * 0.0013) -
+          (1 - ramp) * 0.9;
+        const b = (BAYER4[y & 3][x & 3] + 0.5) / 16;
+        const i = (y * FOG_N + x) * 4;
+        const col = v > b + 0.45 ? glow : v > b ? thick : v > b - 0.2 ? thin : null;
+        if (col) {
+          d[i] = col[0];
+          d[i + 1] = col[1];
+          d[i + 2] = col[2];
+          d[i + 3] = 255;
+        } else d[i + 3] = 0;
+      }
+    g.putImageData(img, 0, 0);
+    gx.g.drawImage(c, this.x, this.y, BOARD_PX, BOARD_PX);
+  }
+
   /** Иней по доске: узор из «снежинок» по сетке, без полупрозрачности. */
+  private frost: { until: number; from: number } | null = null;
   private drawFrost(gx: Gfx, now: number): void {
+    if (this.frost?.until !== this.frozenUntil) this.frost = { until: this.frozenUntil, from: now };
+    // иней тает к концу заморозки: снежинки исчезают по одной
+    const left = (this.frozenUntil - now) / Math.max(1, this.frozenUntil - this.frost.from);
     for (let i = 0; i < 64; i++) {
+      if (((i * 37) % 64) / 64 > left + 0.1) continue;
       const fx = this.x + (i % 8) * SQ + ((i * 13) % 23) + 6;
       const fy = this.y + Math.floor(i / 8) * SQ + ((i * 7) % 19) + 8;
       const c = (i + (now >> 7)) % 5 === 0 ? PAL.white : PAL.cyan;
