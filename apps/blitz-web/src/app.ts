@@ -7,7 +7,7 @@ import { CONFETTI, fx } from './fx';
 import type { Side } from './art';
 import { audio } from './audio';
 import { BOARD_PX, BoardView } from './board';
-import { measure, para, text } from './font';
+import { measure, para, text, wrap } from './font';
 import { W, canvas } from './gfx';
 import type { Gfx } from './gfx';
 import { DICTS } from './locale';
@@ -685,9 +685,9 @@ export class App {
     const g = this.gx.g;
     g.drawImage(pieceSprite('k', 'w', 3), W / 2 - 36, 60);
     text(g, this.t.big.title, W / 2, 170, { scale: 3, color: PAL.amber, align: 'center' });
-    para(g, this.t.outsideTitle, 30, 214, W - 60, { scale: 1, color: PAL.white });
-    para(g, this.t.outsideHint, 30, 244, W - 60, { color: PAL.mist });
-    this.ui.button(this.gx, 'tg', 30, 300, W - 60, 40, this.t.big.openTg, () => openLink(`https://t.me/${this.bot ?? BOT_FALLBACK}?startapp=play`), 'main');
+    const oy = 214 + para(g, this.t.outsideTitle, 30, 214, W - 60, { scale: 2, color: PAL.white, lh: 20 });
+    const by = oy + 10 + para(g, this.t.outsideHint, 30, oy + 10, W - 60, { color: PAL.mist, lh: 13 }) + 16;
+    this.ui.button(this.gx, 'tg', 30, by, W - 60, 44, this.t.big.openTg, () => openLink(`https://t.me/${this.bot ?? BOT_FALLBACK}?startapp=play`), 'main');
   }
 
   private drawMenu(now: number): void {
@@ -844,12 +844,16 @@ export class App {
     // тап мимо карточки — закрыть
     this.ui.add({ id: 'taskBg', x: 0, y: 0, w: W, h: gx.h, on: close });
     const how = this.t.taskHow[id] ?? '';
-    const ph = 184;
-    const y = Math.round(gx.h / 2 - ph / 2);
+    // высота — по тексту: название и объяснение крупным шрифтом
+    const title = this.t.task[id] ?? id;
+    const th = wrap(title, W - 56, 2).length * 22;
+    const hh = wrap(how, W - 56, 2).length * 20;
+    const ph = 12 + th + 10 + hh + 64;
+    const y = Math.max(8, Math.round(gx.h / 2 - ph / 2));
     gx.panel(16, y, W - 32, ph, PAL.navy, PAL.amber);
     this.ui.add({ id: 'taskBox', x: 16, y, w: W - 32, h: ph, on: () => undefined });
-    para(g, this.t.task[id] ?? id, 28, y + 12, W - 56, { color: PAL.amber, scale: 2 });
-    para(g, how, 28, y + 62, W - 56, { color: PAL.white, lh: 13 });
+    para(g, title, 28, y + 12, W - 56, { color: PAL.amber, scale: 2, lh: 22 });
+    para(g, how, 28, y + 22 + th, W - 56, { color: PAL.white, scale: 2, lh: 20 });
     const go = (m: ClientMsgT) => {
       close();
       this.send(m);
@@ -863,8 +867,8 @@ export class App {
           : id === 'friend'
             ? [this.t.big.friends, () => go({ t: 'create' })]
             : [theme ? `${this.t.big.play}: ${this.t.themes[theme].toUpperCase()}` : this.t.big.play, () => go(theme ? { t: 'play', theme } : { t: 'play' })];
-    this.ui.button(gx, 'taskGo', 28, y + ph - 46, W - 56 - 90, 34, act[0], act[1], 'main', 1);
-    this.ui.button(gx, 'taskOk', W - 28 - 82, y + ph - 46, 82, 34, this.t.taskOk, close, 'ghost', 1);
+    this.ui.button(gx, 'taskGo', 28, y + ph - 50, W - 56 - 98, 40, act[0], act[1], 'main', 1);
+    this.ui.button(gx, 'taskOk', W - 28 - 90, y + ph - 50, 90, 40, this.t.taskOk, close, 'ghost', 1);
   }
 
   private drawLobby(): void {
@@ -880,7 +884,7 @@ export class App {
     gx.g.translate(0, top);
     this.ui.shift = top;
     this.header(`${this.t.lobbyTitle} ${l.code}`);
-    text(g, this.t.lobbyHint, W / 2, 44, { color: PAL.slate, align: 'center' });
+    text(g, this.t.lobbyHint, W / 2, 42, { color: PAL.mist, scale: measure(this.t.lobbyHint, 2) <= W - 16 ? 2 : 1, align: 'center' });
     let y = 62;
     const rh = 40 + tall * 8;
     for (let i = 0; i < 4; i++) {
@@ -900,7 +904,7 @@ export class App {
           scale: 2,
         });
         const tag = [i === l.you ? this.t.you : '', i === l.host ? this.t.host : '', s.ai ? this.t.bot : '', s.online ? '' : this.t.away].filter(Boolean).join(' · ');
-        text(g, tag, 52, y + rh - 14 - tall * 2, { color: PAL.slate });
+        text(g, tag, 52, y + rh - 14 - tall * 2, { color: PAL.mist });
         text(g, this.t.ranks[s.rank] ?? '', W - 26, y + rh - 14 - tall * 2, {
           color: PAL.amber,
           align: 'right',
@@ -1057,7 +1061,7 @@ export class App {
     else if (v) {
       const goal = v.mate ? this.t.mateIn(v.n) : this.t.winIn(v.n);
       text(g, `${v.color === 'w' ? this.t.moveW : this.t.moveB} · ${goal}`, W / 2, y, { color: PAL.white, align: 'center' });
-      if (ma.newbie && ma.n <= 2 && !ma.over) para(g, this.t.newbieHint, 24, y + 14, W - 48, { color: PAL.slate });
+      if (ma.newbie && ma.n <= 2 && !ma.over) para(g, this.t.newbieHint, 24, y + 14, W - 48, { color: PAL.mist, lh: 13 });
     }
     y += 40;
     // реакции — между раундами (подсказка новичку в это время не нужна)
@@ -1356,31 +1360,34 @@ export class App {
     const gx = this.gx;
     const g = gx.g;
     this.header(r.kind === 'daily' ? this.t.dailyTitle : this.t.challengeTitle);
-    let y = 60;
-    text(g, this.t.yourTime, W / 2, y, { color: PAL.slate, align: 'center' });
-    text(g, `${fmtS(r.ms)} ${this.t.s}`, W / 2, y + 16, { color: PAL.white, scale: 3, align: 'center' });
-    text(g, this.t.wrongs(r.wrongs), W / 2, y + 48, { color: PAL.slate, align: 'center' });
-    y += 72;
+    // всё крупно и по центру экрана: время — главное, под ним ошибки и итог
+    const body = 150 + (r.vs || r.kind === 'daily' ? 64 : 0) + (r.code ? 130 : 0);
+    let y = Math.max(52, Math.floor((gx.h - 60 - body) / 2));
+    gx.panel(16, y, W - 32, 120, PAL.night, PAL.dusk);
+    text(g, this.t.yourTime, W / 2, y + 12, { color: PAL.mist, scale: 2, align: 'center' });
+    text(g, `${fmtS(r.ms)} ${this.t.s}`, W / 2, y + 38, { color: PAL.white, scale: 4, align: 'center' });
+    text(g, this.t.wrongs(r.wrongs), W / 2, y + 90, { color: r.wrongs ? PAL.coral : PAL.green, scale: 2, align: 'center' });
+    y += 136;
     if (r.vs) {
       const beat = r.ms < r.vs.ms;
-      text(g, beat ? this.t.beat : this.t.lost, W / 2, y, { color: beat ? PAL.green : PAL.red, scale: 2, align: 'center' });
-      text(g, `${r.vs.nick}: ${fmtS(r.vs.ms)} ${this.t.s}`, W / 2, y + 24, { color: PAL.mist, align: 'center' });
-      y += 44;
+      const vt = beat ? this.t.beat : this.t.lost;
+      text(g, vt, W / 2, y, { color: beat ? PAL.green : PAL.red, scale: measure(vt, 3) <= W - 24 ? 3 : 2, align: 'center' });
+      text(g, `${r.vs.nick}: ${fmtS(r.vs.ms)} ${this.t.s}`, W / 2, y + 32, { color: PAL.mist, scale: 2, align: 'center' });
+      y += 64;
     } else if (r.kind === 'daily') {
-      drawMask(g, BOLT, W / 2 - 4, y, BOLT_PAL, 1);
-      text(g, this.t.dailyDone(r.place, r.of), W / 2, y + 16, { color: PAL.amber, scale: 2, align: 'center' });
-      y += 44;
+      drawMask(g, BOLT, W / 2 - 8, y - 4, BOLT_PAL, 2);
+      text(g, this.t.dailyDone(r.place, r.of), W / 2, y + 30, { color: PAL.amber, scale: 2, align: 'center' });
+      y += 64;
     }
     if (r.code) {
-      para(g, this.t.challengeHint, 30, y, W - 60, { color: PAL.mist });
-      y += 34;
+      y += para(g, this.t.challengeHint, 24, y, W - 48, { color: PAL.white, scale: 2, lh: 20 }) + 12;
       const code = r.code;
-      this.ui.button(gx, 'share', 20, y, W - 40, 40, this.t.big.share, () => {
+      this.ui.button(gx, 'share', 16, y, W - 32, 52, this.t.big.share, () => {
         this.invite(`c_${code}`, this.t.challengeText(fmtS(r.ms)), code);
       }, 'main');
-      y += 48;
+      y += 60;
     }
-    this.ui.button(gx, 'menu', 20, Math.max(y + 10, gx.h - 50), W - 40, 34, this.t.big.menu, () => this.back());
+    this.ui.button(gx, 'menu', 16, Math.max(y + 12, gx.h - 60), W - 32, 44, this.t.big.menu, () => this.back());
   }
 
   private sticker(id: string): HTMLCanvasElement {
@@ -1410,10 +1417,10 @@ export class App {
     const g = gx.g;
     this.backBtn();
     this.header(this.t.stickers);
-    text(g, this.t.stickersHint, W / 2, 42, { color: PAL.slate, align: 'center' });
+    text(g, this.t.stickersHint, W / 2, 42, { color: PAL.mist, align: 'center' });
     const have = this.me?.stickers ?? [];
     if (!have.length) {
-      para(g, this.t.noStickers, 40, 120, W - 80, { color: PAL.mist });
+      para(g, this.t.noStickers, 30, 120, W - 60, { color: PAL.mist, scale: 2, lh: 20 });
       g.drawImage(this.sticker('lure'), W / 2 - 64, 170);
       return;
     }
