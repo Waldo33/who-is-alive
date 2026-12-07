@@ -1,5 +1,6 @@
 import { PAL } from '@kto/assets';
-import { BOLT, BOLT_PAL, BOARD, drawMask, pieceSprite } from './art';
+import { BOLT, BOLT_PAL, BOARD, bigPiece, drawMask, pieceSprite } from './art';
+import { canvas } from './gfx';
 import { text } from './font';
 import type { PieceType } from './pieces';
 
@@ -20,17 +21,56 @@ function checks(g: CanvasRenderingContext2D, x: number, y: number, w: number, h:
     }
 }
 
+/** Пиксель за пикселем по всему квадрату аватара. */
+function eachPx(g: CanvasRenderingContext2D, col: (x: number, y: number) => string | null): void {
+  for (let y = 0; y < AVATAR; y++)
+    for (let x = 0; x < AVATAR; x++) {
+      const c = col(x + 0.5 - AVATAR / 2, y + 0.5 - AVATAR / 2);
+      if (!c) continue;
+      g.fillStyle = c;
+      g.fillRect(x, y, 1, 1);
+    }
+}
+
+/** Контур в 1 пиксель вокруг непрозрачного (по четырём соседям) — новый холст на 2 пикселя шире и выше. */
+function outlined(src: HTMLCanvasElement, col: string): HTMLCanvasElement {
+  const { c, g } = canvas(src.width + 2, src.height + 2);
+  const d = src.getContext('2d')!.getImageData(0, 0, src.width, src.height).data;
+  const on = (x: number, y: number) => x >= 0 && y >= 0 && x < src.width && y < src.height && d[(y * src.width + x) * 4 + 3] > 127;
+  g.fillStyle = col;
+  for (let y = -1; y <= src.height; y++)
+    for (let x = -1; x <= src.width; x++) if (!on(x, y) && (on(x - 1, y) || on(x + 1, y) || on(x, y - 1) || on(x, y + 1))) g.fillRect(x + 1, y + 1, 1, 1);
+  g.drawImage(src, 1, 1);
+  return c;
+}
+
+/** Искры 7×7 и 5×5. */
+const SPARK = ['...o...', '...+...', '...#...', 'o+###+o', '...#...', '...+...', '...o...'];
+const STAR = ['..o..', '.o+o.', 'o+#+o', '.o+o.', '..o..'];
+
+/**
+ * «Конь-молния» (выбор владельца, 07.12.2026): чёрный конь с жёлтым глазом на оранжевых лучах (как иконки
+ * каналов), молния за спиной, кольцо-рамка по краю круга — Telegram показывает аватар кружком.
+ */
 export function drawAvatar(g: CanvasRenderingContext2D): void {
   g.imageSmoothingEnabled = false;
-  g.fillStyle = PAL.ink;
-  g.fillRect(0, 0, AVATAR, AVATAR);
-  // доска снизу, по ней — тень
-  checks(g, 0, 112, AVATAR, 48, 20);
-  g.fillStyle = PAL.night;
-  for (let y = 0; y < 112; y += 8) for (let x = (y / 8) % 2 ? 8 : 0; x < AVATAR; x += 16) g.fillRect(x, y, 8, 8);
-  // король крупно (×4) и молния
-  g.drawImage(pieceSprite('k', 'w', 4), AVATAR / 2 - 48 - 8, 18);
-  drawMask(g, BOLT, AVATAR - 58, 14, BOLT_PAL, 6);
+  // лучи от центра, чуть ниже середины
+  eachPx(g, (x, y) => (Math.floor(((Math.atan2(y - 4, x) + Math.PI + 0.08) / (2 * Math.PI)) * 20) % 2 ? PAL.orange : PAL.amber));
+  const bolt = canvas(BOLT[0].length * 6, BOLT.length * 6);
+  drawMask(bolt.g, BOLT, 0, 0, BOLT_PAL, 6);
+  g.drawImage(outlined(bolt.c, PAL.ink), 108, 14);
+  // тень и конь в белой обводке
+  eachPx(g, (x, y) => ((x + 8) / 42) ** 2 + ((y - 58) / 6) ** 2 <= 1 ? PAL.rust : null);
+  const k = outlined(outlined(bigPiece('n', 'b', 3, BOARD), PAL.white), PAL.ink);
+  g.drawImage(k, 70 - k.width / 2, 144 - k.height);
+  const sp = { o: PAL.ink, '+': PAL.white, '#': PAL.yellow };
+  drawMask(g, SPARK, 24, 30, sp, 2);
+  drawMask(g, STAR, 136, 112, sp, 2);
+  // рамка поверх: основание коня уходит под неё
+  eachPx(g, (x, y) => {
+    const r = Math.hypot(x, y);
+    return r >= 74 ? PAL.rust : r >= 72 ? PAL.ink : null;
+  });
 }
 
 export function drawCover(g: CanvasRenderingContext2D, title: string, sub: string, w = COVER_W, h = COVER_H): void {
