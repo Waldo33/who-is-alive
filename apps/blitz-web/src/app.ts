@@ -277,6 +277,7 @@ export class App {
         setTimeout(() => {
           this.board.play(m.reply, performance.now(), 200);
           audio().play('reply');
+          if (this.board.chess.inCheck()) setTimeout(() => audio().play('check'), 120);
         }, 250);
         return;
       case 'wrong': {
@@ -534,6 +535,7 @@ export class App {
     this.fenBefore = this.board.chess.fen();
     const cap = this.board.play(uci, performance.now());
     audio().play(cap ? 'capture' : 'move');
+    if (this.board.chess.inCheck() && !this.board.chess.isCheckmate()) setTimeout(() => audio().play('check'), 120);
     haptic('light');
     this.send({ t: 'move', uci });
   }
@@ -554,6 +556,9 @@ export class App {
     if (!king) return false;
     b.mated = { sq: king.square, at: now };
     audio().play('mate');
+    // «МАТ!» печатью над королём
+    const ks = b.sqXY(king.square);
+    fx.float(this.t.mate, Math.min(W - 44, Math.max(44, ks.x + SQ / 2)), Math.max(ks.y - 6, 30), now, PAL.yellow, 3, 1100, 18);
     haptic('heavy');
     fx.shake(now, mine ? 5 : 3, 240);
     fx.flash = { until: now + 260, c: PAL.white };
