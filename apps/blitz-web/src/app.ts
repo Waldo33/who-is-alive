@@ -593,9 +593,6 @@ export class App {
     if (!king) return false;
     b.mated = { sq: king.square, at: now };
     audio().play('mate');
-    // «МАТ!» печатью над королём
-    const ks = b.sqXY(king.square);
-    fx.float(this.t.mate, Math.min(W - 44, Math.max(44, ks.x + SQ / 2)), Math.max(ks.y - 6, 30), now, PAL.yellow, 3, 1100, 18);
     haptic('heavy');
     fx.shake(now, mine ? 5 : 3, 240);
     fx.flash = { until: now + 260, c: PAL.white };
