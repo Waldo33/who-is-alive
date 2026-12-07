@@ -19,11 +19,19 @@ export class Gfx {
   /** Положение и масштаб canvas в CSS-пикселях — для перевода касаний. */
   private rect = { x: 0, y: 0, s: 1 };
 
-  constructor(root: HTMLElement) {
+  /** `fixedH` — холст W×fixedH без подгонки под окно (ролик дня, src/short.ts). */
+  constructor(root: HTMLElement, fixedH?: number) {
     this.c = document.createElement('canvas');
     this.c.style.cssText = 'position:absolute;image-rendering:pixelated;image-rendering:crisp-edges;touch-action:none';
     root.appendChild(this.c);
     this.g = this.c.getContext('2d', { alpha: false })!;
+    if (fixedH) {
+      this.h = fixedH;
+      this.c.width = W;
+      this.c.height = fixedH;
+      this.g.imageSmoothingEnabled = false;
+      return;
+    }
     this.fit();
     addEventListener('resize', () => this.fit());
   }

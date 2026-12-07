@@ -1,0 +1,77 @@
+# Ролик дня Блиц-клуба для YouTube Shorts и TikTok: «Найдёшь мат за 3 секунды?» (apps/blitz-web/scripts/short.mjs).
+# Каждое утро в 07:00 по Москве собирает ролик из задачи дня (ru и en), кладёт в артефакт запуска и присылает
+# русский ролик с готовыми текстами (название, описание, закреплённый комментарий, подпись TikTok) в чат тревог —
+# владельцу остаётся выложить. Другой чат — переменная репозитория SHORTS_CHAT.
+# Вручную: Actions → blitz-short → Run workflow (дата — любая, например завтрашняя, чтобы выложить заранее).
+name: blitz-short
+
+on:
+  schedule:
+    - cron: '0 4 * * *'
+  workflow_dispatch:
+    inputs:
+      date:
+        description: Дата ролика ГГГГ-ММ-ДД (пусто — сегодня по Москве)
+        default: ''
+      send:
+        description: Прислать в Telegram
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blitz-short
+  cancel-in-progress: false
+
+jobs:
+  short:
+    runs-on: ubuntu-latest
+    # секреты прода (ключ бота тревог) — только в окружении production, а оно пускает только ветку main (docs/security.md)
+    environment: production
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - run: pnpm install --frozen-lockfile
+      - name: Ролики (ru, en)
+        env:
+          DATE: ${{ inputs.date }}
+        run: |
+          case "$DATE" in '') d=$(TZ=Europe/Moscow date +%F);; [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) d=$DATE;; *) echo "::error::дата — ГГГГ-ММ-ДД"; exit 1;; esac
+          echo "D=$d" >> "$GITHUB_ENV"
+          # браузер — Chrome раннера (Playwright браузеры не скачивает)
+          export CHROME_PATH=$(command -v google-chrome || command -v chromium)
+          [ -n "$CHROME_PATH" ] || { echo "::error::на раннере нет Chrome"; exit 1; }
+          cd apps/blitz-web
+          for l in ru en; do node scripts/short.mjs --date "$d" --lang $l --out ../../shorts; done
+          ls -la ../../shorts
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: blitz-short-${{ env.D }}
+          path: shorts/
+          retention-days: 14
+      - name: Прислать в Telegram
+        if: github.event_name == 'schedule' || inputs.send
+        env:
+          TOKEN: ${{ secrets.ALERTS_BOT_TOKEN }}
+          CHAT: ${{ vars.SHORTS_CHAT || '-5387784292' }}
+        run: |
+          [ -n "$TOKEN" ] || { echo "::error::нет ALERTS_BOT_TOKEN"; exit 1; }
+          f=shorts/blitz-short-$D-ru
+          n=$(jq -r .dayN "$f.json"); a=$(jq -r .answer "$f.json")
+          r=$(curl -sS -m 120 "https://api.telegram.org/bot$TOKEN/sendVideo" --form-string chat_id="$CHAT" \
+            -F video=@"$f.mp4" -F thumbnail=@"$f.jpg" -F supports_streaming=true -F width=1080 -F height=1920 \
+            --form-string caption="🎬 Ролик дня Блиц-клуба №$n ($D). Ответ: $a. Тексты для публикации — следующим сообщением.")
+          echo "$r" | jq -c '{ok, description}'
+          [ "$(echo "$r" | jq -r .ok)" = true ] || exit 1
+          r=$(curl -sS -m 30 "https://api.telegram.org/bot$TOKEN/sendMessage" --form-string chat_id="$CHAT" \
+            --form-string text="$(cat "$f.txt")" --form-string link_preview_options='{"is_disabled":true}')
+          echo "$r" | jq -c '{ok, description}'
+          [ "$(echo "$r" | jq -r .ok)" = true ]

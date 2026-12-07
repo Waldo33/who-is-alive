@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { Bank } from '../src/bank';
-import { DAILY_TASK, dailySet, dayOf, markDay, msToDayEnd, newStreak, planEvent, planFor, planMatch, streakAtRisk, streakNow, TASKS } from '../src/daily';
+import { Bank, isMate1 } from '../src/bank';
+import { DAILY_TASK, dailySet, shortPuzzle, SHORT_MAX, SHORT_MIN, dayOf, markDay, msToDayEnd, newStreak, planEvent, planFor, planMatch, streakAtRisk, streakNow, TASKS } from '../src/daily';
 import type { MatchSummary } from '../src/match';
 import { badgesOf } from '../src/badges';
 import { earnStickers, packOrder } from '../src/stickers';
@@ -108,5 +108,22 @@ describe('стикеры и статусы', () => {
     expect(rankOf(2500)).toBe(6);
     expect(rateRound(700, 0, 700, 1)).toBe(720);
     expect(rateRound(700, 0, 700, 0)).toBe(680);
+  });
+});
+
+describe('Задача дня для ролика', () => {
+  it('мат в 1, одна и та же в один день, не из Задачника, без повторов подряд', () => {
+    const bank = new Bank(fakeBank(200).map((p, i) => ({ ...p, rating: 900 + (i % 30) * 20 })));
+    const ids = new Set<string>();
+    for (let d = 20_000; d < 20_010; d++) {
+      const p = shortPuzzle(bank, d);
+      expect(isMate1(p)).toBe(true);
+      expect(p.rating).toBeGreaterThanOrEqual(SHORT_MIN);
+      expect(p.rating).toBeLessThanOrEqual(SHORT_MAX);
+      expect(shortPuzzle(bank, d).id).toBe(p.id);
+      expect(dailySet(bank, d).map((x) => x.id)).not.toContain(p.id);
+      ids.add(p.id);
+    }
+    expect(ids.size).toBe(10);
   });
 });

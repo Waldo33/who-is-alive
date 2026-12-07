@@ -71,6 +71,8 @@ export class BoardView {
   private fogAt = 0;
   private fogBuf: { c: HTMLCanvasElement; g: CanvasRenderingContext2D; img: ImageData } | null = null;
   private anims: Anim[] = [];
+  /** Отложенные эффекты по времени доски (а не по таймеру — ролик дня рисует кадры в своём времени). */
+  private later: { at: number; fn: (t: number) => void }[] = [];
   private drag: { sq: string; x: number; y: number; moved: boolean } | null = null;
   onMove: (uci: string) => void = () => undefined;
   onFind: (sq: string) => void = () => undefined;
@@ -88,6 +90,7 @@ export class BoardView {
     this.targets = [];
     this.hint = null;
     this.anims = [];
+    this.later = [];
     this.last = null;
     this.mated = null;
   }
@@ -156,7 +159,7 @@ export class BoardView {
       // взятая фигура разлетается осколками — в момент, когда на неё опускается берущая
       const at = this.sqXY(to);
       const spr = bigPiece(victim.type as PieceType, victim.color as Side);
-      setTimeout(() => fx.shatter(spr, at.x + Math.floor((SQ - BW) / 2), at.y + SQ - BH - 1, performance.now()), Math.max(0, dur - 40));
+      this.later.push({ at: now + Math.max(0, dur - 40), fn: (t) => fx.shatter(spr, at.x + Math.floor((SQ - BW) / 2), at.y + SQ - BH - 1, t) });
     }
     this.last = { from, to };
     this.sel = null;
@@ -226,6 +229,11 @@ export class BoardView {
 
   draw(gx: Gfx, now: number): void {
     const g = gx.g;
+    if (this.later.length) {
+      const due = this.later.filter((l) => now >= l.at);
+      this.later = this.later.filter((l) => now < l.at);
+      for (const l of due) l.fn(l.at);
+    }
     // рамка: орех с латунными уголками
     gx.box(this.x - 6, this.y - 6, BOARD_PX + 12, BOARD_PX + 12, BOARD.frameEdge);
     gx.box(this.x - 5, this.y - 5, BOARD_PX + 10, BOARD_PX + 10, BOARD.frame);

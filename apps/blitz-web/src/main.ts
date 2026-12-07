@@ -5,6 +5,8 @@ import { canvas } from './gfx';
 import { DICTS } from './locale';
 import { BADGE, BADGE_IDS, drawBadge, stickerImage } from './stickers';
 import { STICKERS } from '@kto/blitz-core';
+import type { Puzzle } from '@kto/blitz-core';
+import { FPS, Short, wavBase64 } from './short';
 import { initFont } from './font';
 import { Gfx } from './gfx';
 import { pickLang } from './locale';
@@ -21,6 +23,7 @@ async function main(): Promise<void> {
   await Promise.race([document.fonts.load("8px 'Press Start 2P'", 'АБВЁ abc 123'), new Promise((r) => setTimeout(r, 1500))]);
   initFont();
   if (new URLSearchParams(location.search).has('art')) return renderArt();
+  if (new URLSearchParams(location.search).has('short')) return renderShort(root);
   const tg = await bootTelegram();
   const q = new URLSearchParams(location.search);
   const local = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
@@ -109,6 +112,34 @@ function renderArt(): void {
   out['bot/splash'] = up(sp.c, 8);
   out['bot/splash-svg'] = 'data:image/svg+xml;base64,' + btoa(toSvg(sp.g, SPLASH, SPLASH));
   (window as unknown as { __art: Record<string, string> }).__art = out;
+}
+
+/**
+ * `?short` — ролик дня (scripts/short.mjs): задачу, язык, бота и номер дня скрипт кладёт в window.__shortIn,
+ * страница отдаёт window.__short — кадры по одному (PNG 360×640), звук (WAV) и тексты для публикации.
+ */
+function renderShort(root: HTMLElement): void {
+  const w = window as unknown as { __shortIn: ShortIn; __short: unknown };
+  const inp = w.__shortIn;
+  const s = new Short(root, inp.puzzle, DICTS[inp.lang], inp.bot, inp.dayN);
+  w.__short = {
+    frames: s.frames,
+    fps: FPS,
+    meta: s.meta(inp.links),
+    frame: (i: number) => {
+      s.frame(i);
+      return s.gx.c.toDataURL('image/png');
+    },
+    wav: async () => wavBase64(await s.sound()),
+  };
+}
+
+interface ShortIn {
+  puzzle: Puzzle;
+  lang: 'ru' | 'en';
+  bot: string;
+  dayN: number;
+  links: { shorts: string; tiktok: string };
 }
 
 void main();

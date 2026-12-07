@@ -1,4 +1,5 @@
 import type { Bank } from './bank';
+import { isMate1 } from './bank';
 import type { MatchSummary } from './match';
 import type { Puzzle } from './puzzle';
 import { hashSeed, Rng } from './rng';
@@ -32,6 +33,32 @@ export function dailySet(bank: Bank, day: number): Puzzle[] {
     used.add(p.id);
     return p;
   });
+}
+
+/**
+ * Задача дня для ролика (Shorts, TikTok: «Найдёшь мат за 3 секунды?», apps/blitz-web/scripts/short.mjs):
+ * мат в 1 ход рейтингом SHORT_MIN..SHORT_MAX. Задачи идут по кругу в одном перемешанном порядке — повтор
+ * не раньше, чем кончится весь круг (сотни дней). Задачи Задачника этого дня пропускаем: ролик его не портит.
+ */
+export const SHORT_MIN = 900;
+export const SHORT_MAX = 1600;
+
+export function shortPuzzle(bank: Bank, day: number): Puzzle {
+  const pool = bank.list.filter((p) => isMate1(p) && p.rating >= SHORT_MIN && p.rating <= SHORT_MAX);
+  if (!pool.length) throw new Error('в банке нет матов в 1 для ролика');
+  // перемешать один раз и навсегда (зерно постоянное): день N — N-я задача круга
+  const rng = new Rng(hashSeed('short'));
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = rng.int(i + 1);
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  const daily = new Set(dailySet(bank, day).map((p) => p.id));
+  const n = pool.length;
+  for (let k = 0; k < n; k++) {
+    const p = pool[(((day + k) % n) + n) % n];
+    if (!daily.has(p.id)) return p;
+  }
+  return pool[((day % n) + n) % n];
 }
 
 // ——— Серия дней ———

@@ -1,12 +1,22 @@
 import { describe, expect, it } from 'vitest';
 import { BADGES, RANKS, STICKERS, TASKS } from '@kto/blitz-core';
 import { DICTS } from '../src/locale';
+import { FONT_CHARS } from '../src/font';
 
 describe('тексты Блиц-клуба', () => {
   for (const [lang, d] of Object.entries(DICTS)) {
     it(`${lang}: крупные строки влезают в экран (≤ 21 знака)`, () => {
       for (const [k, s] of Object.entries(d.big)) expect([...s].length, `${k}: ${s}`).toBeLessThanOrEqual(21);
       for (const s of Object.values(d.kind)) expect([...s].length).toBeLessThanOrEqual(21);
+    });
+    it(`${lang}: ролик дня — строки влезают в кадр 360 точек и есть в шрифте`, () => {
+      const sh = d.short;
+      // ×3 — заголовок-крючок (14 знаков × 24 = 336), ×2 — остальное крупное, ×1 — подписи
+      for (const s of [sh.bigHook1, sh.bigHook2, sh.bigTime, sh.bigMate]) expect([...s].length, s).toBeLessThanOrEqual(14);
+      for (const s of [sh.bigComment, sh.bigFind]) expect([...s].length, s).toBeLessThanOrEqual(21);
+      for (const s of [sh.sub, sh.every, sh.day(9999), sh.answer]) expect([...s].length, s).toBeLessThanOrEqual(42);
+      const all = [sh.bigHook1, sh.bigHook2, sh.bigTime, sh.bigComment, sh.bigMate, sh.bigFind, sh.answer, sh.sub, sh.every, sh.day(12), ...Object.values(sh.pieces)].join('');
+      for (const ch of all) expect(FONT_CHARS.includes(ch) || ch === ' ', `нет в шрифте: ${ch}`).toBe(true);
     });
     it(`${lang}: есть подписи всех стикеров, статусов, заданий и разрядов`, () => {
       for (const s of STICKERS) {

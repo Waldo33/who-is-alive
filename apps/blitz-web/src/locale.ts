@@ -217,6 +217,32 @@ const ru = {
   inviteText: (code: string) => `Садись за мой стол в Блиц-клубе! Код ${code}`,
   challengeText: (s: string) => `Мой вызов в Блиц-клубе: 5 задач за ${s} с. Сможешь быстрее?`,
   s: 'с',
+  /**
+   * Ролик дня для Shorts и TikTok (src/short.ts, scripts/short.mjs). Строки `big*` — крупно (×3 и ×2), ≤ 21 знака.
+   * Публикация (название, описание, комментарий) — текст для владельца, на холст не идёт.
+   */
+  short: {
+    bigHook1: 'НАЙДЁШЬ МАТ',
+    bigHook2: 'ЗА 3 СЕКУНДЫ?',
+    bigTime: 'ВРЕМЯ!',
+    bigComment: 'ПИШИ ХОД В КОММЕНТЫ',
+    bigMate: 'МАТ!',
+    bigFind: 'ИЩИ В TELEGRAM',
+    answer: 'Ответ',
+    sub: 'Задачи наперегонки с друзьями',
+    every: 'Новая задача каждый день',
+    day: (n: number) => `Задача дня №${n}`,
+    /** Фигуры в записи хода: король, ферзь, ладья, слон, конь. */
+    pieces: { K: 'Кр', Q: 'Ф', R: 'Л', B: 'С', N: 'К' } as Record<string, string>,
+    title: (n: number, side: 'w' | 'b') => `Мат в 1 ход за 3 секунды? ${side === 'w' ? 'Белые' : 'Чёрные'} начинают ♟ Задача дня №${n}`,
+    desc: (side: 'w' | 'b', link: string) =>
+      `${side === 'w' ? 'Белые' : 'Чёрные'} ставят мат в 1 ход. Успел за 3 секунды? Пиши ход в комментарии!\n\n` +
+      `Каждый день новая задача. Решать наперегонки с друзьями — Блиц-клуб в Telegram: ${link}\n\n` +
+      '#шахматы #шахматныезадачи #мат #chess #chesspuzzle #shorts',
+    comment: (link: string) => `Успел за 3 секунды? Пиши, какой ход нашёл 👇\nНаперегонки с друзьями — Блиц-клуб в Telegram: ${link}`,
+    tiktok: (side: 'w' | 'b') =>
+      `${side === 'w' ? 'Белые' : 'Чёрные'} ставят мат в 1 ход. Успеешь за 3 секунды? ♟⚡ Наперегонки с друзьями — @blitzclubchess_bot в Telegram #шахматы #шахматныезадачи #chess #игрывтелеграм`,
+  },
 };
 
 export type Dict = typeof ru;
@@ -425,6 +451,27 @@ const en: Dict = {
   inviteText: (code) => `Join my table in Blitz Club! Code ${code}`,
   challengeText: (s) => `My Blitz Club challenge: 5 puzzles in ${s} s. Can you beat it?`,
   s: 's',
+  short: {
+    bigHook1: 'CAN YOU FIND',
+    bigHook2: 'MATE IN 3 SEC?',
+    bigTime: 'TIME!',
+    bigComment: 'COMMENT YOUR MOVE',
+    bigMate: 'MATE!',
+    bigFind: 'FIND ON TELEGRAM',
+    answer: 'Answer',
+    sub: 'Chess puzzles, race your friends',
+    every: 'A new puzzle every day',
+    day: (n) => `Puzzle of the day #${n}`,
+    pieces: { K: 'K', Q: 'Q', R: 'R', B: 'B', N: 'N' },
+    title: (n, side) => `Mate in 1 in 3 seconds? ${side === 'w' ? 'White' : 'Black'} to move ♟ Puzzle #${n}`,
+    desc: (side, link) =>
+      `${side === 'w' ? 'White' : 'Black'} mates in 1. Did you find it in 3 seconds? Comment your move!\n\n` +
+      `A new puzzle every day. Race your friends: Blitz Club on Telegram ${link}\n\n` +
+      '#chess #chesspuzzle #checkmate #chesstok #shorts',
+    comment: (link) => `Found it in 3 seconds? Comment your move 👇\nRace your friends: Blitz Club on Telegram ${link}`,
+    tiktok: (side) =>
+      `${side === 'w' ? 'White' : 'Black'} mates in 1. Can you find it in 3 seconds? ♟⚡ Race your friends: @blitzclubchess_bot on Telegram #chess #chesspuzzle #checkmate #chesstok`,
+  },
 };
 
 function plural(n: number, one: string, few: string, many: string): string {
