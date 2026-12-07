@@ -2,7 +2,8 @@
 
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
-import { ANIMATED_BADGES, BADGE_IDS, DICTS, fmt } from '@kto/game-core';
+import type { KeyboardEvent } from 'react';
+import { ANIMATED_BADGES, BADGE_IDS, DICTS, SKINS, earnOnly, fmt } from '@kto/game-core';
 import type { BadgeId, Lang } from '@kto/game-core';
 import { track } from '@/lib/analytics';
 import { detectLang } from '@/lib/lang';
@@ -122,6 +123,13 @@ export default function BadgesClient() {
     return t.how[b.id];
   };
 
+  // значок набора из гардероба (не награда «Премьеры») — нажатие ведёт в гардероб сразу на этот набор
+  const forSale = (id: BadgeId) => (SKINS as readonly string[]).includes(id) && !earnOnly(id);
+  const toShop = (id: BadgeId) => {
+    track('badges_shop', { id });
+    router.push(`/wardrobe?item=${encodeURIComponent(id)}`);
+  };
+
   const open = () => {
     const link = tgLink('badges');
     if (link) location.href = link;
@@ -150,15 +158,27 @@ export default function BadgesClient() {
           .filter((b) => (b.id !== 'premiere' && b.id !== 'snowman') || b.have || prOn)
           .map((b) => {
           const ic = icons[b.id];
+          const shop = forSale(b.id);
           return (
-            <li key={b.id} className={b.have ? 'have' : ''}>
+            <li
+              key={b.id}
+              className={`${b.have ? 'have' : ''}${shop ? ' shop' : ''}`}
+              {...(shop ? { role: 'button', tabIndex: 0, onClick: () => toShop(b.id), onKeyDown: (e: KeyboardEvent) => e.key === 'Enter' && toShop(b.id) } : {})}
+            >
               <span className="badges-icon">{ic && <BadgeImg ic={ic} play={b.have} />}</span>
               <span className="badges-text">
                 <b>{t.names[b.id]}</b>
-                <span>{sub(b)}</span>
+                <span>{shop && !b.have ? `${sub(b)} ›` : sub(b)}</span>
               </span>
               {b.have && inTg && !noPremium && (
-                <button className="btn small" onClick={() => void put(b)} aria-disabled={busy}>
+                <button
+                  className="btn small"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void put(b);
+                  }}
+                  aria-disabled={busy}
+                >
                   {t.set}
                 </button>
               )}
