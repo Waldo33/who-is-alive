@@ -5,7 +5,7 @@
  * Музыка — шаговый секвенсор: в меню — клубный лаунж (джазовые септаккорды, мягкий бас),
  * в партии — напряжённый пульс, к концу раунда быстрее.
  */
-export type Sfx = 'tap' | 'move' | 'capture' | 'wrong' | 'freeze' | 'roundWin' | 'roundLose' | 'bolt' | 'tick' | 'special' | 'matchWin' | 'matchLose' | 'reply' | 'sticker' | 'mate' | 'deal' | 'rival' | 'heart' | 'whoosh' | 'join' | 'fog';
+export type Sfx = 'tap' | 'move' | 'capture' | 'wrong' | 'freeze' | 'roundWin' | 'roundLose' | 'bolt' | 'tick' | 'special' | 'matchWin' | 'matchLose' | 'reply' | 'sticker' | 'mate' | 'deal' | 'rival' | 'heart' | 'whoosh' | 'join' | 'fog' | 'check';
 
 const KEY = 'blitz:sound';
 const MUSIC_KEY = 'blitz:music';
@@ -318,6 +318,10 @@ export class Audio {
         this.tone(230, t, 0.06, 'triangle', 0.25, o, 0.6);
         this.hiss(t, 0.03, 0.2, 2600, o);
         [79, 84].forEach((n, k) => this.tone(NOTE(n), t + 0.08 + k * 0.07, 0.15, 'sine', 0.07, o));
+        break;
+      case 'check':
+        // шах: короткий тревожный «дзынь-дзынь»
+        [88, 88].forEach((n, k) => this.tone(NOTE(n), t + k * 0.09, 0.07, 'square', 0.06, o));
         break;
       case 'fog':
         this.hiss(t, 0.7, 0.12, 900, o);
