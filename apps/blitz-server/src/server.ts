@@ -27,8 +27,13 @@ import type { Store } from './store';
  */
 export const VERSION = process.env.BLITZ_VERSION ?? 'dev';
 export const MAX_PLAYERS = Number(process.env.BLITZ_MAX_PLAYERS) || 200;
-/** Соединений с одного адреса. */
-const PER_IP = 8;
+/**
+ * Соединений с одного адреса. За одним адресом бывают тысячи людей (мобильные операторы, VPN, вайфай кафе) —
+ * это грубая страховка от ботов, как у Массовки (CONNS_PER_IP = 200, docs/infra-plan.md › этап 4). Войти без
+ * подписи Telegram всё равно нельзя, а общий потолок — BLITZ_MAX_PLAYERS. Было 8: при всплеске девятый игрок
+ * одного оператора получил бы отказ (docs/blitz.md › Взлёт).
+ */
+export const PER_IP = 200;
 /** Сообщений в секунду: больше — выбрасываем, втрое больше — закрываем. */
 const MSG_PER_SEC = 20;
 /** Готовых карточек shareMessage — не больше 10 в минуту на игрока (каждая — запрос к Telegram). */

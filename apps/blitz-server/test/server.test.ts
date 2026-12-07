@@ -4,7 +4,7 @@ import { request } from 'node:http';
 import WebSocket from 'ws';
 import type { ServerMsg } from '@kto/blitz-core';
 import { signInitData } from '../src/auth';
-import { makeServer } from '../src/server';
+import { makeServer, PER_IP } from '../src/server';
 import type { BlitzServer } from '../src/server';
 import { Store } from '../src/store';
 import { bank } from './helpers';
@@ -375,10 +375,15 @@ describe('сервер Блиц-клуба', () => {
     c.ws.close();
   });
 
-  it('с одного адреса — не больше 8 соединений', async () => {
+  it('с одного адреса — до PER_IP соединений (за оператором — многие), сверх — отказ', async () => {
     const { port } = await up();
-    const cs = await Promise.all(Array.from({ length: 8 }, () => client(port, { 'X-Forwarded-For': '9.9.9.9' })));
+    // 30 человек одного мобильного оператора — все входят (при лимите 8 девятый получал отказ)
+    const many = await Promise.all(Array.from({ length: 30 }, () => client(port, { 'X-Forwarded-For': '9.9.9.9' })));
+    expect(many.every((c) => c.ws.readyState === WebSocket.OPEN)).toBe(true);
+    const rest = await Promise.all(Array.from({ length: PER_IP - 30 }, () => client(port, { 'X-Forwarded-For': '9.9.9.9' })));
     await expect(client(port, { 'X-Forwarded-For': '9.9.9.9' })).rejects.toThrow();
-    for (const c of cs) c.ws.close();
+    // другой адрес — свои соединения
+    const other = await client(port, { 'X-Forwarded-For': '8.8.8.8' });
+    for (const c of [...many, ...rest, other]) c.ws.close();
   });
 });
