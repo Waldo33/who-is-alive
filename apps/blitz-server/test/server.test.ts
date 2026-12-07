@@ -333,8 +333,8 @@ describe('сервер Блиц-клуба', () => {
     expect(m).toMatch(/^blitz_players_registered 1$/m);
     expect(m).toMatch(/^blitz_players_new_24h 1$/m);
     expect(m).toMatch(/^blitz_errors_total\{source="server"\} 0$/m);
-    // имён и id игроков в метриках нет
-    expect(m).not.toMatch(/42|Аня/);
+    // имён и id игроков в метриках нет (id — отдельным числом: «42» внутри байтов памяти — не утечка)
+    expect(m).not.toMatch(/\b42\b|Аня/);
     c.ws.close();
   });
 
