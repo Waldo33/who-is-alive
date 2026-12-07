@@ -1,7 +1,8 @@
 import { PAL, PLAYER_COLORS } from '@kto/assets';
 import { RANKS, REACTIONS, THEMES, rankProgress } from '@kto/blitz-core';
 import type { ClientMsgT, MatchPlayerView, MyResult, Profile, PuzzleView, RoomSettings, RoundKind, SeatView, ServerMsg, Theme } from '@kto/blitz-core';
-import { BOLT, BOLT_PAL, CLOCK, CLOCK_PAL, FLAME, FLAME_PAL, PENCIL, PENCIL_PAL, SQ, drawMask, pieceSprite, rankIcon } from './art';
+import { BOLT, BOLT_PAL, CLOCK, CLOCK_PAL, FLAME, FLAME_PAL, PENCIL, PENCIL_PAL, SQ, bigPiece, boardSprite, drawMask, pieceSprite, rankIcon } from './art';
+import { BOARD_THEMES, boardTheme, setBoardTheme } from './boards';
 import { editNick } from './nick';
 import { CONFETTI, fx } from './fx';
 import type { Side } from './art';
@@ -15,6 +16,7 @@ import type { Dict, Lang } from './locale';
 import { apiUrl } from './net';
 import type { Net } from './net';
 import { cardJpeg, drawResultCard } from './card';
+import { BH, BW } from './pieces';
 import type { PieceType } from './pieces';
 import { STICKER, drawBadge, drawSticker } from './stickers';
 import { backButton, canShareCard, inTelegram, guardClose, haptic, openLink, setStatus, share, shareCard, startParam } from './tg';
@@ -36,7 +38,7 @@ const BX = (W - BOARD_PX) / 2;
  * статусы. Каждый кадр экран рисуется заново (canvas 360×H), кнопки объявляются заново (ui.ts).
  * Всё решает сервер: телефон только показывает и шлёт ходы.
  */
-type Screen = 'boot' | 'outside' | 'menu' | 'lobby' | 'match' | 'result' | 'run' | 'runDone' | 'stickers' | 'badges' | 'board';
+type Screen = 'boot' | 'outside' | 'menu' | 'lobby' | 'match' | 'result' | 'run' | 'runDone' | 'stickers' | 'badges' | 'board' | 'settings';
 
 interface Banner {
   title: string;
@@ -698,6 +700,9 @@ export class App {
       case 'board':
         this.drawBoard();
         break;
+      case 'settings':
+        this.drawSettings();
+        break;
     }
     fx.draw(gx, now);
     gx.g.restore();
@@ -726,11 +731,109 @@ export class App {
     } else audio().tension = 0;
   }
 
-  /** Фон: тёмное сукно клубного стола с редким узором клеток. */
+  /**
+   * Фон: сукно стола с редким узором клеток в цветах темы доски, над ним — «воздух» темы:
+   * снег, звёзды, светлячки, пар. Частицы считаются из номера и времени — без состояния.
+   */
   private backdrop(now: number): void {
     const gx = this.gx;
-    for (let y = 0; y < gx.h; y += 16) for (let x = (y / 16) % 2 ? 16 : 0; x < W; x += 32) gx.box(x, y, 16, 16, PAL.night);
-    void now;
+    const th = boardTheme();
+    gx.box(0, 0, W, gx.h, th.bg);
+    if (th.bgCell !== th.bg) for (let y = 0; y < gx.h; y += 16) for (let x = (y / 16) % 2 ? 16 : 0; x < W; x += 32) gx.box(x, y, 16, 16, th.bgCell);
+    const h = gx.h;
+    switch (th.air) {
+      case 'snow':
+        for (let i = 0; i < 46; i++) {
+          const sp = 14 + (i % 4) * 7;
+          const y = ((i * 97 + (now / 1000) * sp) % (h + 10)) - 5;
+          const x = (i * 53 + Math.round(Math.sin(now / 1400 + i) * 6) + W) % W;
+          gx.box(x, y, i % 5 === 0 ? 2 : 1, i % 5 === 0 ? 2 : 1, i % 3 ? PAL.white : PAL.mist);
+        }
+        break;
+      case 'stars':
+        for (let i = 0; i < 60; i++) {
+          const x = (i * 131) % W;
+          const y = (i * 71 + ((i * i) % 37)) % h;
+          const tw = (Math.floor(now / 400) + i * 7) % 11 === 0;
+          gx.box(x, y, 1, 1, tw ? PAL.yellow : i % 4 ? PAL.steel : PAL.mist);
+          if (i % 13 === 0 && !tw) gx.box(x - 1, y, 3, 1, PAL.slate);
+        }
+        break;
+      case 'fireflies':
+        for (let i = 0; i < 22; i++) {
+          const x = Math.round((i * 89 + Math.sin(now / 2100 + i * 1.7) * 18 + W) % W);
+          const y = Math.round((i * 151 + Math.cos(now / 2600 + i) * 14 + h) % h);
+          const on = (Math.floor(now / 300) + i * 5) % 9 < 6;
+          if (!on) continue;
+          gx.box(x, y, 2, 2, PAL.yellow);
+          gx.box(x, y, 1, 1, PAL.white);
+        }
+        break;
+      case 'bubbles':
+        for (let i = 0; i < 18; i++) {
+          const sp = 10 + (i % 3) * 6;
+          const y = h + 6 - ((i * 113 + (now / 1000) * sp) % (h + 12));
+          const x = Math.round((i * 67 + Math.sin(now / 900 + i) * 3 + W) % W);
+          gx.frame(x, y, 4, 4, PAL.clay);
+        }
+        break;
+      case 'none':
+        break;
+    }
+  }
+
+  /** Настройки: тема доски (девять залов плитками — уголок настоящей доски с фигурами), звук, музыка. */
+  private drawSettings(): void {
+    const gx = this.gx;
+    const g = gx.g;
+    this.backBtn();
+    const top = Math.max(0, Math.floor((gx.h - 520) / 2));
+    this.header(this.t.settings);
+    let y = 44 + top;
+    text(g, this.t.boardTheme, 14, y, { color: PAL.amber });
+    text(g, this.t.boardHint, W - 14, y, { color: PAL.mist, align: 'right' });
+    y += 14;
+    const cur = boardTheme().id;
+    const TW = 104;
+    const TH = 114;
+    BOARD_THEMES.forEach((th, i) => {
+      const x = 14 + (i % 3) * (TW + 10);
+      const ty = y + Math.floor(i / 3) * (TH + 6);
+      const on = th.id === cur;
+      gx.panel(x, ty, TW, TH, th.bg, on ? PAL.amber : PAL.dusk);
+      // уголок доски 2×2 клетки в рамке темы
+      const bx = x + Math.floor((TW - 2 * SQ) / 2);
+      const by = ty + 7;
+      gx.box(bx - 3, by - 3, 2 * SQ + 6, 2 * SQ + 6, th.frame);
+      gx.frame(bx - 3, by - 3, 2 * SQ + 6, 2 * SQ + 6, th.frameEdge);
+      gx.frame(bx - 1, by - 1, 2 * SQ + 2, 2 * SQ + 2, th.thread);
+      g.drawImage(boardSprite(th), 0, 0, 2 * SQ, 2 * SQ, bx, by, 2 * SQ, 2 * SQ);
+      const put = (t: PieceType, side: Side, c: number, r: number) =>
+        g.drawImage(bigPiece(t, side, 1, th), bx + c * SQ + Math.floor((SQ - BW) / 2), by + r * SQ + SQ - BH - 1);
+      put('q', 'b', 0, 0);
+      put('n', 'w', 0, 1);
+      put('k', 'w', 1, 1);
+      text(g, this.t.boards[th.id], x + TW / 2, ty + TH - 15, { color: on ? PAL.yellow : PAL.white, align: 'center' });
+      if (on) gx.frame(x + 2, ty + 2, TW - 4, TH - 4, PAL.amber);
+      this.ui.add({
+        id: `board_${th.id}`,
+        x,
+        y: ty,
+        w: TW,
+        h: TH,
+        on: () => {
+          if (th.id === boardTheme().id) return;
+          setBoardTheme(th.id);
+          audio().play('move');
+          haptic('light');
+        },
+      });
+    });
+    y += 3 * (TH + 6) + 4;
+    const a = audio();
+    const half = Math.floor((W - 28 - 8) / 2);
+    this.ui.button(gx, 'sound', 14, y, half, 30, `${this.t.sound}: ${a.enabled ? this.t.on : this.t.off}`, () => a.setSound(!a.enabled), a.enabled ? 'chipOn' : 'chip', 1);
+    this.ui.button(gx, 'music', 14 + half + 8, y, half, 30, `${this.t.music}: ${a.musicOn ? this.t.on : this.t.off}`, () => a.setMusic(!a.musicOn), a.musicOn ? 'chipOn' : 'chip', 1);
   }
 
   private header(title: string): void {
@@ -869,11 +972,7 @@ export class App {
     const third = Math.floor((W - 40) / 3);
     this.ui.button(gx, 'stickers', 20, by, third - 4, 30, this.t.stickers, () => this.go('stickers'), 'ghost', 1);
     this.ui.button(gx, 'badges', 20 + third, by, third - 4, 30, this.t.badges, () => this.go('badges'), 'ghost', 1);
-    const a = audio();
-    this.ui.button(gx, 'sound', 20 + third * 2, by, third - 4, 30, `${this.t.sound}: ${a.enabled ? this.t.on : this.t.off}`, () => {
-      a.setSound(!a.enabled);
-      a.setMusic(a.enabled);
-    }, 'ghost', 1);
+    this.ui.button(gx, 'settings', 20 + third * 2, by, third - 4, 30, this.t.settings, () => this.go('settings'), 'ghost', 1);
     if (this.taskCard) this.drawTaskCard(this.taskCard);
     void now;
   }
