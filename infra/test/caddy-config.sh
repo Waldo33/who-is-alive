@@ -44,6 +44,13 @@ for mode in legacy colors web eu relay; do
   grep -q "^import $t/caddy/sites/\*.caddy$" "$t/caddy/Caddyfile" || { echo "$mode: нет import sites"; exit 1; }
   rm -f "$t/caddy/sites/"*.caddy
   [ "$mode" = web ] && HRY_HOST=dunesty.benobody.app HRY_ROOT="$t/hry" HRY_ACTIVE=127.0.0.1:8191 HRY_OTHER=127.0.0.1:8192 bash "$here/infra/hryuna/caddy-site.sh" > "$t/caddy/sites/hryuna.caddy"
+  if [ "$mode" = web ]; then
+    BLITZ_HOST=blitz.benobody.app BLITZ_ROOT="$t/blitz" BLITZ_ACTIVE=127.0.0.1:8291 BLITZ_OTHER=127.0.0.1:8292 bash "$here/infra/blitz/caddy-site.sh" > "$t/caddy/sites/blitz.caddy"
+    # вход туннеля Блиц-клуба (:8279) — только чтение метрик, состояния бота и списка ошибок, остальное 404
+    blk=$(sed -n '/^http:\/\/:8279 {/,/^}/p' "$t/caddy/sites/blitz.caddy")
+    { echo "$blk" | grep -q 'bind 127.0.0.1' && echo "$blk" | grep -q 'method GET' && echo "$blk" | grep -q 'path /metrics /tg/status /internal/errors$' && echo "$blk" | grep -q 'respond 404'; } \
+      || { echo "вход :8279 Блиц-клуба пускает лишнее"; exit 1; }
+  fi
   [ -x "$CADDY_BIN" ] && "$CADDY_BIN" validate --config "$t/caddy/Caddyfile" --adapter caddyfile >/dev/null 2>&1 \
     || { [ -x "$CADDY_BIN" ] && { echo "$mode: конфиг с папкой sites не прошёл проверку"; "$CADDY_BIN" validate --config "$t/caddy/Caddyfile" --adapter caddyfile; exit 1; }; true; }
   [ -x "$CADDY_BIN" ] && echo "$mode: конфиг прошёл caddy validate" || echo "$mode: конфиг собран"

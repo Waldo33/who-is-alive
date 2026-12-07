@@ -190,7 +190,7 @@
           ansible.builtin.copy:
             src: "{{ playbook_dir }}/../grafana/{{ item }}"
             dest: "/opt/massovka/grafana-dashboards/{{ item }}"
-          loop: [product.json, tech.json, errors.json]
+          loop: [product.json, tech.json, errors.json, blitz.json]
 
         - name: Служба Grafana
           ansible.builtin.copy:

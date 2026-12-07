@@ -155,8 +155,41 @@ errors=[
 for p in errors:
     if p["type"]=="table": p["options"]["cellHeight"]="sm"
 errors[6]["fieldConfig"]["defaults"]["custom"]={"cellOptions":{"type":"auto","wrapText":True}}
+pid[0]=0
+# «Блиц-клуб» (docs/blitz.md › Наблюдение): метрики сервера apps/blitz-server (/metrics через туннель :28279),
+# журнал служб blitz@blue|green — в VictoriaLogs. Счётчики *_total живут с запуска процесса — графики через increase
+BU='_SYSTEMD_UNIT:~"blitz@"'
+blitz=[
+ stat_vm("Игроков онлайн",'max(blitz_players_online)',grid(0,0,4,4)),
+ stat_vm("Идут партии",'max(blitz_rooms_playing)',grid(4,0,4,4)),
+ stat_vm("Играли сегодня",'max(blitz_players_active_today)',grid(8,0,4,4)),
+ stat_vm("Новых за сутки",'max(blitz_players_new_24h)',grid(12,0,4,4)),
+ stat_vm("Прошли Задачник сегодня",'max(blitz_daily_today)',grid(16,0,4,4)),
+ stat_vm("Всего игроков",'max(blitz_players_registered)',grid(20,0,4,4)),
+ ts_vm("Онлайн и столы",[('max(blitz_players_online)','игроки'),('max(blitz_rooms)','столы'),('max(blitz_rooms_playing)','партии'),('max(blitz_runs_active)','Задачник и вызовы'),('max(blitz_players_limit)','потолок игроков')],grid(0,4,12,8)),
+ ts_vm("Партии за час",[('sum(increase(blitz_matches_total{with="people"}[1h]))','с друзьями'),('sum(increase(blitz_matches_total{with="ai"}[1h]))','против ИИ'),('sum(increase(blitz_daily_runs_total[1h]))','Задачник'),('sum(increase(blitz_challenges_total{kind="new"}[1h]))','вызовы'),('sum(increase(blitz_challenges_total{kind="reply"}[1h]))','ответы на вызов')],grid(12,4,12,8),
+       desc="Считает активный экземпляр; партии, которые доигрывал уходящий при выкладке, сюда не попадают"),
+ ts_vm("Игроки: за день, за неделю, серия",[('max(blitz_players_active_today)','играли сегодня'),('max(blitz_players_active_7d)','за 7 дней'),('max(blitz_players_streak3)','серия 3+ дней'),('max(blitz_players_new_24h)','новых за сутки'),('max(blitz_bot_chats)','бот может написать')],grid(0,12,12,8),
+       desc="По учёту игроков: «играли» — засчитанный день серии (партия или Задачник)"),
+ ts_vm("Входы за час",[('sum(increase(blitz_logins_total[1h]))','входы'),('sum(increase(blitz_ws_rejected_total[1h]))','отказы (лимит)')],grid(12,12,12,8)),
+ ts_vm("Бот за час",[('sum(increase(blitz_bot_updates_total[1h]))','сообщения боту'),('sum(increase(blitz_bot_api_errors_total[1h]))','ошибки Telegram'),('sum(increase(blitz_bot_reminders_total[1h]))','напоминания о серии'),('sum(increase(blitz_bot_packs_total[1h]))','стикерпаки')],grid(0,20,12,8)),
+ ts_vm("Ошибки за 10 минут (тревога: телефоны > 20)",[('sum by (source) (increase(blitz_errors_total[10m]))','{{source}}')],grid(12,20,12,8),
+       desc="server — сервер, bot — бот, crash — процесс упал и поднялся, web — JS на телефонах. Новые группы сервера и бота сторож пишет в чат тревог"),
+ ts_vm("Шаг столов, max (тревога — 50 мс все 5 минут)",[('max(blitz_step_ms_max)','мс')],grid(0,28,8,8),unit="ms"),
+ ts_vm("Память сервера (лимит 256 МБ)",[('max(blitz_memory_rss_bytes)','RSS'),('max(blitz_memory_heap_bytes)','heap')],grid(8,28,8,8),unit="bytes"),
+ ts_vm("Метрики собираются (1 — да)",[('max(up{job="blitz"})','up'),('max by (version, color) (blitz_info)','{{color}} {{version}}')],grid(16,28,8,8),
+       desc="Пропало — упал сервер, вход :8279 в Европе или туннель :28279 из Нидерландов"),
+ {"id":nid(),"type":"logs","title":"Ошибки JS на телефонах (последние)","gridPos":grid(0,36,24,9),"datasource":VL,
+  "description":"error — текст, at — место в app-<хеш>.js, fp — группа, build — версия скрипта",
+  "targets":[{"datasource":VL,"refId":"A","expr":BU+' _msg:client_error',"queryType":"instant"}],
+  "options":{"showTime":True,"wrapLogMessage":True,"sortOrder":"Descending","enableLogDetails":True}},
+ {"id":nid(),"type":"logs","title":"Журнал сервера Блиц-клуба","gridPos":grid(0,45,24,12),"datasource":VL,
+  "targets":[{"datasource":VL,"refId":"A","expr":BU+' -_msg:client_error',"queryType":"instant"}],
+  "options":{"showTime":True,"wrapLogMessage":True,"sortOrder":"Descending","enableLogDetails":True}},
+]
+open('infra/grafana/blitz.json','w').write(json.dumps(dash("blitz","Блиц-клуб",blitz,frm="now-24h",extra={"refresh":"1m","tags":["blitz"]}),ensure_ascii=False,indent=1))
 open('infra/grafana/errors.json','w').write(json.dumps(dash("massovka-errors","Массовка — ошибки",errors,frm="now-7d",
   extra={"templating":{"list":[{"type":"textbox","name":"fp","label":"Ошибка (fp)","query":"","current":{"text":"","value":""}}]}}),ensure_ascii=False,indent=1))
 open('infra/grafana/product.json','w').write(json.dumps(dash("massovka-product","Массовка — игроки и матчи",product),ensure_ascii=False,indent=1))
 open('infra/grafana/tech.json','w').write(json.dumps(dash("massovka-servers","Массовка — серверы",tech,frm="now-24h",extra={"refresh":"1m"}),ensure_ascii=False,indent=1))
-print('ok', len(product), len(tech), len(errors))
+print('ok', len(product), len(tech), len(errors), len(blitz))
