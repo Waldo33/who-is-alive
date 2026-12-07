@@ -1131,22 +1131,27 @@ export class App {
     const gx = this.gx;
     const g = gx.g;
     this.backBtn();
+    const top = Math.max(0, Math.floor((gx.h - 560) / 2));
     this.header(this.t.badges);
-    text(g, this.t.badgesHint, W / 2, 42, { color: PAL.slate, align: 'center' });
+    text(g, this.t.badgesHint, W / 2, 42, { color: PAL.mist, align: 'center' });
     const open = new Set(this.me?.badges ?? []);
     const ids = Object.keys(this.t.badge);
+    const rh = Math.min(54, Math.floor((gx.h - 90 - top) / ids.length) - 4);
     ids.forEach((id, i) => {
-      const y = 58 + i * 50;
+      const y = 58 + top / 2 + i * (rh + 4);
       const on = open.has(id);
-      gx.panel(16, y, W - 32, 46, on ? PAL.night : PAL.ink, on ? PAL.amber : PAL.dusk);
-      g.drawImage(this.badge(id), 0, 0, 50, 50, 20, y + 4, 38, 38);
-      text(g, this.t.badge[id], 66, y + 10, { color: on ? PAL.white : PAL.steel });
-      text(g, on ? '' : this.t.locked, 66, y + 24, { color: PAL.steel });
       const eid = this.emoji[id];
-      if (on && eid)
-        this.ui.button(gx, `b${id}`, W - 100, y + 12, 76, 22, this.t.setStatus, () => {
-          void setStatus(eid).then((ok) => this.say(ok ? this.t.statusSet : this.t.needPremium));
-        }, 'chipOn', 1);
+      gx.panel(12, y, W - 24, rh, on ? PAL.night : PAL.ink, on ? PAL.amber : PAL.dusk);
+      g.drawImage(this.badge(id), 0, 0, 50, 50, 18, y + Math.floor((rh - 40) / 2), 40, 40);
+      text(g, this.t.badge[id], 66, y + 8, { color: on ? PAL.white : PAL.slate });
+      if (!on) text(g, this.t.locked, 66, y + rh - 16, { color: PAL.steel });
+      else if (!eid) text(g, this.t.badgeSoon, 66, y + rh - 16, { color: PAL.slate });
+      // открыт и набор значков готов — кнопка «Поставить» (и вся строка нажимается)
+      if (on && eid) {
+        const set = () => void setStatus(eid).then((ok) => this.say(ok ? this.t.statusSet : this.t.needPremium, 3500));
+        this.ui.add({ id: `row${id}`, x: 12, y, w: W - 24, h: rh, on: set });
+        this.ui.button(gx, `b${id}`, W - 118, y + Math.floor((rh - 28) / 2), 98, 28, this.t.setStatus, set, 'main', 1);
+      }
     });
   }
 }

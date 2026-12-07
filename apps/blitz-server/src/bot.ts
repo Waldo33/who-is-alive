@@ -169,6 +169,8 @@ export class BlitzBot implements BotLike {
     await this.api('sendMessage', { chat_id: chat, text, parse_mode: 'HTML', link_preview_options: { is_disabled: true }, reply_markup: rows.length ? { inline_keyboard: rows } : undefined });
   }
 
+  private emojiBusy = false;
+
   async onUpdate(raw: unknown): Promise<void> {
     try {
       const u = raw as TgUpdate;
@@ -191,6 +193,13 @@ export class BlitzBot implements BotLike {
         if (rec && !rec.chat) {
           rec.chat = true;
           this.o.store.save();
+        }
+        // набора значков ещё нет (не было владельца) — собрать, как только кто-то начал чат с ботом
+        if (!Object.keys(this.emoji).length && !this.emojiBusy) {
+          this.emojiBusy = true;
+          void this.setupEmoji()
+            .catch((e) => this.log(`бот: статусы не собраны: ${String((e as Error).message ?? e).slice(0, 200)}`))
+            .finally(() => (this.emojiBusy = false));
         }
       }
       const arg = rest.join(' ');
@@ -413,6 +422,17 @@ export class BlitzBot implements BotLike {
     return added;
   }
 
+  /**
+   * Владелец набора значков: BLITZ_BADGES_OWNER, а без него — самый первый игрок, который написал боту
+   * (у нового бота это его создатель). Telegram собирает набор только от имени человека, начавшего чат с ботом.
+   */
+  badgesOwner(): string | undefined {
+    if (this.o.owner) return this.o.owner;
+    let best: { id: string; created: number } | undefined;
+    for (const rec of Object.values(this.o.store.st.players)) if (rec.chat && /^\d{3,15}$/.test(rec.id) && (!best || rec.created < best.created)) best = rec;
+    return best?.id;
+  }
+
   /** Набор эмодзи для статусов: есть — прочитать id, нет — собрать из badges/<id>.png (нужен владелец). */
   async setupEmoji(): Promise<void> {
     const name = `blitz_badges_by_${this.username}`;
@@ -429,11 +449,12 @@ export class BlitzBot implements BotLike {
     } catch {
       /* набора ещё нет */
     }
-    if (!this.o.owner || !this.o.art) return;
+    const owner = this.badgesOwner();
+    if (!owner || !this.o.art) return;
     const form = new FormData();
     const list = BADGES.filter((b) => this.file(b.id, 'badges'));
     list.forEach((b, i) => form.append(`b${i}`, this.file(b.id, 'badges')!, `${b.id}.png`));
-    form.append('user_id', this.o.owner);
+    form.append('user_id', owner);
     form.append('name', name);
     form.append('title', `Blitz Club @${this.username}`);
     form.append('sticker_type', 'custom_emoji');

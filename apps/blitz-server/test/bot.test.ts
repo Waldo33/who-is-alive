@@ -210,6 +210,22 @@ describe('бот Блиц-клуба', () => {
     expect(p.packTitle).toBe(set.title);
   });
 
+  it('набор статусов без BLITZ_BADGES_OWNER: владелец — первый игрок, написавший боту', async () => {
+    const tg = fakeTg({ noSet: true });
+    const art = mkdtempSync(join(tmpdir(), 'blitz-art-'));
+    mkdirSync(join(art, 'badges'));
+    for (const b of BADGES) writeFileSync(join(art, 'badges', `${b.id}.png`), Buffer.from([137, 80, 78, 71]));
+    const store = new Store(null);
+    store.touch('555', 'Поздний', 'ru', 2000).chat = true;
+    store.touch('111', 'Первый', 'ru', 1000).chat = true;
+    store.touch('99', 'Без чата', 'ru', 10);
+    const bot = new BlitzBot({ token: TOKEN, site: 'https://blitz.example', store, fetch: tg.f, art, log: () => undefined });
+    expect(bot.badgesOwner()).toBe('111');
+    await bot.setup();
+    const create = tg.calls.find((c) => c.method === 'createNewStickerSet')!.body as FormData;
+    expect(create.get('user_id')).toBe('111');
+  });
+
   it('набор статусов собирается сам, если его нет и задан владелец', async () => {
     const tg = fakeTg({ noSet: true });
     const art = mkdtempSync(join(tmpdir(), 'blitz-art-'));
