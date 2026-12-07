@@ -1,0 +1,221 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import type { AddressInfo } from 'node:net';
+import { request } from 'node:http';
+import WebSocket from 'ws';
+import type { ServerMsg } from '@kto/blitz-core';
+import { signInitData } from '../src/auth';
+import { makeServer } from '../src/server';
+import type { BlitzServer } from '../src/server';
+import { Store } from '../src/store';
+import { bank } from './helpers';
+
+const TOKEN = '123456:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+let srv: BlitzServer | null = null;
+
+async function up(o: { token?: string; devAuth?: boolean } = {}) {
+  const store = new Store(null);
+  srv = makeServer({ bank: bank(), store, token: o.token ?? TOKEN, devAuth: o.devAuth });
+  await new Promise<void>((r) => srv!.http.listen(0, '127.0.0.1', r));
+  const port = (srv.http.address() as AddressInfo).port;
+  return { store, port };
+}
+
+afterEach(async () => {
+  await srv?.close();
+  srv = null;
+});
+
+interface Client {
+  ws: WebSocket;
+  got: ServerMsg[];
+  send(m: unknown): void;
+  wait<T extends ServerMsg['t']>(t: T, ms?: number): Promise<Extract<ServerMsg, { t: T }>>;
+}
+
+function client(port: number, headers: Record<string, string> = {}): Promise<Client> {
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, { headers });
+  const got: ServerMsg[] = [];
+  const waiters: { t: string; res: (m: ServerMsg) => void }[] = [];
+  ws.on('message', (d) => {
+    const m = JSON.parse(String(d)) as ServerMsg;
+    got.push(m);
+    for (const w of waiters.filter((x) => x.t === m.t)) {
+      waiters.splice(waiters.indexOf(w), 1);
+      w.res(m);
+    }
+  });
+  const c: Client = {
+    ws,
+    got,
+    send: (m) => ws.send(JSON.stringify(m)),
+    wait: (t, ms = 8000) =>
+      new Promise((res, rej) => {
+        const had = got.find((m) => m.t === t);
+        if (had) {
+          got.splice(got.indexOf(had), 1);
+          return res(had as never);
+        }
+        const timer = setTimeout(() => rej(new Error(`нет ${t}`)), ms);
+        waiters.push({ t, res: (m) => (clearTimeout(timer), got.splice(got.indexOf(m), 1), res(m as never)) });
+      }),
+  };
+  return new Promise((res, rej) => {
+    ws.on('open', () => res(c));
+    ws.on('error', rej);
+  });
+}
+
+const init = (id: number, name: string) => signInitData({ auth_date: String(Math.floor(Date.now() / 1000)), user: JSON.stringify({ id, first_name: name, language_code: 'ru' }) }, TOKEN);
+
+function http(port: number, method: string, path: string, headers: Record<string, string> = {}, body = ''): Promise<{ code: number; body: string }> {
+  return new Promise((resolve, reject) => {
+    const req = request({ host: '127.0.0.1', port, method, path, headers }, (res) => {
+      let b = '';
+      res.on('data', (c: Buffer) => (b += c.toString()));
+      res.on('end', () => resolve({ code: res.statusCode ?? 0, body: b }));
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
+describe('сервер Блиц-клуба', () => {
+  it('без входа через Telegram ничего не работает; чужая подпись — отказ и закрытие', async () => {
+    const { port } = await up();
+    const c = await client(port);
+    c.send({ t: 'play' });
+    expect((await c.wait('error')).error).toBe('auth');
+    c.send({ t: 'hello', init: init(1, 'Аня').replace(/hash=[0-9a-f]+/, 'hash=' + '0'.repeat(64)) });
+    expect((await c.wait('error')).error).toBe('auth');
+    await new Promise((r) => c.ws.on('close', r));
+  });
+
+  it('вход для разработки не работает, если ключ бота задан', async () => {
+    const { port } = await up({ devAuth: true });
+    const c = await client(port);
+    c.send({ t: 'hello', init: 'dev:1:Аня' });
+    expect((await c.wait('error')).error).toBe('auth');
+  });
+
+  it('вход → профиль; «Играть» — стол против трёх ИИ и доска', async () => {
+    const { port, store } = await up();
+    const c = await client(port);
+    c.send({ t: 'hello', init: init(7, 'Аня') });
+    const me = await c.wait('me');
+    expect(me.p).toMatchObject({ nick: 'Аня', rating: 700, newbie: true });
+    expect(store.player('7')).toBeTruthy();
+    c.send({ t: 'play' });
+    const st = await c.wait('start');
+    expect(st.newbie).toBe(true);
+    expect(st.players.filter((p) => p.ai)).toHaveLength(3);
+    const show = await c.wait('show');
+    expect(show.view.fen).toMatch(/ [wb] /);
+  });
+
+  it('друзья: стол по коду, второй садится, хост начинает', async () => {
+    const { port } = await up();
+    const a = await client(port);
+    const b = await client(port);
+    a.send({ t: 'hello', init: init(1, 'Аня') });
+    b.send({ t: 'hello', init: init(2, 'Боря') });
+    await a.wait('me');
+    await b.wait('me');
+    a.send({ t: 'create' });
+    const lob = await a.wait('lobby');
+    b.send({ t: 'join', code: lob.code });
+    expect((await b.wait('lobby')).seats.map((s) => s.nick)).toEqual(['Аня', 'Боря']);
+    b.send({ t: 'start' });
+    expect((await b.wait('error')).error).toBe('not_host');
+    a.send({ t: 'start' });
+    expect((await b.wait('start')).slot).toBe(1);
+    b.send({ t: 'join', code: 'ZZZZ' });
+    expect((await b.wait('error')).error).toBe('no_room');
+  });
+
+  it('Задачник дня: пять задач, одна попытка в сутки', async () => {
+    const { port, store } = await up();
+    const c = await client(port);
+    c.send({ t: 'hello', init: init(3, 'Вера') });
+    await c.wait('me');
+    c.send({ t: 'daily' });
+    for (let i = 0; i < 5; i++) {
+      const run = await c.wait('run');
+      expect(run.i).toBe(i);
+      const pz = srv!.runs.get('3')!.puzzles[i];
+      for (const mv of pz.moves.filter((_, k) => k % 2 === 1)) c.send({ t: 'move', uci: mv });
+      if (i === 4) break;
+    }
+    const done = await c.wait('runDone');
+    expect(done).toMatchObject({ kind: 'daily', wrongs: 0, place: 1, of: 1 });
+    expect(store.player('3')!.streak.days).toBe(1);
+    c.send({ t: 'daily' });
+    expect((await c.wait('error')).error).toBe('daily_done');
+  });
+
+  it('вызов: свой набор → код; друг проходит те же задачи против призрака', async () => {
+    const { port, store } = await up();
+    const a = await client(port);
+    a.send({ t: 'hello', init: init(1, 'Аня') });
+    await a.wait('me');
+    a.send({ t: 'challenge' });
+    for (let i = 0; i < 5; i++) {
+      await a.wait('run');
+      const pz = srv!.runs.get('1')!.puzzles[i];
+      for (const mv of pz.moves.filter((_, k) => k % 2 === 1)) a.send({ t: 'move', uci: mv });
+    }
+    const mine = await a.wait('runDone');
+    expect(mine.code).toMatch(/^[A-Za-z0-9]{6}$/);
+    a.send({ t: 'challenge', code: mine.code });
+    expect((await a.wait('error')).error).toBe('own_challenge');
+    const b = await client(port);
+    b.send({ t: 'hello', init: init(2, 'Боря') });
+    await b.wait('me');
+    b.send({ t: 'challenge', code: mine.code });
+    const first = await b.wait('run');
+    expect(first.ghost).toHaveLength(5);
+    for (let i = 0; i < 5; i++) {
+      if (i) await b.wait('run');
+      const pz = srv!.runs.get('2')!.puzzles[i];
+      for (const mv of pz.moves.filter((_, k) => k % 2 === 1)) b.send({ t: 'move', uci: mv });
+    }
+    const theirs = await b.wait('runDone');
+    expect(theirs.vs).toMatchObject({ nick: 'Аня' });
+    expect(store.player('2')!.rivals['1']).toBeTruthy();
+    expect(store.player('1')!.rivals['2']).toBeTruthy();
+  });
+
+  it('мусор и чужие поля отвергаются; поток сообщений закрывает соединение', async () => {
+    const { port } = await up();
+    const c = await client(port);
+    c.send({ t: 'hello', init: init(1, 'Аня') });
+    await c.wait('me');
+    c.ws.send('{oops');
+    expect((await c.wait('error')).error).toBe('bad_msg');
+    c.send({ t: 'move', uci: 'e2e4; drop table' });
+    expect((await c.wait('error')).error).toBe('bad_msg');
+    c.send({ t: 'join', code: 'abcd' });
+    expect((await c.wait('error')).error).toBe('bad_msg');
+    const closed = new Promise<number>((r) => c.ws.on('close', (code) => r(code)));
+    for (let i = 0; i < 100; i++) c.send({ t: 'ping', n: i });
+    expect(await closed).toBe(4008);
+  });
+
+  it('внутренние маршруты снаружи (через Caddy) — 404; /health — без личного', async () => {
+    const { port } = await up();
+    expect((await http(port, 'POST', '/internal/reload', { 'X-Forwarded-For': '1.2.3.4' }, '{}')).code).toBe(404);
+    expect((await http(port, 'POST', '/internal/apply', { 'X-Forwarded-For': '1.2.3.4' }, '{}')).code).toBe(404);
+    expect((await http(port, 'POST', '/tg/hook', {}, '{}')).code).toBe(404);
+    const h = await http(port, 'GET', '/health');
+    expect(JSON.parse(h.body)).toMatchObject({ ok: true, bank: 90 });
+    // изнутри машины — работает
+    expect((await http(port, 'POST', '/internal/reload', {}, '{}')).code).toBe(200);
+    expect((await http(port, 'POST', '/internal/drain', {}, JSON.stringify({ to: 'http://evil.example' }))).code).toBe(400);
+  });
+
+  it('с одного адреса — не больше 8 соединений', async () => {
+    const { port } = await up();
+    const cs = await Promise.all(Array.from({ length: 8 }, () => client(port, { 'X-Forwarded-For': '9.9.9.9' })));
+    await expect(client(port, { 'X-Forwarded-For': '9.9.9.9' })).rejects.toThrow();
+    for (const c of cs) c.ws.close();
+  });
+});
