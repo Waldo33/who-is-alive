@@ -1,7 +1,7 @@
 name: blitz-bank
 # Банк задач «Блиц-клуба» из открытой базы Lichess (CC0): скачать CSV, отобрать задачи (packages/blitz-core/scripts/bank.ts)
-# и отдать артефактом blitz-bank (data/bank.json) — его кладут в репозиторий руками (в среде агента сети к Lichess нет).
-# Секретов нет: запускается и на ветках.
+# и положить коммитом в ту же ветку (data/bank.json): в среде агента нет сети ни к Lichess, ни к артефактам Actions.
+# Секретов нет, только GITHUB_TOKEN с правом записи в эту ветку; в main сам не пишет (там — запуск вручную и ревью).
 on:
   workflow_dispatch:
   push:
@@ -9,7 +9,7 @@ on:
       - packages/blitz-core/scripts/bank.ts
       - .github/workflows/blitz-bank.yml
 permissions:
-  contents: read
+  contents: write
 jobs:
   bank:
     runs-on: ubuntu-latest
@@ -28,8 +28,12 @@ jobs:
           curl -sfL https://database.lichess.org/lichess_db_puzzle.csv.zst | zstd -dc | \
             pnpm --filter @kto/blitz-core bank -- data/bank.json
           ls -la packages/blitz-core/data
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: blitz-bank
-          path: packages/blitz-core/data/bank.json
-          retention-days: 7
+      - name: Коммит в ветку
+        if: github.ref_name != 'main'
+        run: |
+          git config user.name waldo
+          git config user.email evgenijtser@gmail.com
+          git add packages/blitz-core/data/bank.json
+          git diff --cached --quiet && exit 0
+          git commit -m "Блиц-клуб: банк задач из базы Lichess (CC0)" -m "Собран blitz-bank.yml из lichess_db_puzzle.csv.zst."
+          git push origin "HEAD:${GITHUB_REF_NAME}"

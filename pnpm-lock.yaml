@@ -21,6 +21,37 @@ importers:
         specifier: 8.72.1
         version: 8.72.1(eslint@9.39.5)(typescript@5.9.3)
 
+  apps/blitz-server:
+    dependencies:
+      '@kto/blitz-core':
+        specifier: workspace:*
+        version: link:../../packages/blitz-core
+      ws:
+        specifier: 8.23.0
+        version: 8.23.0
+      zod:
+        specifier: 3.25.76
+        version: 3.25.76
+    devDependencies:
+      '@types/node':
+        specifier: 22.20.5
+        version: 22.20.5
+      '@types/ws':
+        specifier: 8.18.2
+        version: 8.18.2
+      esbuild:
+        specifier: 0.28.2
+        version: 0.28.2
+      tsx:
+        specifier: 4.23.15
+        version: 4.23.15
+      typescript:
+        specifier: 5.9.3
+        version: 5.9.3
+      vitest:
+        specifier: 3.2.7
+        version: 3.2.7(@types/node@22.20.5)(tsx@4.23.15)
+
   apps/hryuna-server:
     dependencies:
       '@kto/hryuna-core':
