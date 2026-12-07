@@ -62,6 +62,10 @@ interface MatchState {
   reacts: { slot: number; r: number; at: number }[];
   /** Побед подряд в этом матче (для «Серия ×N»). */
   combo?: number;
+  /** Пауза между раундами (мс) — для отсчёта «дальше через»; 0 — сервер старый, не знаем. */
+  pauseMs: number;
+  /** Последняя секунда отсчёта, на которой уже щёлкнули (звук и вибрация — по разу). */
+  tick: string;
 }
 
 interface RunState {
@@ -187,7 +191,11 @@ export class App {
           over: false,
           wrongAt: new Map(),
           reacts: [],
+          pauseMs: m.pauseMs ?? 0,
+          tick: '',
         };
+        // отсчёт до первой задачи: «3-2-1» поверх доски
+        if (m.in) this.match.openAt = now + m.in + (m.players[m.slot]?.delay ?? 0);
         this.result = null;
         this.board.mode = 'off';
         // до первой задачи — начальная расстановка
@@ -285,6 +293,7 @@ export class App {
           until: now + 2800,
         };
         ma.combo = mine ? (ma.combo ?? 0) + 1 : 0;
+        if (ma.pauseMs) ma.openAt = now + ma.pauseMs + (ma.players[ma.slot]?.delay ?? 0);
         if (mine) {
           haptic('success');
           audio().play(m.bonus.includes('bolt') ? 'bolt' : 'roundWin');
@@ -303,6 +312,7 @@ export class App {
         const ma = this.match;
         if (!ma) return;
         ma.over = true;
+        if (ma.pauseMs) ma.openAt = now + ma.pauseMs + (ma.players[ma.slot]?.delay ?? 0);
         this.board.mode = 'off';
         this.board.fog = false;
         this.banner = { title: this.t.big.timeout, color: PAL.slate, at: now, until: now + 2600 };
@@ -311,6 +321,7 @@ export class App {
         return;
       }
       case 'end': {
+        if (this.match) this.match.openAt = 0;
         this.result = { winner: m.winner, rows: m.rows, mine: m.mine, at: now };
         const won = this.match && m.winner === this.match.slot;
         audio().play(won ? 'matchWin' : 'matchLose');
@@ -817,7 +828,7 @@ export class App {
     let y = 56 + top;
     // строка раунда и таймер
     const kindName = this.t.kind[ma.kind];
-    text(g, `${this.t.big.round} ${ma.n}${kindName ? ` · ${kindName}` : ''}`, 20, y, { color: ma.kind === 'normal' ? PAL.mist : PAL.yellow });
+    text(g, `${this.t.big.round} ${Math.max(1, ma.n)}${kindName ? ` · ${kindName}` : ''}`, 20, y, { color: ma.kind === 'normal' ? PAL.mist : PAL.yellow });
     if (ma.view && !ma.over) {
       const left = Math.max(0, ma.until - now);
       text(g, `${Math.ceil(left / 1000)}`, W - 20, y, {
@@ -826,17 +837,18 @@ export class App {
       });
       gx.box(BX, y + 11, BOARD_PX, 3, PAL.ink);
       gx.box(BX, y + 11, Math.round((BOARD_PX * left) / ma.roundMs), 3, left < 5000 ? PAL.red : PAL.amber);
+    } else if (ma.over && ma.openAt > now) {
+      // между раундами: «дальше через 3…2…1» на месте таймера
+      const s = Math.ceil((ma.openAt - now) / 1000);
+      if (s <= 3) text(g, `${this.t.nextIn} ${s}`, W - 20, y, { color: PAL.amber, align: 'right' });
     }
+    this.countTick(now);
     y += 24;
     this.board.x = BX;
     this.board.y = y;
     this.board.draw(gx, now);
     // фора / ожидание доски
-    if (!ma.view && ma.openAt > now && !this.banner) {
-      gx.panel(70, y + 130, W - 140, 50, PAL.night, PAL.amber);
-      text(g, this.t.waitBoard, W / 2, y + 140, { color: PAL.mist, align: 'center' });
-      text(g, fmtS(ma.openAt - now), W / 2, y + 156, { color: PAL.white, scale: 2, align: 'center' });
-    }
+    if (!ma.view && ma.openAt > now && !(this.banner && now < this.banner.until)) this.drawCountdown(ma, y, now);
     if (now < this.board.frozenUntil) {
       gx.panel(80, y + 136, W - 160, 44, PAL.navy, PAL.cyan);
       text(g, this.t.big.frozen, W / 2, y + 144, { color: PAL.white, align: 'center' });
@@ -860,6 +872,54 @@ export class App {
       for (let r = 0; r < REACTIONS; r++) this.ui.button(gx, `r${r}`, 20 + r * (rw + 2), ry, rw - 2, 22, this.t.reactions[r], () => this.send({ t: 'react', r }), 'ghost', 1);
     }
     this.drawBanner(now, this.board.y + 110);
+  }
+
+  /**
+   * До задачи: доска гаснет, посередине — крупные «3, 2, 1» с толчком на каждой секунде.
+   * Фора дольше трёх секунд — табличка «Доска откроется через N».
+   */
+  private drawCountdown(ma: MatchState, y: number, now: number): void {
+    const gx = this.gx;
+    const g = gx.g;
+    const left = ma.openAt - now;
+    g.save();
+    g.globalAlpha = 0.6;
+    gx.box(BX, y, BOARD_PX, BOARD_PX, PAL.night);
+    g.restore();
+    const cy = y + BOARD_PX / 2;
+    if (left > 3000) {
+      gx.panel(70, cy - 25, W - 140, 50, PAL.night, PAL.amber);
+      text(g, this.t.waitBoard, W / 2, cy - 15, { color: PAL.mist, align: 'center' });
+      text(g, fmtS(left), W / 2, cy + 1, { color: PAL.white, scale: 2, align: 'center' });
+      return;
+    }
+    const s = Math.ceil(left / 1000);
+    // доля секунды, прошедшая с начала цифры: первые 120 мс цифра крупнее — толчок
+    const el = 1000 - (left - (s - 1) * 1000);
+    const big = el < 120 ? 12 : 10;
+    const col = s === 1 ? PAL.red : s === 2 ? PAL.yellow : PAL.amber;
+    text(g, ma.n === 0 ? this.t.getReady : this.t.big.round + ' ' + (ma.n + 1), W / 2, cy - 84, { color: PAL.white, scale: 2, align: 'center' });
+    text(g, String(s), W / 2, cy - (big * 7) / 2 + 6, { color: col, scale: big, align: 'center' });
+    // кольцо секунды — убывающая дуга вокруг цифры
+    g.save();
+    g.strokeStyle = col;
+    g.lineWidth = 3;
+    g.beginPath();
+    g.arc(W / 2 - 3, cy - 3, 50, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (1 - el / 1000));
+    g.stroke();
+    g.restore();
+  }
+
+  /** Щелчок и вибрация на каждой секунде отсчёта (3, 2, 1) — по разу. */
+  private countTick(now: number): void {
+    const ma = this.match;
+    if (!ma || ma.openAt <= now || (ma.view && !ma.over)) return;
+    const s = Math.ceil((ma.openAt - now) / 1000);
+    const id = `${ma.n}:${s}`;
+    if (s > 3 || ma.tick === id) return;
+    ma.tick = id;
+    audio().blip(s === 1 ? 12 : s === 2 ? 7 : 0, 0.08);
+    haptic(s === 1 ? 'heavy' : 'light');
   }
 
   private drawBanner(now: number, y: number): void {
