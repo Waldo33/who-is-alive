@@ -23,6 +23,8 @@ const CHECK_MARK = ['.....o', '....o#', 'o..o#o', '#oo#o.', '.##o..'];
 const DASH_MARK = ['......', '......', 'oooooo', '######', 'oooooo'];
 
 /** Доска — почти во всю ширину экрана (рамка 6 пикселей по краям). */
+/** Бот на проде — для ссылки «Открыть в Telegram», когда игра открыта вне Telegram и профиля ещё нет. */
+const BOT_FALLBACK = 'blitzclubchess_bot';
 const BX = (W - BOARD_PX) / 2;
 
 /**
@@ -587,7 +589,7 @@ export class App {
     text(g, this.t.big.title, W / 2, 170, { scale: 3, color: PAL.amber, align: 'center' });
     para(g, this.t.outsideTitle, 30, 214, W - 60, { scale: 1, color: PAL.white });
     para(g, this.t.outsideHint, 30, 244, W - 60, { color: PAL.mist });
-    this.ui.button(this.gx, 'tg', 30, 300, W - 60, 40, this.t.big.openTg, () => openLink(`https://t.me/${this.bot ?? 'BlitzClubBot'}?startapp=play`), 'main');
+    this.ui.button(this.gx, 'tg', 30, 300, W - 60, 40, this.t.big.openTg, () => openLink(`https://t.me/${this.bot ?? BOT_FALLBACK}?startapp=play`), 'main');
   }
 
   private drawMenu(now: number): void {
