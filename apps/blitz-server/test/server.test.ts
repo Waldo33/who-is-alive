@@ -327,7 +327,8 @@ describe('сервер Блиц-клуба', () => {
     // POST /internal/* — по-прежнему только напрямую, без Caddy
     expect((await http(port, 'POST', '/internal/reload', { 'X-Forwarded-For': '127.0.0.1' }, '{}')).code).toBe(404);
     const c = await client(port);
-    c.send({ t: 'hello', init: init(42, 'Аня') });
+    // id длинный и редкий: короткое «42» встречалось внутри байтов памяти (blitz_memory_rss_bytes 104292352)
+    c.send({ t: 'hello', init: init(918273645, 'Аня') });
     await c.wait('me');
     const m = (await http(port, 'GET', '/metrics')).body;
     expect(m).toMatch(/^blitz_players_online 1$/m);
@@ -336,7 +337,7 @@ describe('сервер Блиц-клуба', () => {
     expect(m).toMatch(/^blitz_players_new_24h 1$/m);
     expect(m).toMatch(/^blitz_errors_total\{source="server"\} 0$/m);
     // имён и id игроков в метриках нет
-    expect(m).not.toMatch(/42|Аня/);
+    expect(m).not.toMatch(/918273645|Аня/);
     c.ws.close();
   });
 
