@@ -112,6 +112,93 @@ describe('сервер Блиц-клуба', () => {
     expect(show.view.fen).toMatch(/ [wb] /);
   });
 
+  it('«Позвать»: карточка shareMessage только своего стола; без бота — пусто (запасной путь)', async () => {
+    const { port } = await up();
+    const a = await client(port);
+    a.send({ t: 'hello', init: init(1, 'Аня') });
+    await a.wait('me');
+    a.send({ t: 'create' });
+    const lob = await a.wait('lobby');
+    a.send({ t: 'share', q: `r_${lob.code}` });
+    expect(await a.wait('prepared')).toMatchObject({
+      q: `r_${lob.code}`,
+      id: null,
+    });
+    a.send({ t: 'share', q: 'r_<script>' });
+    expect((await a.wait('error')).error).toBe('bad_msg');
+  });
+
+  it('«Позвать» через бота: чужой стол — отказ, свой — id карточки; хост вернулся — снова за столом', async () => {
+    const asked: string[] = [];
+    const store = new Store(null);
+    const bot = {
+      username: 'blitz_test_bot',
+      emoji: {},
+      packName: () => 'x',
+      verify: () => false,
+      onUpdate: async () => undefined,
+      stickers: () => undefined,
+      challengeDone: () => undefined,
+      prepare: async (_uid: string, q: string) => (asked.push(q), 'PREP1'),
+    };
+    srv = makeServer({ bank: bank(), store, token: TOKEN, bot });
+    await new Promise<void>((r) => srv!.http.listen(0, '127.0.0.1', r));
+    const port = (srv.http.address() as AddressInfo).port;
+    const a = await client(port);
+    const b = await client(port);
+    a.send({ t: 'hello', init: init(1, 'Аня') });
+    b.send({ t: 'hello', init: init(2, 'Боря') });
+    await a.wait('me');
+    await b.wait('me');
+    a.send({ t: 'create' });
+    const lob = await a.wait('lobby');
+    b.send({ t: 'share', q: `r_${lob.code}` });
+    expect((await b.wait('prepared')).id).toBeNull();
+    a.send({ t: 'share', q: `r_${lob.code}` });
+    expect((await a.wait('prepared')).id).toBe('PREP1');
+    expect(asked).toEqual([`r_${lob.code}`]);
+    // Telegram свернул игру — стол остаётся; друг садится, хост открывает игру снова и возвращается
+    a.ws.close();
+    await new Promise((r) => setTimeout(r, 100));
+    b.send({ t: 'join', code: lob.code });
+    expect((await b.wait('lobby')).seats.map((s) => s.nick)).toEqual(['Аня', 'Боря']);
+    const a2 = await client(port);
+    a2.send({ t: 'hello', init: init(1, 'Аня') });
+    expect(await a2.wait('lobby')).toMatchObject({
+      code: lob.code,
+      you: 0,
+      host: 0,
+    });
+  });
+
+  it('свой ник: чистится, держится при новом входе, мат и перебор — отказ, пустой — имя из Telegram', async () => {
+    const { port, store } = await up();
+    const c = await client(port);
+    c.send({ t: 'hello', init: init(9, 'Аня') });
+    await c.wait('me');
+    c.send({ t: 'nick', nick: '  Ферзь @club https://x.ru\u200B ' });
+    expect((await c.wait('me')).p.nick).toBe('Ферзь club');
+    c.send({ t: 'nick', nick: 'Х у й л о' });
+    expect((await c.wait('error')).error).toBe('nick_bad');
+    c.send({ t: 'nick', nick: 'f.u.c.k' });
+    expect((await c.wait('error')).error).toBe('nick_bad');
+    c.ws.close();
+    // новый вход: Telegram прислал своё имя, но ник игрока остаётся
+    const d = await client(port);
+    d.send({ t: 'hello', init: init(9, 'Аня') });
+    expect((await d.wait('me')).p.nick).toBe('Ферзь club');
+    d.send({ t: 'nick', nick: '' });
+    expect((await d.wait('me')).p.nick).toBe('Аня');
+    expect(store.player('9')?.ownNick).toBeUndefined();
+    for (let i = 0; i < 3; i++) {
+      d.send({ t: 'nick', nick: `Конь ${i}` });
+      await d.wait('me');
+    }
+    d.send({ t: 'nick', nick: 'Ещё раз' });
+    expect((await d.wait('error')).error).toBe('nick_limit');
+    expect(store.player('9')?.nick).toBe('Конь 2');
+  });
+
   it('друзья: стол по коду, второй садится, хост начинает', async () => {
     const { port } = await up();
     const a = await client(port);

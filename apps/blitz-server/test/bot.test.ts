@@ -20,11 +20,13 @@ function fakeTg(opts: { noSet?: boolean } = {}) {
     const result =
       method === 'getMe'
         ? { username: 'BlitzClubBot' }
-        : method.startsWith('getMy')
-          ? { name: '', description: '', short_description: '' }
-          : method === 'getStickerSet'
-            ? { stickers: BADGES.map((b, i) => ({ file_id: `f${i}`, emoji: b.emoji, custom_emoji_id: `ce${i}` })) }
-            : true;
+        : method === 'savePreparedInlineMessage'
+          ? { id: 'P1' }
+          : method.startsWith('getMy')
+            ? { name: '', description: '', short_description: '' }
+            : method === 'getStickerSet'
+              ? { stickers: BADGES.map((b, i) => ({ file_id: `f${i}`, emoji: b.emoji, custom_emoji_id: `ce${i}` })) }
+              : true;
     return new Response(JSON.stringify({ ok: true, result }));
   }) as unknown as typeof fetch;
   return { calls, f };
@@ -123,6 +125,33 @@ describe('бот Блиц-клуба', () => {
     expect(res[0].reply_markup.inline_keyboard[0][0].url).toBe('https://t.me/BlitzClubBot?startapp=c_Ab12Cd');
   });
 
+  it('«Позвать» из игры: готовая карточка стола для shareMessage — одна, с кнопкой «Сесть за стол»', async () => {
+    const tg = fakeTg();
+    const bot = new BlitzBot({
+      token: TOKEN,
+      site: 'https://blitz.example',
+      store: new Store(null),
+      fetch: tg.f,
+    });
+    await bot.setup();
+    expect(await bot.prepare('42', 'r_ABCD', 'ru')).toBe('P1');
+    const body = tg.calls.at(-1)!.body as {
+      user_id: number;
+      result: {
+        id: string;
+        reply_markup: { inline_keyboard: { text: string; url: string }[][] };
+      };
+    };
+    expect(body.user_id).toBe(42);
+    expect(body.result.id).toBe('r_ABCD');
+    expect(body.result.reply_markup.inline_keyboard[0][0]).toEqual({
+      text: BOT_TEXT.ru.join,
+      url: 'https://t.me/BlitzClubBot?startapp=r_ABCD',
+    });
+    // вызова нет — карточки нет, игра делится запасным путём
+    expect(await bot.prepare('42', 'c_Zz99Zz', 'ru')).toBeNull();
+  });
+
   it('напоминание о серии — вечером, раз в день, только тем, кто разрешил', async () => {
     const tg = fakeTg();
     const store = new Store(null);
@@ -160,6 +189,25 @@ describe('бот Блиц-клуба', () => {
     expect(tg.calls.some((c) => c.method === 'addStickerToSet')).toBe(true);
     expect(tg.calls.some((c) => c.method === 'setStickerPositionInSet')).toBe(true);
     expect(await bot.syncPack('42')).toBe(0);
+    // в названии — ссылка на бота
+    expect(create.get('title')).toBe('Аня · Блиц-клуб @BlitzClubBot');
+  });
+
+  it('старый пак без ссылки на бота переименовывается при запуске', async () => {
+    const tg = fakeTg();
+    const art = mkdtempSync(join(tmpdir(), 'blitz-art-'));
+    const store = new Store(null);
+    const p = store.touch('42', 'Очень-очень длинный ник шахматиста из клуба', 'en', 0);
+    p.stickers = ['blunder', 'lure'];
+    p.pack = ['blunder', 'lure'];
+    const bot = new BlitzBot({ token: TOKEN, site: 'https://blitz.example', store, fetch: tg.f, art });
+    await bot.setup();
+    await new Promise((r) => setTimeout(r, 20));
+    const set = tg.calls.find((c) => c.method === 'setStickerSetTitle')!.body as { name: string; title: string };
+    expect(set.name).toBe('bc42_by_BlitzClubBot');
+    expect(set.title.endsWith(' · Blitz Club @BlitzClubBot')).toBe(true);
+    expect([...set.title].length).toBeLessThanOrEqual(64);
+    expect(p.packTitle).toBe(set.title);
   });
 
   it('набор статусов собирается сам, если его нет и задан владелец', async () => {

@@ -1,5 +1,5 @@
-import type { Bank, PuzzleFilter } from './bank';
-import { isMate1, isShort } from './bank';
+import type { Bank, PuzzleFilter, Theme } from './bank';
+import { isMate1, isShort, themeFilter } from './bank';
 import { Solve, viewOf } from './puzzle';
 import type { Puzzle, PuzzleView } from './puzzle';
 import { rateRound } from './rating';
@@ -43,6 +43,8 @@ export interface MatchCfg {
   newbie: boolean;
   /** «Молния»: решение быстрее — бонус +1. */
   boltMs: number;
+  /** Тема задач стола (по умолчанию — вперемешку). */
+  theme?: Theme;
 }
 
 export const DEFAULT_CFG: MatchCfg = {
@@ -261,11 +263,14 @@ export class BlitzMatch {
   private startRound(now: number): void {
     const n = ++this.rounds;
     const kind = this.kindFor(n);
-    const filter: PuzzleFilter | undefined = this.cfg.newbie ? isMate1 : kind === 'lightning' ? isMate1 : kind === 'find' || kind === 'fog' ? isShort : undefined;
+    const kf: PuzzleFilter | undefined = this.cfg.newbie ? isMate1 : kind === 'lightning' ? isMate1 : kind === 'find' || kind === 'fog' ? isShort : undefined;
+    // тема стола — вместе с условием раунда; не сходится — тема важнее
+    const tf = this.cfg.newbie ? undefined : themeFilter(this.cfg.theme);
+    const filter: PuzzleFilter | undefined = kf && tf ? (p) => kf(p) && tf(p) : (kf ?? tf);
     const count = kind === 'lightning' ? 3 : 1;
     const puzzles: Puzzle[] = [];
     for (let i = 0; i < count; i++) {
-      const p = this.bank.pick(this.target() - (kind === 'lightning' ? 200 : 0), this.rng, this.used, filter);
+      const p = this.bank.pick(this.target() - (kind === 'lightning' ? 200 : 0), this.rng, this.used, filter, tf);
       this.used.add(p.id);
       puzzles.push(p);
     }
