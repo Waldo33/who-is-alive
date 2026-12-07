@@ -83,6 +83,10 @@ export interface Store {
   shifts(gameUsers: string[]): Promise<Map<string, ShiftState>>;
   /** Все игры, привязанные к аккаунту Telegram (для напоминания «смена под угрозой»). */
   gameUsersOf(tgUser: number): Promise<string[]>;
+  /** «Главный» игрок аккаунта Telegram: он же — на всех телефонах и в браузере после входа (null — ещё не выбран). */
+  tgPrimary(tgUser: number): Promise<string | null>;
+  /** Выбрать главного игрока, если ещё не выбран; ответ — тот, что записан (первый выбор не перезаписывается). */
+  setTgPrimary(tgUser: number, gameUser: string): Promise<string>;
   /** Участники розыгрыша: у кого не меньше `min` контрамарок, по возрастанию id Telegram. */
   premiereEntrants(min: number): Promise<{ tgUser: number; tickets: number }[]>;
   /** Жеребьёвка сезона (premiere-draw.ts): заморозка списка, раунд, победители, выданные подарки. */
@@ -362,6 +366,25 @@ const MIGRATIONS: string[] = [
    )`,
   // напоминание «Смена под угрозой» (nudges.ts › shiftAll): за какой день уже написали
   `alter table tg_nudges add column if not exists shift text`,
+  // аналитика по людям, а не по браузерам: телефон, чей игрок хоть раз связан с Telegram (tg_links), — это
+  // человек `tg:<id>`; Safari, PWA и Telegram одного человека (и его второй телефон) сливаются в одного. Остальные —
+  // `d:<device_id>`. Панели Grafana считают `person` из analytics_ev (infra/grafana/generate.py)
+  `create index if not exists analytics_events_user_idx on analytics_events (user_id)`,
+  `create or replace view analytics_people as
+     select e.device_id, coalesce('tg:' || min(l.tg_user)::text, 'd:' || e.device_id) as person
+     from analytics_events e left join tg_links l on l.game_user = e.user_id
+     where e.device_id is not null
+     group by e.device_id`,
+  `create or replace view analytics_ev as
+     select e.id, e.created_at, e.user_id, e.device_id, e.session_id, e.room_code, e.name, e.props,
+       coalesce(p.person, 'd:' || coalesce(e.device_id, '?')) as person
+     from analytics_events e left join analytics_people p on p.device_id = e.device_id`,
+  // один игрок на аккаунт Telegram: его выдаёт вход из Mini App или с сайта на любом телефоне (shop.ts › linkGame)
+  `create table if not exists tg_primary (
+     tg_user bigint primary key,
+     game_user text not null,
+     created_at timestamptz not null default now()
+   )`,
 ];
 
 function nudgeFrom(x: Record<string, unknown>): NudgeState {
@@ -640,6 +663,16 @@ export class PgStore implements Store {
   async gameUsersOf(tgUser: number): Promise<string[]> {
     const r = await this.pool.query(`select game_user from tg_links where tg_user = $1 order by updated_at desc limit 20`, [tgUser]);
     return r.rows.map((x) => x.game_user as string);
+  }
+
+  async tgPrimary(tgUser: number): Promise<string | null> {
+    const r = await this.pool.query(`select game_user from tg_primary where tg_user = $1`, [tgUser]);
+    return (r.rows[0]?.game_user as string | undefined) ?? null;
+  }
+
+  async setTgPrimary(tgUser: number, gameUser: string): Promise<string> {
+    await this.pool.query(`insert into tg_primary (tg_user, game_user) values ($1, $2) on conflict (tg_user) do nothing`, [tgUser, gameUser]);
+    return (await this.tgPrimary(tgUser)) ?? gameUser;
   }
 
   async premiereEntrants(min: number): Promise<{ tgUser: number; tickets: number }[]> {
@@ -925,6 +958,17 @@ export class MemoryStore implements Store {
 
   async gameUsersOf(tgUser: number): Promise<string[]> {
     return [...this.links.values()].filter((l) => l.tgUser === tgUser).map((l) => l.gameUser);
+  }
+
+  primaries = new Map<number, string>();
+
+  async tgPrimary(tgUser: number): Promise<string | null> {
+    return this.primaries.get(tgUser) ?? null;
+  }
+
+  async setTgPrimary(tgUser: number, gameUser: string): Promise<string> {
+    if (!this.primaries.has(tgUser)) this.primaries.set(tgUser, gameUser);
+    return this.primaries.get(tgUser)!;
   }
 
   async premiereEntrants(min: number): Promise<{ tgUser: number; tickets: number }[]> {

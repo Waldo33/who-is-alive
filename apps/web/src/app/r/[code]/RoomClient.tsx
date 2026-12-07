@@ -30,6 +30,8 @@ import { serverClipFile } from '@/lib/clips';
 import type { RemoteSession } from '@kto/net';
 import { LOBBY_WAIT_MS } from '@kto/net';
 import { MatchHaul } from '@/ui/MatchHaul';
+import { LoginTask } from '@/ui/LoginTask';
+import { resumeWebLogin } from '@/lib/tg-login';
 import { ShiftStrip } from '@/ui/ShiftStrip';
 import type { Audio as GameAudio, RoundMusic } from '@/game/audio';
 import type { RunningGame } from '@/game/boot';
@@ -48,6 +50,11 @@ export default function RoomClient({ code, bot = false }: { code: string; bot?: 
     document.documentElement.lang = l;
     // стикеры за матч: сервер должен знать, какой это аккаунт Telegram (один раз на телефон)
     void linkTelegramOnce();
+    // задание «Войди через Telegram»: Safari мог выгрузить комнату, пока игрок был в боте — дождаться входа и связать
+    void resumeWebLogin()?.then((l) => {
+      track('tg_login', { ok: !!l, from: 'login_task_back' });
+      if (l) void linkTelegramOnce();
+    });
     // «Новогодняя премьера»: пришёл по приглашению друга — привязать его до первого матча (сервер берёт только новичков)
     if (premiereOn() && premiereRef() && shopSignedIn()) void premiereState();
   }, []);
@@ -227,6 +234,8 @@ export default function RoomClient({ code, bot = false }: { code: string; bot?: 
       {topBar}
       {screen}
       {/* после триумфа (поверх итогов) — «Снято за матч»: прогресс заданий и «Забрать»; забрал — в лобби «Готов» сам */}
+      {/* сайт без входа: задание «Войди через Telegram» — награды за матчи и один игрок на всех телефонах */}
+      {state?.loginTask && <LoginTask t={t} onDone={() => roomRef.current?.loginTaskDone()} />}
       {state?.haul && <MatchHaul t={t} lang={lang} before={roomRef.current!.planBefore} color={state.members.find((m) => m.userId === state.selfId)?.color} onDone={(took) => roomRef.current?.haulDone(took)} />}
       {tutOpen && inLobby && <TutorialStage lang={lang} t={t} onClose={() => setTutOpen(false)} />}
     </>

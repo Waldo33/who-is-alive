@@ -17,7 +17,8 @@ import { premierePhase } from '@kto/game-core';
 import type { MilestoneId } from '@kto/game-core';
 import type { BadgeState, EffectId, FrameId, MyFig, MySticker, PoseId, RankId, RewardId, StickerId } from '@kto/game-core';
 import { GAME_API, TG_APP } from './env';
-import { ensureGameUser } from './game-server';
+import { adoptGameUser, ensureGameUser, testPlayer } from './game-server';
+import type { GameUser } from './game-server';
 import type { SharedClip } from './clips';
 import { featureOn } from './features';
 import { LANG_KEY } from './lang';
@@ -863,23 +864,40 @@ export function openTelegram(url: string): void {
   else window.open(url, '_blank', 'noopener');
 }
 
+/** Связь «телефон — аккаунт» уже отправлена (вторая версия: с переходом на главного игрока аккаунта). */
+const LINK_KEY = 'kto:tglink2';
+
 /**
  * Связать игрока игрового сервера с аккаунтом Telegram (один раз на пару «телефон — аккаунт»): по связи
  * сервер после матча кладёт открытые стикеры в пак игрока и надевает купленный скин. В браузере — если игрок
  * вошёл через Telegram на сайте; иначе ничего.
+ *
+ * Один человек — один игрок: у аккаунта уже есть свой игрок (другой телефон, Safari, PWA) — сервер отдаёт его,
+ * и телефон переходит на него, но только с `adopt` (главная, вне комнаты: в лобби и матче игрок не меняется).
+ * Без `adopt` связь не запоминается — переход сделает следующая главная. true — телефон перешёл.
  */
-export async function linkTelegramOnce(): Promise<void> {
+export async function linkTelegramOnce(adopt?: () => boolean): Promise<boolean> {
   try {
     // в браузере — по входу через Telegram на сайте (tg-login.ts)
     const tg = inTelegram() ? (await bootTelegram())?.initDataUnsafe?.user?.id : currentWebLogin()?.id;
-    if (!tg) return;
+    if (!tg) return false;
     const me = await ensureGameUser();
     const key = `${tg}:${me.userId}`;
-    if (localStorage.getItem('kto:tglink') === key) return;
+    if (localStorage.getItem(LINK_KEY) === key) return false;
     // пояс телефона — чтобы бот не писал напоминания ночью
-    const r = await botPost<{ ok?: boolean }>('/shop/link', { token: me.token, tz: new Date().getTimezoneOffset() });
-    if (r?.ok) localStorage.setItem('kto:tglink', key);
+    const r = await botPost<{ ok?: boolean; user?: Partial<GameUser> }>('/shop/link', { token: me.token, tz: new Date().getTimezoneOffset() });
+    if (!r?.ok) return false;
+    const u = r.user;
+    // тесты нескольких игроков с одного телефона (?player=2) — каждый остаётся собой
+    if (u?.userId && u.token && u.userId !== me.userId && !testPlayer()) {
+      if (!adopt?.()) return false;
+      adoptGameUser({ userId: u.userId, token: u.token });
+      localStorage.setItem(LINK_KEY, `${tg}:${u.userId}`);
+      return true;
+    }
+    localStorage.setItem(LINK_KEY, key);
   } catch {
     /* нет сети или приватный режим — свяжем в следующий раз */
   }
+  return false;
 }

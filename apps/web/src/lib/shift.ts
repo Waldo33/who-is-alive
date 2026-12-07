@@ -17,6 +17,8 @@ export interface ShiftInfo {
   plan: { id: string; goal: number; have: number; done: boolean }[];
   next: { kind: 'task'; id: string; have: number; goal: number } | { kind: 'streak'; days: number; left: number } | null;
   gain?: ShiftGain;
+  /** Уже доигрывал матч — в этом браузере или под тем же Telegram в другом (старый сервер поля не шлёт). */
+  played?: boolean;
 }
 
 export async function fetchShift(): Promise<ShiftInfo | null> {
