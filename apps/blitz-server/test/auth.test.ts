@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanNick, devUser, signInitData, verifyInitData } from '../src/auth';
+import { cleanNick, tgNick, devUser, signInitData, verifyInitData } from '../src/auth';
 
 const TOKEN = '123456:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
 const NOW = 1_800_000_000;
@@ -39,5 +39,16 @@ describe('вход через Telegram', () => {
     expect(cleanNick('a​b‮c', '?')).toBe('abc');
     expect(cleanNick('   ', 'Игрок')).toBe('Игрок');
     expect(cleanNick('Очень-очень-длинное имя', '?').length).toBeLessThanOrEqual(16);
+  });
+});
+
+describe('tgNick', () => {
+  it('берёт первое слово имени из Telegram', () => {
+    expect(tgNick('Ферзь Петров', 'Игрок')).toBe('Ферзь');
+    expect(tgNick('  Анна-Мария   Петрова ', 'Игрок')).toBe('Анна-Мария');
+    expect(tgNick('🔥 Вася', 'Игрок')).toBe('Вася');
+    expect(tgNick('Константинопольский', 'Игрок')).toBe('Константинопольс');
+    expect(tgNick('🔥', 'Игрок')).toBe('🔥');
+    expect(tgNick('\u200B', 'Игрок')).toBe('Игрок');
   });
 });

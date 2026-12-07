@@ -92,6 +92,12 @@ export function cleanNick(s: string, fallback: string): string {
   return t || fallback;
 }
 
+/** Имя из Telegram для стола — только первое слово («Анна Мария Петрова» → «Анна»): длинные имена не влезают. */
+export function tgNick(s: string, fallback: string): string {
+  const t = cleanNick(s, '');
+  return t.split(' ').find((w) => /[\p{L}\p{N}]/u.test(w)) ?? (t || fallback);
+}
+
 /** Грубые корни — ник с ними не принимаем (видят соперники и таблица дня). Сравнение без пробелов и точек. */
 const RUDE = ['хуй', 'хуе', 'хуё', 'хуя', 'пизд', 'ебат', 'ебан', 'ёбан', 'ебл', 'бля', 'сука', 'мудак', 'мудил', 'гандон', 'пидор', 'пидар', 'шлюх', 'fuck', 'shit', 'cunt', 'bitch', 'nigg', 'fag', 'whore'];
 
