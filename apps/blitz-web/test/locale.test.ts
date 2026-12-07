@@ -9,16 +9,6 @@ describe('тексты Блиц-клуба', () => {
       for (const [k, s] of Object.entries(d.big)) expect([...s].length, `${k}: ${s}`).toBeLessThanOrEqual(21);
       for (const s of Object.values(d.kind)) expect([...s].length).toBeLessThanOrEqual(21);
     });
-    it(`${lang}: ролик «Прогрей аккаунт» — строки влезают в рамку TikTok и есть в шрифте`, () => {
-      const w = d.warm;
-      // кадр 540, рамка ~430 точек: ×6 — до 8 знаков, ×4 — до 13, ×3 — до 17, ×2 — до 26
-      expect([...w.bigStop].length).toBeLessThanOrEqual(8);
-      expect([...w.bigWarm1].length).toBeLessThanOrEqual(13);
-      for (const s of [w.bigWarm2, w.bigDone, w.bigN(3)]) expect([...s].length, s).toBeLessThanOrEqual(17);
-      for (const s of [w.rule1, w.rule2, w.heat, w.score1, w.score2]) expect([...s].length, s).toBeLessThanOrEqual(26);
-      const all = [w.bigStop, w.bigWarm1, w.bigWarm2, w.rule1, w.rule2, w.bigN(1), w.heat, w.bigDone, w.score1, w.score2].join('');
-      for (const ch of all) expect(FONT_CHARS.includes(ch) || ch === ' ', `нет в шрифте: ${ch}`).toBe(true);
-    });
     it(`${lang}: ролик дня — строки влезают в кадр 360 точек и есть в шрифте`, () => {
       const sh = d.short;
       // ×3 — заголовок-крючок (14 знаков × 24 = 336), ×2 — остальное крупное, ×1 — подписи

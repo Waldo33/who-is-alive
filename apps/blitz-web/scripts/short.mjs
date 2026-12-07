@@ -2,13 +2,13 @@
 // Ролик дня «Найдёшь мат за 3 секунды?» для YouTube Shorts и TikTok: задача дня из банка (blitz-core › shortPuzzle),
 // кадры рисует код клиента (src/short.ts) в Chromium, звук — тот же синтез в OfflineAudioContext, склейка — ffmpeg.
 //   pnpm --filter @kto/blitz-web short [--date 2026-12-08] [--lang ru|en] [--out папка] [--kind warm]
-// --kind warm — ролик для TikTok «Остановись и прогрей свой аккаунт» (src/warm.ts): три мата в 1 (лёгкий → трудный),
-// кадр в рамке безопасной зоны TikTok, ×2 вместо ×3.
+// --kind warm — ролик для TikTok по тренду (src/warm.ts):
+// «Братик, остановись, прогрей свой аккаунт»: тёмный кадр 1080×1920, фраза и тусклая доска с матом в 1, без звука.
 // Результат: blitz-short-<дата>-<язык>.mp4 (1080×1920, 30 к/с, громкость под Shorts −14 LUFS), .jpg (обложка),
 // .txt — название, описание и закреплённый комментарий со ссылкой с меткой источника (s_shorts / s_tiktok).
 // Chromium: CHROME_PATH (в Actions — google-chrome раннера), иначе браузер Playwright.
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -88,6 +88,10 @@ mkdirSync(out, { recursive: true });
 const base = join(out, `blitz-${kind === 'warm' ? 'warm' : 'short'}-${date}-${lang}`);
 const wav = join(tmp, 'sound.wav');
 writeFileSync(join(tmp, 'raw.wav'), Buffer.from(await page.evaluate(() => window.__short.wav()), 'base64'));
+if (kind === 'warm') {
+  // тишина: трендовый звук ставят в TikTok
+  copyFileSync(join(tmp, 'raw.wav'), wav);
+} else {
 // громкость под Shorts и TikTok (−14 LUFS): два прохода loudnorm — короткий ролик одним проходом выходит тише
 const LN = 'I=-14:TP=-1.5:LRA=11';
 // синтез «пиковый» (щелчки, удары): сначала сжать пики, иначе линейная нормализация упирается в потолок
@@ -99,6 +103,7 @@ execFileSync('ffmpeg', [
   '-af', `loudnorm=${LN}:measured_I=${ln.input_i}:measured_TP=${ln.input_tp}:measured_LRA=${ln.input_lra}:measured_thresh=${ln.input_thresh}:offset=${ln.target_offset}:linear=true,aresample=48000`,
   wav,
 ]);
+}
 
 // кадры 360×640 → ffmpeg: целое увеличение ×3 без сглаживания, H.264 + AAC, громкость −14 LUFS
 const ff = spawn(
@@ -120,7 +125,7 @@ let cover = null;
 for (let i = 0; i < frames; i++) {
   const png = Buffer.from((await page.evaluate((k) => window.__short.frame(k), i)).split(',')[1], 'base64');
   // обложка — кадр с задачей и отсчётом (до ответа)
-  if (i === Math.round((kind === 'warm' ? 1.0 : 2.2) * fps)) cover = png;
+  if (i === Math.round((kind === 'warm' ? 0 : 2.2) * fps)) cover = png;
   if (!ff.stdin.write(png)) await new Promise((r) => ff.stdin.once('drain', r));
 }
 ff.stdin.end();
