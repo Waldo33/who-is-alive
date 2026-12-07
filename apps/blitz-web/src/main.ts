@@ -9,6 +9,8 @@ import { STICKERS } from '@kto/blitz-core';
 import { initFont } from './font';
 import { Gfx } from './gfx';
 import { pickLang } from './locale';
+import { REPLAY_FPS, Replay, wavBase64 } from './replay';
+import type { ReplayIn } from './replay';
 import { Net, wsUrl } from './net';
 import { bootTelegram, initData, sourceTag, tgLang } from './tg';
 
@@ -23,6 +25,7 @@ async function main(): Promise<void> {
   initFont();
   if (new URLSearchParams(location.search).has('art')) return renderArt();
   if (new URLSearchParams(location.search).has('cards')) return renderCards();
+  if (new URLSearchParams(location.search).has('replay')) return renderReplay(root);
   const tg = await bootTelegram();
   const q = new URLSearchParams(location.search);
   const local = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
@@ -126,3 +129,24 @@ function renderArt(): void {
 }
 
 void main();
+
+/**
+ * `?replay` — повтор партии (прототип, scripts/replay.mjs): данные партии скрипт кладёт в window.__replayIn,
+ * страница отдаёт window.__replay — кадры по одному (PNG 360×640) и звук (WAV).
+ */
+function renderReplay(root: HTMLElement): void {
+  const w = window as unknown as { __replayIn: ReplayIn; __replay: unknown };
+  const inp = w.__replayIn;
+  const s = new Replay(root, inp, DICTS[inp.lang]);
+  w.__replay = {
+    frames: s.frames,
+    fps: REPLAY_FPS,
+    w: s.gx.c.width,
+    h: s.gx.c.height,
+    frame: (i: number) => {
+      s.frame(i);
+      return s.gx.c.toDataURL('image/png');
+    },
+    wav: async () => wavBase64(await s.sound()),
+  };
+}

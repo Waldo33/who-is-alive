@@ -87,7 +87,7 @@ export class Fx {
     y: number,
     now: number,
     n = 40,
-    colors = CONFETTI,
+    colors: readonly string[] = CONFETTI,
     power = 1,
   ): void {
     for (let i = 0; i < n; i++) {
