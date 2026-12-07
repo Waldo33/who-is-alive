@@ -59,7 +59,7 @@ export interface TextOpts {
   color?: string;
   /** Контур; null — без контура (тёмный текст на светлой кнопке). */
   outline?: string | null;
-  scale?: 1 | 2 | 3;
+  scale?: number;
   align?: 'left' | 'center' | 'right';
 }
 

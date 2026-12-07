@@ -52,7 +52,7 @@ export const DEFAULT_CFG: MatchCfg = {
   maxRounds: 15,
   roundMs: 30_000,
   pauseMs: 3_000,
-  introMs: 2_500,
+  introMs: 3_500,
   freezeMs: 3_000,
   specialEvery: 4,
   handicap: true,
@@ -411,6 +411,11 @@ export class BlitzMatch {
   private markBehind(): void {
     const top = Math.max(...this.players.map((p) => p.score));
     for (const p of this.players) if (top - p.score >= 2) p.behind2 = true;
+  }
+
+  /** Сколько мс до следующего раунда (отсчёт «3-2-1» на телефоне); 0 — раунд идёт или матч окончен. */
+  nextIn(now: number): number {
+    return this.phase === 'intro' || this.phase === 'pause' ? Math.max(0, this.nextAt - now) : 0;
   }
 
   private afterRound(now: number): void {

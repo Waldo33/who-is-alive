@@ -85,7 +85,8 @@ export type ServerMsg =
   /** Профиль; bot — имя Telegram-бота (ссылки t.me/<бот>), emoji — статус → custom_emoji_id (setEmojiStatus), pack — имя стикерпака игрока. */
   | { t: 'me'; p: Profile; bot?: string; emoji?: Record<string, string>; pack?: string }
   | { t: 'lobby'; code: string; you: number; host: number; seats: SeatView[]; settings: RoomSettings }
-  | { t: 'start'; slot: number; players: MatchPlayerView[]; target: number; roundMs: number; newbie: boolean }
+  /** in — мс до первого раунда, pauseMs — пауза между раундами (для отсчёта; у старого сервера нет). */
+  | { t: 'start'; slot: number; players: MatchPlayerView[]; target: number; roundMs: number; newbie: boolean; in?: number; pauseMs?: number }
   | { t: 'round'; n: number; kind: RoundKind; in: number; who: number[] }
   | { t: 'show'; n: number; idx: number; view: PuzzleView; left: number }
   | { t: 'reply'; reply: string; fen: string }
@@ -107,7 +108,7 @@ export type ServerMsg =
 /** Телефон → сервер. */
 export type ClientMsgT =
   | { t: 'hello'; init: string; lang?: string }
-  | { t: 'play' }
+  | { t: 'play'; theme?: Theme }
   | { t: 'create' }
   | { t: 'join'; code: string }
   | { t: 'set'; settings: Partial<RoomSettings> }

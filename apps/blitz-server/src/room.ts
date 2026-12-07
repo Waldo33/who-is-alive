@@ -192,6 +192,8 @@ export class Room {
       target: m.cfg.target,
       roundMs: m.cfg.roundMs,
       newbie: m.cfg.newbie,
+      in: m.nextIn(Date.now()),
+      pauseMs: m.cfg.pauseMs,
     });
   }
 

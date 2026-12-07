@@ -9,7 +9,7 @@ const code = z.string().regex(/^[A-Z]{4}$/);
 
 export const ClientMsg = z.discriminatedUnion('t', [
   z.object({ t: z.literal('hello'), init: z.string().min(1).max(4096), lang: z.enum(['ru', 'en']).optional() }),
-  z.object({ t: z.literal('play') }),
+  z.object({ t: z.literal('play'), theme: z.enum(THEMES).optional() }),
   z.object({ t: z.literal('create') }),
   z.object({ t: z.literal('join'), code }),
   z.object({ t: z.literal('set'), settings: z.object({ target: z.union([z.literal(5), z.literal(7), z.literal(10)]).optional(), handicap: z.boolean().optional(), theme: z.enum(THEMES).optional() }) }),
