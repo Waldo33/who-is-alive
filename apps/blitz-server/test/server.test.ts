@@ -282,6 +282,7 @@ describe('сервер Блиц-клуба', () => {
     }
     const theirs = await b.wait('runDone');
     expect(theirs.vs).toMatchObject({ nick: 'Аня' });
+    expect(theirs.vsCode).toBe(mine.code);
     expect(store.player('2')!.rivals['1']).toBeTruthy();
     expect(store.player('1')!.rivals['2']).toBeTruthy();
   });
@@ -381,5 +382,75 @@ describe('сервер Блиц-клуба', () => {
     const cs = await Promise.all(Array.from({ length: 8 }, () => client(port, { 'X-Forwarded-For': '9.9.9.9' })));
     await expect(client(port, { 'X-Forwarded-For': '9.9.9.9' })).rejects.toThrow();
     for (const c of cs) c.ws.close();
+  });
+});
+
+describe('картинка результата (POST /v1/card)', () => {
+  const jpeg = (n = 2000): Blob => {
+    const b = Buffer.alloc(n, 7);
+    b.set([0xff, 0xd8, 0xff], 0);
+    b.set([0xff, 0xd9], n - 2);
+    return new Blob([new Uint8Array(b)]);
+  };
+
+  it('только своё: чужой вызов и непройденный задачник — 403, без входа — 401; своё — фото у бота, картинка по ссылке', async () => {
+    const asked: [string, string, string][] = [];
+    const store = new Store(null);
+    const bot = {
+      username: 'blitz_test_bot',
+      emoji: {},
+      packName: () => 'x',
+      verify: () => false,
+      onUpdate: async () => undefined,
+      stickers: () => undefined,
+      challengeDone: () => undefined,
+      preparePhoto: async (uid: string, q: string, _l: string, card: string) => (asked.push([uid, q, card]), 'PHOTO1'),
+    };
+    srv = makeServer({ bank: bank(), store, token: TOKEN, bot });
+    await new Promise<void>((r) => srv!.http.listen(0, '127.0.0.1', r));
+    const port = (srv.http.address() as AddressInfo).port;
+    const a = await client(port);
+    a.send({ t: 'hello', init: init(1, 'Аня') });
+    await a.wait('me');
+    const b = await client(port);
+    b.send({ t: 'hello', init: init(2, 'Боря') });
+    await b.wait('me');
+    store.addChallenge({ code: 'AbC123', owner: '1', nick: 'Аня', ids: [], times: [], ms: 40_000, wrongs: 0, at: Date.now(), tries: {} });
+    const post = (q: string, who: string | null, body: Blob = jpeg()) =>
+      fetch(`http://127.0.0.1:${port}/v1/card?q=${q}`, { method: 'POST', headers: who ? { 'x-init': who } : {}, body });
+    expect((await post('c_AbC123', null)).status).toBe(401);
+    expect((await post('c_AbC123', init(1, 'Аня').replace(/hash=\w+/, 'hash=00'))).status).toBe(401);
+    // чужой вызов, который ещё не принят, и задачник, который не пройден
+    expect((await post('c_AbC123', init(2, 'Боря'))).status).toBe(403);
+    expect((await post('d', init(1, 'Аня'))).status).toBe(403);
+    expect((await post('r_ABCD', init(1, 'Аня'))).status).toBe(403);
+    // не JPEG — отказ
+    expect((await post('c_AbC123', init(1, 'Аня'), new Blob(["<svg/>".repeat(50)]))).status).toBe(400);
+    const ok = await post('c_AbC123', init(1, 'Аня'));
+    expect(await ok.json()).toEqual({ id: 'PHOTO1' });
+    // принявший вызов тоже может поделиться своим ответом
+    store.challenge('AbC123', Date.now())!.tries['2'] = 30_000;
+    expect(await (await post('c_AbC123', init(2, 'Боря'))).json()).toEqual({ id: 'PHOTO1' });
+    expect(asked.map((x) => x.slice(0, 2))).toEqual([['1', 'c_AbC123'], ['2', 'c_AbC123']]);
+    const img = await fetch(`http://127.0.0.1:${port}/card/${asked[0][2]}.jpg`);
+    expect(img.headers.get('content-type')).toBe('image/jpeg');
+    expect(Buffer.from(await img.arrayBuffer()).equals(Buffer.from(await jpeg().arrayBuffer()))).toBe(true);
+    expect((await fetch(`http://127.0.0.1:${port}/card/AAAAAAAAAAAAAAAA.jpg`)).status).toBe(404);
+    expect((await fetch(`http://127.0.0.1:${port}/card/..%2Fblitz.json`)).status).toBe(404);
+  });
+
+  it('больше 600 КБ — отказ; больше 10 в минуту с адреса — 429', async () => {
+    const { port, store } = await up();
+    const a = await client(port);
+    a.send({ t: 'hello', init: init(1, 'Аня') });
+    await a.wait('me');
+    store.addChallenge({ code: 'AbC123', owner: '1', nick: 'Аня', ids: [], times: [], ms: 40_000, wrongs: 0, at: Date.now(), tries: {} });
+    const big = await fetch(`http://127.0.0.1:${port}/v1/card?q=c_AbC123`, { method: 'POST', headers: { 'x-init': init(1, 'Аня') }, body: jpeg(700 * 1024) });
+    expect(big.status).toBe(413);
+    const codes: number[] = [];
+    for (let i = 0; i < 10; i++) codes.push((await fetch(`http://127.0.0.1:${port}/v1/card?q=c_AbC123`, { method: 'POST', headers: { 'x-init': init(1, 'Аня') }, body: jpeg() })).status);
+    // без бота — 200 и id null (делиться старым путём), одиннадцатый — 429
+    expect(codes.slice(0, 9).every((c) => c === 200)).toBe(true);
+    expect(codes[9]).toBe(429);
   });
 });

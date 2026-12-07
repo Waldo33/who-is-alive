@@ -29,6 +29,8 @@ const ru = {
     accept: 'ПРИНЯТЬ ВЫЗОВ',
     table: 'ТАБЛИЦА ДНЯ',
     solve: 'РЕШИТЬ ЗАДАЧНИК',
+    brag: 'ПОДЕЛИТЬСЯ',
+    beatIt: 'СМОЖЕШЬ БЫСТРЕЕ?',
   },
   kind: {
     normal: '',
@@ -224,6 +226,12 @@ const ru = {
   reactions: ['!!', '!?', '?!', '??', 'GG', 'ХА'],
   inviteText: (code: string) => `Садись за мой стол в Блиц-клубе! Код ${code}`,
   challengeText: (s: string) => `Мой вызов в Блиц-клубе: 5 задач за ${s} с. Сможешь быстрее?`,
+  answerText: (s: string, nick: string, ns: string) => `Вызов от ${nick} в Блиц-клубе: ${ns} с, мой ответ — ${s} с. Сможешь быстрее?`,
+  dailyText: (s: string, place: number, of: number) => `Задачник дня в Блиц-клубе: ${s} с, место ${place} из ${of}. Побьёшь?`,
+  cardTagline: 'Шахматные задачи наперегонки',
+  cardBeaten: 'Вызов отбит!',
+  cardHeld: 'Вызов устоял',
+  cardMaking: 'Готовлю картинку…',
   s: 'с',
 };
 
@@ -253,6 +261,8 @@ const en: Dict = {
     accept: 'ACCEPT',
     table: "TODAY'S TABLE",
     solve: 'SOLVE TODAY',
+    brag: 'SHARE',
+    beatIt: 'CAN YOU BEAT IT?',
   },
   kind: { normal: '', lightning: 'LIGHTNING', fog: 'FOG', find: 'FIND THE PIECE', matchball: 'MATCH POINT', playoff: 'PLAYOFF' },
   kindHint: {
@@ -440,6 +450,12 @@ const en: Dict = {
   reactions: ['!!', '!?', '?!', '??', 'GG', 'HA'],
   inviteText: (code) => `Join my table in Blitz Club! Code ${code}`,
   challengeText: (s) => `My Blitz Club challenge: 5 puzzles in ${s} s. Can you beat it?`,
+  answerText: (s, nick, ns) => `Blitz Club challenge from ${nick}: ${ns} s, my answer: ${s} s. Can you beat it?`,
+  dailyText: (s, place, of) => `Blitz Club daily puzzles: ${s} s, place ${place} of ${of}. Can you beat it?`,
+  cardTagline: 'Chess puzzles, race your friends',
+  cardBeaten: 'Challenge beaten!',
+  cardHeld: 'Challenge held',
+  cardMaking: 'Making the picture…',
   s: 's',
 };
 

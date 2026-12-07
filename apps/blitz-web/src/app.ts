@@ -12,7 +12,9 @@ import { W, canvas } from './gfx';
 import type { Gfx } from './gfx';
 import { DICTS } from './locale';
 import type { Dict, Lang } from './locale';
+import { apiUrl } from './net';
 import type { Net } from './net';
+import { cardJpeg, drawResultCard } from './card';
 import type { PieceType } from './pieces';
 import { STICKER, drawBadge, drawSticker } from './stickers';
 import { backButton, canShareCard, inTelegram, guardClose, haptic, openLink, setStatus, share, shareCard, startParam } from './tg';
@@ -483,6 +485,39 @@ export class App {
       return;
     }
     if (!share(q, this.bot, textS)) this.say(plain);
+  }
+
+  /**
+   * Поделиться результатом картинкой: телефон рисует карточку, сервер хранит её и готовит сообщение с фото
+   * (подпись и цифры — из учёта), игрок выбирает чат поверх игры. Не вышло (старый Telegram, нет бота, сеть) —
+   * `fallback`: прежняя карточка без картинки или ссылка.
+   */
+  private cardBusy = false;
+  private shareResult(q: string, fallback: () => void): void {
+    const r = this.runDone;
+    if (!r || !canShareCard()) return fallback();
+    if (this.cardBusy) return;
+    this.cardBusy = true;
+    this.say(this.t.cardMaking, 4000);
+    void (async () => {
+      try {
+        const blob = await cardJpeg(drawResultCard(r, this.me?.nick ?? '', this.t, this.bot));
+        if (blob) {
+          const res = await fetch(apiUrl(`/v1/card?q=${encodeURIComponent(q)}`), { method: 'POST', headers: { 'x-init': this.net.init(), 'content-type': 'image/jpeg' }, body: blob });
+          const j = res.ok ? ((await res.json()) as { id?: string | null }) : null;
+          if (j?.id && shareCard(j.id)) {
+            this.toast = null;
+            return;
+          }
+        }
+      } catch {
+        /* сеть — запасной путь */
+      } finally {
+        this.cardBusy = false;
+      }
+      this.toast = null;
+      fallback();
+    })();
   }
 
   private editNick(): void {
@@ -1388,7 +1423,7 @@ export class App {
     const g = gx.g;
     this.header(r.kind === 'daily' ? this.t.dailyTitle : this.t.challengeTitle);
     // всё крупно и по центру экрана: время — главное, под ним ошибки и итог
-    const body = 150 + (r.vs || r.kind === 'daily' ? 64 : 0) + (r.kind === 'daily' ? 60 : 0) + (r.code ? 130 : 0);
+    const body = 150 + (r.vs || r.kind === 'daily' ? 64 : 0) + (r.kind === 'daily' ? 100 : r.vsCode ? 52 : 0) + (r.code ? 130 : 0);
     let y = Math.max(52, Math.floor((gx.h - 60 - body) / 2));
     gx.panel(16, y, W - 32, 120, PAL.night, PAL.dusk);
     text(g, this.t.yourTime, W / 2, y + 12, { color: PAL.mist, scale: 2, align: 'center' });
@@ -1405,16 +1440,30 @@ export class App {
       drawMask(g, BOLT, W / 2 - 8, y - 4, BOLT_PAL, 2);
       text(g, this.t.dailyDone(r.place, r.of), W / 2, y + 30, { color: PAL.amber, scale: 2, align: 'center' });
       y += 64;
-      this.ui.button(gx, 'table', 16, y, W - 32, 52, this.t.big.table, () => this.openBoard(), 'main');
-      y += 60;
+      this.ui.button(gx, 'brag', 16, y, W - 32, 44, this.t.big.brag, () => {
+        const textS = this.t.dailyText(fmtS(r.ms), r.place, r.of);
+        this.shareResult('d', () => {
+          if (!share('daily', this.bot, textS)) this.say(textS);
+        });
+      }, 'main');
+      this.ui.button(gx, 'table', 16, y + 52, W - 32, 40, this.t.big.table, () => this.openBoard(), 'second');
+      y += 100;
     }
     if (r.code) {
       y += para(g, this.t.challengeHint, 24, y, W - 48, { color: PAL.white, scale: 2, lh: 20 }) + 12;
       const code = r.code;
       this.ui.button(gx, 'share', 16, y, W - 32, 52, this.t.big.share, () => {
-        this.invite(`c_${code}`, this.t.challengeText(fmtS(r.ms)), code);
+        this.shareResult(`c_${code}`, () => this.invite(`c_${code}`, this.t.challengeText(fmtS(r.ms)), code));
       }, 'main');
       y += 60;
+    } else if (r.vs && r.vsCode) {
+      // ответ на вызов: картинка «мой ответ» с тем же вызовом — его может принять любой в чате
+      const code = r.vsCode;
+      const vs = r.vs;
+      this.ui.button(gx, 'brag', 16, y, W - 32, 44, this.t.big.brag, () => {
+        this.shareResult(`c_${code}`, () => this.invite(`c_${code}`, this.t.answerText(fmtS(r.ms), vs.nick, fmtS(vs.ms)), code));
+      }, 'main');
+      y += 52;
     }
     this.ui.button(gx, 'menu', 16, Math.max(y + 12, gx.h - 60), W - 32, 44, this.t.big.menu, () => this.back());
   }

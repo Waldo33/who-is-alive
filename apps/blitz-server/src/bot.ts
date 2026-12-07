@@ -332,6 +332,45 @@ export class BlitzBot implements BotLike {
     return r.id;
   }
 
+  /**
+   * Готовое сообщение с картинкой результата (InlineQueryResultPhoto) для shareMessage: «c_КОД» — свой вызов или
+   * свой ответ на чужой, «d» — свой Задачник дня. Подпись и цифры — из учёта, не с телефона; кнопка ведёт в игру
+   * (тот же вызов — любой в чате может принять его; задачник). Null — показать нечего.
+   */
+  async preparePhoto(uid: string, query: string, lang: 'ru' | 'en', card: string): Promise<string | null> {
+    const t = BOT_TEXT[lang];
+    const photo = `${this.o.site}/card/${card}.jpg`;
+    const now = this.now();
+    const rec = this.o.store.player(uid);
+    if (!rec) return null;
+    let caption = '';
+    let button: Button;
+    const ch = /^c_([A-Za-z0-9]{6})$/.exec(query)?.[1];
+    if (ch) {
+      const c = this.o.store.challenge(ch, now);
+      if (!c) return null;
+      const mine = c.tries[uid];
+      if (c.owner === uid) caption = t.challenge(esc(c.nick), fmtMs(c.ms, lang));
+      else if (mine !== undefined) caption = t.challengeCard(esc(rec.nick), fmtMs(mine, lang), esc(c.nick), fmtMs(c.ms, lang));
+      else return null;
+      button = { text: t.accept, url: this.link(`c_${ch}`) };
+    } else if (query === 'd') {
+      const day = dayOf(now);
+      if (rec.daily?.day !== day) return null;
+      const rows = this.o.store.dailyRows(day);
+      caption = t.dailyCard(esc(rec.nick), fmtMs(rec.daily.ms, lang), rows.findIndex((r) => r.id === uid) + 1, rows.length);
+      button = { text: t.solve, url: this.link('daily') };
+    } else return null;
+    const r = await this.api<{ id: string }>('savePreparedInlineMessage', {
+      user_id: Number(uid),
+      result: { type: 'photo', id: query, photo_url: photo, thumbnail_url: photo, caption, parse_mode: 'HTML', reply_markup: { inline_keyboard: [[button]] } },
+      allow_user_chats: true,
+      allow_group_chats: true,
+      allow_channel_chats: true,
+    });
+    return r.id;
+  }
+
   /** Владельцу вызова — чем кончилось у друга. */
   challengeDone(owner: string, nick: string, ms: number, ownerMs: number): void {
     const rec = this.o.store.player(owner);

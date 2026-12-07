@@ -106,7 +106,8 @@ export type ServerMsg =
   | { t: 'react'; slot: number; r: number }
   /** Задачник дня / вызов: задача i из 5. */
   | { t: 'run'; kind: 'daily' | 'challenge'; i: number; of: number; view: PuzzleView; ms: number; ghost?: number[] }
-  | { t: 'runDone'; kind: 'daily' | 'challenge'; ms: number; wrongs: number; place: number; of: number; code?: string; vs?: { nick: string; ms: number } }
+  /** code — свой новый вызов; vs и vsCode — ответ на чужой (код — чтобы поделиться ответом). */
+  | { t: 'runDone'; kind: 'daily' | 'challenge'; ms: number; wrongs: number; place: number; of: number; code?: string; vs?: { nick: string; ms: number }; vsCode?: string }
   /** Таблица Задачника дня: весь клуб (лучшие и ты) и друзья (соперники по партиям и вызовам). */
   | { t: 'board'; of: number; top: BoardRow[]; friends: BoardRow[] }
   | { t: 'move'; url?: string }
