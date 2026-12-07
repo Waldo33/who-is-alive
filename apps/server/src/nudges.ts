@@ -16,8 +16,10 @@ import { shiftRiskOf } from './shift';
  *   - ночью (23:00–9:00 по времени игрока: пояс с телефона, нет — Москва для ru, UTC для en) не пишем;
  *   - звезда — одно сообщение на одну победу и только если после неё игрок не играл; ночью — пропускаем;
  *   - стикер недели — одно объявление на стикер, тем, кто играл за последние 30 дней (ночью — утром);
- *   - «Смена под угрозой» (game-core/shift.ts, казуальность 02.12.2026) — вечером (с 18:00 у игрока) того дня,
- *     когда серия от 2 дней оборвётся, если сегодня не сыграть; одно в день; кто не играл 30 дней — не пишем.
+ *   - «Смена под угрозой» (game-core/shift.ts, казуальность 02.12.2026) — тому, кто вчера играл, а сегодня ещё нет
+ *     (серия от 2 дней; сутки — по Москве); вечером у игрока (с 18:00), но только пока до конца московских суток
+ *     не больше 12 часов, — западнее Москвы вечер игрока — уже следующие сутки, там пишем, когда до конца суток
+ *     остаётся 6 часов; одно в день; кто не играл 30 дней — не пишем.
  *
  * Счётчики побед — в базе игрового сервера (tg_stats): работает там, где бот живёт в процессе игры.
  */
@@ -59,6 +61,21 @@ const fresh = (tgUser: number): NudgeState => ({ tgUser, off: false, dead: false
 const SHIFT_HOUR = 18;
 /** Серия короче — не напоминаем (один день — ещё не привычка). */
 const SHIFT_MIN = 2;
+/** До конца московских суток (когда серия оборвётся): вечером у игрока — не больше этого… */
+const SHIFT_LEFT_EVENING = 12 * HOUR;
+/** …а в любое (не ночное) время — когда осталось не больше этого. */
+const SHIFT_LEFT_ANY = 6 * HOUR;
+/** Москва: UTC+3 круглый год (game-core/premiere.ts › premiereDay). */
+const MSK = 3 * HOUR;
+
+/**
+ * Пора ли напоминать о смене: сутки смены — московские, а вечер — у игрока. Западнее Москвы «18:00 у игрока» —
+ * это уже следующие московские сутки: тогда «сыграй сегодня» пришло бы тому, кто играл пару часов назад.
+ */
+export function shiftTime(now: number, tz: number | null, lang: Lang): boolean {
+  const left = Date.parse(premiereDay(now) + 'T00:00:00Z') - MSK + DAY - now;
+  return left <= SHIFT_LEFT_ANY || (localHour(now, tz, lang) >= SHIFT_HOUR && left <= SHIFT_LEFT_EVENING);
+}
 
 /** Который час у игрока (0–23). */
 export function localHour(now: number, tz: number | null, lang: Lang): number {
@@ -143,8 +160,8 @@ export class Nudges {
   }
 
   /**
-   * «Смена под угрозой»: игрок вчера (или с дублёром — позавчера) играл, сегодня ещё нет, и без матча сегодня
-   * серия оборвётся. Пишем вечером, один раз за день, тем, кто играл за последние 30 дней. Ответ — сколько написали.
+   * «Смена под угрозой»: игрок вчера играл (хоть с какого телефона), сегодня ещё нет — сыграй, чтобы серия
+   * не прервалась. Пишем вечером, один раз за день, тем, кто играл за последние 30 дней. Ответ — сколько написали.
    */
   async shiftAll(): Promise<number> {
     const now = this.now();
@@ -152,7 +169,7 @@ export class Nudges {
     let sent = 0;
     for (const row of await this.d.store.nudgeActive(now - ACTIVE_MS)) {
       if (row.nudge?.shift === day || !mayWrite(row.nudge, row.lang, now)) continue;
-      if (localHour(now, row.nudge?.tz ?? null, row.lang) < SHIFT_HOUR) continue;
+      if (!shiftTime(now, row.nudge?.tz ?? null, row.lang)) continue;
       const r = await shiftRiskOf(this.d.store, row.tgUser, now);
       if (!r || !r.risk || r.streak < SHIFT_MIN) continue;
       const text = fmt(DICTS[row.lang].shop.botShiftRisk, { days: tp(row.lang, DICTS[row.lang].shift.days, r.streak) });

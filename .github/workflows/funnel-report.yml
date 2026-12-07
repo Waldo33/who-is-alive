@@ -1,6 +1,7 @@
 # Отчёт воронки новичка (казуальность, docs/casual.md): только агрегаты из analytics_events — числа по дням,
 # без устройств, имён и id. Лог публичный: весь вывод идёт через infra/redact.py, строки о конкретных игроках сюда не печатать.
-# Запуск — кнопкой: Actions → funnel-report → Run workflow (дней — сколько дней когорты, по умолчанию 14).
+# Запуск — кнопкой: Actions → funnel-report → Run workflow (дней — сколько дней когорты, по умолчанию 14)
+# или правкой этого файла в main (тогда 14 дней; последняя правка — 07.12, итоги недели продвижения).
 name: funnel-report
 
 on:
@@ -10,6 +11,9 @@ on:
         description: 'Сколько дней когорты новичков (1–60)'
         required: false
         default: '14'
+  push:
+    branches: [main]
+    paths: ['.github/workflows/funnel-report.yml']
 
 permissions:
   contents: read
@@ -62,6 +66,26 @@ jobs:
             count(*) filter (where exists (select 1 from ev where ev.device_id = c.device_id and ev.created_at >= c.t0 + interval '1 day' and ev.created_at < c.t0 + interval '2 days')) as d1,
             count(*) filter (where exists (select 1 from ev where ev.device_id = c.device_id and ev.created_at >= c.t0 + interval '7 days' and ev.created_at < c.t0 + interval '8 days')) as d7
           from c group by 1 order by 1;
+
+          \echo '── Откуда пришли новички: первая метка устройства (src0: threads, pikabu, vk, shorts, tiktok, club…; direct — без метки)'
+          with first_seen as (
+            select device_id, min(created_at) t0 from analytics_events where device_id is not null group by 1
+          ), c as (
+            select f.device_id, (select e.props->>'src0' from analytics_events e
+                where e.device_id = f.device_id and e.props ? 'src0' order by e.created_at limit 1) as src0
+            from first_seen f where f.t0 > now() - interval '$DAYS days'
+          )
+          select coalesce(c.src0, '?') as src0, count(*) as new_dev,
+            count(*) filter (where exists (select 1 from analytics_events e where e.device_id = c.device_id and e.name = 'match_start')) as match_start,
+            count(*) filter (where exists (select 1 from analytics_events e where e.device_id = c.device_id and e.name = 'match_end')) as match_end,
+            count(*) filter (where exists (select 1 from analytics_events e where e.device_id = c.device_id and e.name = 'match_start'
+              and coalesce((e.props->>'players')::int, 0) - coalesce((e.props->>'ai')::int, 0) > 1)) as with_friends
+          from c group by 1 order by new_dev desc limit 30;
+
+          \echo '── Заходы по метке захода (src) за период: сколько устройств открыли игру по ссылке из поста'
+          select props->>'src' as src, count(distinct device_id) as dev
+          from analytics_events where props->>'src' is not null and created_at > now() - interval '$DAYS days'
+          group by 1 order by dev desc limit 30;
 
           \echo '── Первый матч новичка (newbie): дубли — сколько, в кадре до конца, стоп-кадр понят (вовремя / всего команд)'
           select (props->>'round')::int as take, count(*) as takes,

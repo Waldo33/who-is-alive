@@ -1,0 +1,128 @@
+import type { RoundKind } from './match';
+import type { PuzzleView } from './puzzle';
+import type { Theme } from './bank';
+
+/**
+ * Сообщения «Блиц-клуба» поверх WebSocket (/ws): общие для сервера (apps/blitz-server, там же проверка
+ * формы zod) и телефона (apps/blitz-web › net.ts). Менять только расширением: открытые вкладки живут на
+ * прошлой версии (как у Массовки и Хрюны).
+ */
+
+export interface Profile {
+  nick: string;
+  rating: number;
+  rank: number;
+  /** 0..1 до следующего разряда. */
+  rankP: number;
+  matches: number;
+  wins: number;
+  streak: number;
+  spare: number;
+  /** План дня: задания и прогресс. */
+  plan: { id: string; n: number; goal: number }[];
+  planDone: boolean;
+  /** Задачник дня пройден: время (мс) и ошибки; null — ещё нет. */
+  daily: { ms: number; wrongs: number; place: number; of: number } | null;
+  /** Новичок: ещё нет доигранного матча. */
+  newbie: boolean;
+  stickers: string[];
+  badges: string[];
+  /** Счёт встреч с друзьями (последние соперники). */
+  rivals: { nick: string; me: number; them: number }[];
+  bolts: number;
+  fastest: number;
+}
+
+export interface SeatView {
+  nick: string;
+  ai: boolean;
+  online: boolean;
+  rank: number;
+}
+
+export interface RoomSettings {
+  target: 5 | 7 | 10;
+  handicap: boolean;
+  /** Тема задач (bank.ts › THEMES); старый клиент не знает — значит «вперемешку». */
+  theme?: Theme;
+}
+
+export interface MatchPlayerView {
+  nick: string;
+  ai: boolean;
+  rank: number;
+  /** Фора, мс (часы над аватаром видят все). */
+  delay: number;
+}
+
+export interface ResultRow {
+  nick: string;
+  ai: boolean;
+  score: number;
+  wins: number;
+  fastest: number;
+}
+
+/** Итог матча — каждому свой (рейтинг, задания, стикеры). */
+export interface MyResult {
+  won: boolean;
+  rating0: number;
+  rating: number;
+  rank0: number;
+  rank: number;
+  streak: number;
+  streakSaved: boolean;
+  streakMark: number;
+  plan: { id: string; n: number; goal: number }[];
+  planComplete: boolean;
+  stickers: string[];
+  /** Задача матча: самая быстрая победа (для карточки вызова). */
+  best?: { id: string; ms: number };
+}
+
+/** Сервер → телефон. */
+export type ServerMsg =
+  /** Профиль; bot — имя Telegram-бота (ссылки t.me/<бот>), emoji — статус → custom_emoji_id (setEmojiStatus), pack — имя стикерпака игрока. */
+  | { t: 'me'; p: Profile; bot?: string; emoji?: Record<string, string>; pack?: string }
+  | { t: 'lobby'; code: string; you: number; host: number; seats: SeatView[]; settings: RoomSettings }
+  | { t: 'start'; slot: number; players: MatchPlayerView[]; target: number; roundMs: number; newbie: boolean }
+  | { t: 'round'; n: number; kind: RoundKind; in: number; who: number[] }
+  | { t: 'show'; n: number; idx: number; view: PuzzleView; left: number }
+  | { t: 'reply'; reply: string; fen: string }
+  | { t: 'wrong'; slot: number; ms: number; out: boolean }
+  | { t: 'hint'; sq: string }
+  | { t: 'won'; n: number; slot: number; ms: number; points: number; bonus: string[]; solution: string[]; scores: number[] }
+  | { t: 'timeout'; n: number; solution: string[] }
+  | { t: 'end'; winner: number; rows: ResultRow[]; mine: MyResult | null }
+  | { t: 'react'; slot: number; r: number }
+  /** Задачник дня / вызов: задача i из 5. */
+  | { t: 'run'; kind: 'daily' | 'challenge'; i: number; of: number; view: PuzzleView; ms: number; ghost?: number[] }
+  | { t: 'runDone'; kind: 'daily' | 'challenge'; ms: number; wrongs: number; place: number; of: number; code?: string; vs?: { nick: string; ms: number } }
+  | { t: 'move'; url?: string }
+  | { t: 'pong'; n: number }
+  | { t: 'error'; error: string }
+  /** Готовое сообщение для shareMessage; null — делиться старым путём. */
+  | { t: 'prepared'; q: string; id: string | null };
+
+/** Телефон → сервер. */
+export type ClientMsgT =
+  | { t: 'hello'; init: string; lang?: string }
+  | { t: 'play' }
+  | { t: 'create' }
+  | { t: 'join'; code: string }
+  | { t: 'set'; settings: Partial<RoomSettings> }
+  | { t: 'start'; ai?: boolean }
+  | { t: 'move'; uci: string }
+  | { t: 'react'; r: number }
+  | { t: 'again' }
+  | { t: 'leave' }
+  | { t: 'daily' }
+  | { t: 'challenge'; code?: string }
+  | { t: 'ping'; n: number }
+  /** Сменить ник; пустой — вернуть имя из Telegram. */
+  | { t: 'nick'; nick: string }
+  /** Подготовить карточку для WebApp.shareMessage: «r_КОД» — свой стол, «c_КОД» — свой вызов. */
+  | { t: 'share'; q: string };
+
+/** Реакции между раундами (без свободного чата — модерация не нужна). */
+export const REACTIONS = 6;

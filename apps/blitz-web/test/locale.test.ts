@@ -1,0 +1,45 @@
+import { describe, expect, it } from 'vitest';
+import { BADGES, RANKS, STICKERS, TASKS } from '@kto/blitz-core';
+import { DICTS } from '../src/locale';
+
+describe('тексты Блиц-клуба', () => {
+  for (const [lang, d] of Object.entries(DICTS)) {
+    it(`${lang}: крупные строки влезают в экран (≤ 21 знака)`, () => {
+      for (const [k, s] of Object.entries(d.big)) expect([...s].length, `${k}: ${s}`).toBeLessThanOrEqual(21);
+      for (const s of Object.values(d.kind)) expect([...s].length).toBeLessThanOrEqual(21);
+    });
+    it(`${lang}: есть подписи всех стикеров, статусов, заданий и разрядов`, () => {
+      for (const s of STICKERS) {
+        const lines = (d.sticker[s.id] ?? '').split('\n');
+        expect(d.sticker[s.id], s.id).toBeTruthy();
+        expect(lines.length).toBeLessThanOrEqual(2);
+        // крупно — до 7 знаков в строке, мелко — до 14 (стикер 128 пикселей)
+        for (const l of lines) expect([...l].length, `${s.id}: ${l}`).toBeLessThanOrEqual(14);
+      }
+      for (const b of BADGES) expect(d.badge[b.id], b.id).toBeTruthy();
+      for (const t of TASKS) expect(d.task[t.id], t.id).toBeTruthy();
+      expect(d.task.daily).toBeTruthy();
+      expect(d.ranks).toHaveLength(RANKS.length);
+      expect(d.reactions).toHaveLength(6);
+    });
+    it(`${lang}: строки меню и итогов (×1) не длиннее 40 знаков`, () => {
+      for (const s of Object.values(d.task)) expect([...s].length, s).toBeLessThanOrEqual(40);
+      for (const s of Object.values(d.badge)) expect([...s].length, s).toBeLessThanOrEqual(30);
+      expect([...d.streak(30)].length).toBeLessThanOrEqual(30);
+    });
+  }
+
+  it('без «найти живого» и прочего отклонённого', () => {
+    const all = JSON.stringify(DICTS).toLowerCase();
+    for (const bad of ['живого', 'живой']) expect(all).not.toContain(bad);
+  });
+
+  it('множественное число: 1 день, 3 дня, 5 дней, 21 день', () => {
+    const d = DICTS.ru;
+    expect(d.streak(1)).toBe('1 день подряд');
+    expect(d.streak(3)).toBe('3 дня подряд');
+    expect(d.streak(5)).toBe('5 дней подряд');
+    expect(d.streak(11)).toBe('11 дней подряд');
+    expect(d.streak(21)).toBe('21 день подряд');
+  });
+});

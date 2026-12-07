@@ -21,6 +21,62 @@ importers:
         specifier: 8.72.1
         version: 8.72.1(eslint@9.39.5)(typescript@5.9.3)
 
+  apps/blitz-server:
+    dependencies:
+      '@kto/blitz-core':
+        specifier: workspace:*
+        version: link:../../packages/blitz-core
+      ws:
+        specifier: 8.23.0
+        version: 8.23.0
+      zod:
+        specifier: 3.25.76
+        version: 3.25.76
+    devDependencies:
+      '@types/node':
+        specifier: 22.20.5
+        version: 22.20.5
+      '@types/ws':
+        specifier: 8.18.2
+        version: 8.18.2
+      esbuild:
+        specifier: 0.28.2
+        version: 0.28.2
+      tsx:
+        specifier: 4.23.15
+        version: 4.23.15
+      typescript:
+        specifier: 5.9.3
+        version: 5.9.3
+      vitest:
+        specifier: 3.2.7
+        version: 3.2.7(@types/node@22.20.5)(tsx@4.23.15)
+
+  apps/blitz-web:
+    dependencies:
+      '@fontsource/press-start-2p':
+        specifier: 5.3.0
+        version: 5.3.0
+      '@kto/assets':
+        specifier: workspace:*
+        version: link:../../packages/assets
+      '@kto/blitz-core':
+        specifier: workspace:*
+        version: link:../../packages/blitz-core
+      chess.js:
+        specifier: 1.4.0
+        version: 1.4.0
+    devDependencies:
+      esbuild:
+        specifier: 0.28.2
+        version: 0.28.2
+      typescript:
+        specifier: 5.9.3
+        version: 5.9.3
+      vitest:
+        specifier: 3.2.7
+        version: 3.2.7(@types/node@22.20.5)(tsx@4.23.15)
+
   apps/hryuna-server:
     dependencies:
       '@kto/hryuna-core':
@@ -186,6 +242,25 @@ importers:
       typescript:
         specifier: 5.9.3
         version: 5.9.3
+
+  packages/blitz-core:
+    dependencies:
+      chess.js:
+        specifier: 1.4.0
+        version: 1.4.0
+    devDependencies:
+      '@types/node':
+        specifier: 22.20.5
+        version: 22.20.5
+      typescript:
+        specifier: 5.9.3
+        version: 5.9.3
+      vite-node:
+        specifier: 3.2.4
+        version: 3.2.4(@types/node@22.20.5)(tsx@4.23.15)
+      vitest:
+        specifier: 3.2.7
+        version: 3.2.7(@types/node@22.20.5)(tsx@4.23.15)
 
   packages/game-core:
     devDependencies:
@@ -1053,6 +1128,9 @@ packages:
   check-error@2.1.3:
     resolution: {integrity: sha512-PAJdDJusoxnwm1VwW07VWwUN1sl7smmC3OKggvndJFadxxDRyFJBX/ggnu/KE4kQAB7a3Dp8f/YXC1FlUprWmA==}
     engines: {node: '>= 16'}
+
+  chess.js@1.4.0:
+    resolution: {integrity: sha512-BBJgrrtKQOzFLonR0l+k64A98NLemPwNsCskwb+29bRwobUa4iTm51E1kwGPbWXAcfdDa18nad6vpPPKPWarqw==}
 
   client-only@0.0.1:
     resolution: {integrity: sha512-IV3Ou0jSMzZrd3pZ48nLkT9DA7Ag1pnPzaiQhpW7c3RbcqqzvzzVu+L8gfqMp/8IM2MQtSiqaCxrrcfu8I8rMA==}
@@ -2449,6 +2527,8 @@ snapshots:
       supports-color: 7.2.0
 
   check-error@2.1.3: {}
+
+  chess.js@1.4.0: {}
 
   client-only@0.0.1: {}
 

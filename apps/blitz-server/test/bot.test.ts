@@ -1,0 +1,240 @@
+import { describe, expect, it } from 'vitest';
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { BADGES, STICKERS } from '@kto/blitz-core';
+import { BlitzBot, botLang, esc } from '../src/bot';
+import { BOT_TEXT, fmtMs } from '../src/bot-text';
+import { Store } from '../src/store';
+
+const TOKEN = '123456:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+
+/** Telegram понарошку: запоминает вызовы. */
+function fakeTg(opts: { noSet?: boolean } = {}) {
+  const calls: { method: string; body: Record<string, unknown> | FormData }[] = [];
+  const f = (async (url: string, init: { body: string | FormData }) => {
+    const method = String(url).split('/').pop()!;
+    const body = typeof init.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : init.body;
+    calls.push({ method, body });
+    if (method === 'getStickerSet' && opts.noSet) return new Response(JSON.stringify({ ok: false, description: 'STICKERSET_INVALID' }));
+    const result =
+      method === 'getMe'
+        ? { username: 'BlitzClubBot' }
+        : method === 'savePreparedInlineMessage'
+          ? { id: 'P1' }
+          : method.startsWith('getMy')
+            ? { name: '', description: '', short_description: '' }
+            : method === 'getStickerSet'
+              ? { stickers: BADGES.map((b, i) => ({ file_id: `f${i}`, emoji: b.emoji, custom_emoji_id: `ce${i}` })) }
+              : true;
+    return new Response(JSON.stringify({ ok: true, result }));
+  }) as unknown as typeof fetch;
+  return { calls, f };
+}
+
+const msg = (text: string, o: { lang?: string; chat?: number; type?: string } = {}) => ({
+  update_id: 1,
+  message: { message_id: 1, chat: { id: o.chat ?? 42, type: o.type ?? 'private' }, from: { id: 42, language_code: o.lang ?? 'ru', first_name: 'Аня' }, text },
+});
+
+describe('бот Блиц-клуба', () => {
+  it('тексты влезают в лимиты Telegram, разметка — только <b>', () => {
+    for (const t of Object.values(BOT_TEXT)) {
+      expect(t.name.length).toBeLessThanOrEqual(64);
+      expect(t.short.length).toBeLessThanOrEqual(120);
+      expect(t.description.length).toBeLessThanOrEqual(512);
+      for (const c of t.commands) expect(c.description.length).toBeLessThanOrEqual(256);
+      for (const s of [t.start, t.help, t.invite('ABCD'), t.challenge('Аня', '12 с'), t.remind(5), t.challengeDone('A', '1', '2', true)]) {
+        expect(s.length).toBeLessThanOrEqual(4096);
+        expect(s.replace(/<\/?b>/g, '')).not.toMatch(/[<>]/);
+      }
+    }
+  });
+
+  it('язык, время, экранирование имён', () => {
+    expect(botLang('ru')).toBe('ru');
+    expect(botLang('uk')).toBe('ru');
+    expect(botLang('en-US')).toBe('en');
+    expect(fmtMs(12_400, 'ru')).toBe('12.4 с');
+    expect(fmtMs(65_000, 'en')).toBe('1:05');
+    expect(esc('<b>x</b>&')).toBe('&lt;b&gt;x&lt;/b&gt;&amp;');
+  });
+
+  it('setup: вебхук с секретом из ключа, профиль, статусы из готового набора', async () => {
+    const tg = fakeTg();
+    const bot = new BlitzBot({ token: TOKEN, site: 'https://blitz.example', store: new Store(null), fetch: tg.f, log: () => undefined });
+    await bot.setup();
+    const hook = tg.calls.find((c) => c.method === 'setWebhook')!.body as Record<string, unknown>;
+    expect(hook.url).toBe('https://blitz.example/tg/hook');
+    expect(hook.secret_token).toBe(bot.hookSecret);
+    expect(bot.hookSecret).not.toContain(TOKEN.split(':')[1]);
+    expect(bot.verify(bot.hookSecret)).toBe(true);
+    expect(bot.verify('nope')).toBe(false);
+    expect(bot.emoji.rank_p).toBe('ce0');
+    expect(Object.keys(bot.emoji)).toHaveLength(BADGES.length);
+  });
+
+  it('/start: кнопка игры; r_КОД — стол; c_КОД — вызов; игрок разрешил писать', async () => {
+    const tg = fakeTg();
+    const store = new Store(null);
+    store.touch('42', 'Аня', 'ru', 0);
+    store.addChallenge({ code: 'Ab12Cd', owner: '1', nick: '<Боря>', ids: [], times: [], ms: 31_000, wrongs: 0, at: Date.now(), tries: {} });
+    const bot = new BlitzBot({ token: TOKEN, site: 'https://blitz.example', store, fetch: tg.f });
+    await bot.onUpdate(msg('/start'));
+    let sent = tg.calls.at(-1)!.body as Record<string, unknown>;
+    expect(sent.text).toBe(BOT_TEXT.ru.start);
+    expect(store.player('42')!.chat).toBe(true);
+    await bot.onUpdate(msg('/start r_QWER'));
+    sent = tg.calls.at(-1)!.body as Record<string, unknown>;
+    const rows = (sent.reply_markup as { inline_keyboard: { web_app: { url: string } }[][] }).inline_keyboard;
+    expect(rows[0][0].web_app.url).toBe('https://blitz.example/?src=tg&start=r_QWER');
+    await bot.onUpdate(msg('/start c_Ab12Cd'));
+    sent = tg.calls.at(-1)!.body as Record<string, unknown>;
+    expect(sent.text).toContain('&lt;Боря&gt;');
+    expect(sent.text).toContain('31.0 с');
+  });
+
+  it('в группе — ссылка t.me вместо web_app; чужая команда другому боту — молчим', async () => {
+    const tg = fakeTg();
+    const bot = new BlitzBot({ token: TOKEN, site: 'https://blitz.example', store: new Store(null), fetch: tg.f });
+    await bot.setup();
+    const n = tg.calls.length;
+    await bot.onUpdate(msg('/play@OtherBot', { type: 'group', chat: -5 }));
+    expect(tg.calls.length).toBe(n);
+    await bot.onUpdate(msg('/play', { type: 'group', chat: -5 }));
+    const rows = ((tg.calls.at(-1)!.body as Record<string, unknown>).reply_markup as { inline_keyboard: { url: string }[][] }).inline_keyboard;
+    expect(rows[0][0].url).toBe('https://t.me/BlitzClubBot?startapp=play');
+  });
+
+  it('не больше 5 ответов в чат за 10 секунд', async () => {
+    const tg = fakeTg();
+    const bot = new BlitzBot({ token: TOKEN, site: 'https://blitz.example', store: new Store(null), fetch: tg.f, now: () => 1000 });
+    for (let i = 0; i < 9; i++) await bot.onUpdate(msg('/help'));
+    expect(tg.calls.filter((c) => c.method === 'sendMessage')).toHaveLength(5);
+  });
+
+  it('inline: карточка вызова со ссылкой на игру', async () => {
+    const tg = fakeTg();
+    const store = new Store(null);
+    store.addChallenge({ code: 'Ab12Cd', owner: '1', nick: 'Боря', ids: [], times: [], ms: 31_000, wrongs: 0, at: Date.now(), tries: {} });
+    const bot = new BlitzBot({ token: TOKEN, site: 'https://blitz.example', store, fetch: tg.f });
+    await bot.setup();
+    await bot.onUpdate({ inline_query: { id: 'q', query: 'c_Ab12Cd', from: { id: 42, language_code: 'ru' } } });
+    const res = (tg.calls.at(-1)!.body as { results: { id: string; reply_markup: { inline_keyboard: { url: string }[][] } }[] }).results;
+    expect(res[0].id).toBe('c_Ab12Cd');
+    expect(res[0].reply_markup.inline_keyboard[0][0].url).toBe('https://t.me/BlitzClubBot?startapp=c_Ab12Cd');
+  });
+
+  it('«Позвать» из игры: готовая карточка стола для shareMessage — одна, с кнопкой «Сесть за стол»', async () => {
+    const tg = fakeTg();
+    const bot = new BlitzBot({
+      token: TOKEN,
+      site: 'https://blitz.example',
+      store: new Store(null),
+      fetch: tg.f,
+    });
+    await bot.setup();
+    expect(await bot.prepare('42', 'r_ABCD', 'ru')).toBe('P1');
+    const body = tg.calls.at(-1)!.body as {
+      user_id: number;
+      result: {
+        id: string;
+        reply_markup: { inline_keyboard: { text: string; url: string }[][] };
+      };
+    };
+    expect(body.user_id).toBe(42);
+    expect(body.result.id).toBe('r_ABCD');
+    expect(body.result.reply_markup.inline_keyboard[0][0]).toEqual({
+      text: BOT_TEXT.ru.join,
+      url: 'https://t.me/BlitzClubBot?startapp=r_ABCD',
+    });
+    // вызова нет — карточки нет, игра делится запасным путём
+    expect(await bot.prepare('42', 'c_Zz99Zz', 'ru')).toBeNull();
+  });
+
+  it('напоминание о серии — вечером, раз в день, только тем, кто разрешил', async () => {
+    const tg = fakeTg();
+    const store = new Store(null);
+    const evening = Date.UTC(2026, 11, 7, 17);
+    const day = Math.floor((evening + 3 * 3600_000) / 86_400_000);
+    const a = store.touch('1', 'Аня', 'ru', 0);
+    a.chat = true;
+    a.streak = { last: day - 1, days: 4, best: 4, spare: 1 };
+    const b = store.touch('2', 'Боря', 'ru', 0);
+    b.streak = { last: day - 1, days: 4, best: 4, spare: 1 };
+    const bot = new BlitzBot({ token: TOKEN, site: 'https://blitz.example', store, fetch: tg.f, now: () => evening });
+    expect(await bot.remindTick()).toBe(1);
+    expect(await bot.remindTick()).toBe(0);
+    const morning = new BlitzBot({ token: TOKEN, site: 'https://blitz.example', store, fetch: tg.f, now: () => Date.UTC(2026, 11, 8, 6) });
+    expect(await morning.remindTick()).toBe(0);
+  });
+
+  it('стикерпак: создаётся из выданных стикеров, приманка — последней; потом дописывается', async () => {
+    const tg = fakeTg();
+    const art = mkdtempSync(join(tmpdir(), 'blitz-art-'));
+    for (const s of STICKERS) writeFileSync(join(art, `${s.id}.png`), Buffer.from([137, 80, 78, 71]));
+    const store = new Store(null);
+    const p = store.touch('42', 'Аня', 'ru', 0);
+    p.chat = true;
+    p.stickers = ['blunder', 'mate'];
+    const bot = new BlitzBot({ token: TOKEN, site: 'https://blitz.example', store, fetch: tg.f, art });
+    await bot.setup();
+    expect(await bot.syncPack('42')).toBe(2);
+    const create = tg.calls.find((c) => c.method === 'createNewStickerSet' && (c.body as FormData).get('name') === 'bc42_by_BlitzClubBot')!.body as FormData;
+    const list = JSON.parse(String(create.get('stickers'))) as { emoji_list: string[] }[];
+    expect(list.map((s) => s.emoji_list[0])).toEqual(['😱', '👑', '♟']);
+    expect(p.pack).toEqual(['blunder', 'mate', 'lure']);
+    p.stickers.push('bolt');
+    expect(await bot.syncPack('42')).toBe(1);
+    expect(tg.calls.some((c) => c.method === 'addStickerToSet')).toBe(true);
+    expect(tg.calls.some((c) => c.method === 'setStickerPositionInSet')).toBe(true);
+    expect(await bot.syncPack('42')).toBe(0);
+    // в названии — ссылка на бота
+    expect(create.get('title')).toBe('Аня · Блиц-клуб @BlitzClubBot');
+  });
+
+  it('старый пак без ссылки на бота переименовывается при запуске', async () => {
+    const tg = fakeTg();
+    const art = mkdtempSync(join(tmpdir(), 'blitz-art-'));
+    const store = new Store(null);
+    const p = store.touch('42', 'Очень-очень длинный ник шахматиста из клуба', 'en', 0);
+    p.stickers = ['blunder', 'lure'];
+    p.pack = ['blunder', 'lure'];
+    const bot = new BlitzBot({ token: TOKEN, site: 'https://blitz.example', store, fetch: tg.f, art });
+    await bot.setup();
+    await new Promise((r) => setTimeout(r, 20));
+    const set = tg.calls.find((c) => c.method === 'setStickerSetTitle')!.body as { name: string; title: string };
+    expect(set.name).toBe('bc42_by_BlitzClubBot');
+    expect(set.title.endsWith(' · Blitz Club @BlitzClubBot')).toBe(true);
+    expect([...set.title].length).toBeLessThanOrEqual(64);
+    expect(p.packTitle).toBe(set.title);
+  });
+
+  it('набор статусов без BLITZ_BADGES_OWNER: владелец — первый игрок, написавший боту', async () => {
+    const tg = fakeTg({ noSet: true });
+    const art = mkdtempSync(join(tmpdir(), 'blitz-art-'));
+    mkdirSync(join(art, 'badges'));
+    for (const b of BADGES) writeFileSync(join(art, 'badges', `${b.id}.png`), Buffer.from([137, 80, 78, 71]));
+    const store = new Store(null);
+    store.touch('555', 'Поздний', 'ru', 2000).chat = true;
+    store.touch('111', 'Первый', 'ru', 1000).chat = true;
+    store.touch('99', 'Без чата', 'ru', 10);
+    const bot = new BlitzBot({ token: TOKEN, site: 'https://blitz.example', store, fetch: tg.f, art, log: () => undefined });
+    expect(bot.badgesOwner()).toBe('111');
+    await bot.setup();
+    const create = tg.calls.find((c) => c.method === 'createNewStickerSet')!.body as FormData;
+    expect(create.get('user_id')).toBe('111');
+  });
+
+  it('набор статусов собирается сам, если его нет и задан владелец', async () => {
+    const tg = fakeTg({ noSet: true });
+    const art = mkdtempSync(join(tmpdir(), 'blitz-art-'));
+    mkdirSync(join(art, 'badges'));
+    for (const b of BADGES) writeFileSync(join(art, 'badges', `${b.id}.png`), Buffer.from([137, 80, 78, 71]));
+    const bot = new BlitzBot({ token: TOKEN, site: 'https://blitz.example', store: new Store(null), fetch: tg.f, art, owner: '777', log: () => undefined });
+    await bot.setup();
+    const create = tg.calls.find((c) => c.method === 'createNewStickerSet')!.body as FormData;
+    expect(create.get('sticker_type')).toBe('custom_emoji');
+    expect(create.get('user_id')).toBe('777');
+  });
+});

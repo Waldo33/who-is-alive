@@ -1,0 +1,154 @@
+# «Блиц-клуб» (docs/blitz.md): статический клиент на blitz.benobody.app. Отдельно от выкладок Массовки:
+# своя папка /opt/blitz/web, свой блок Caddy (/etc/caddy/sites/blitz.caddy) — вынести можно, не трогая их.
+# Сервер (apps/blitz-server) — служба blitz@blue|green, Caddy ведёт к ней /ws и вебхук бота /tg/hook.
+name: blitz-deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      skip_ci:
+        description: 'Не ждать CI (только для аварийной выкладки)'
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    paths:
+      - 'apps/blitz-web/**'
+      - 'apps/blitz-server/**'
+      - 'packages/blitz-core/**'
+      - 'packages/assets/**'
+      - 'infra/blitz/**'
+      - '.github/workflows/blitz-deploy.yml'
+      - 'infra/ci-wait.sh'
+
+concurrency:
+  group: blitz-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  # ci-wait.sh читает прогоны CI этого коммита
+  actions: read
+
+jobs:
+  deploy:
+    # стоп-кран общий с Массовкой: DEPLOY_FREEZE=1 — push не выкладывает, только запуск вручную
+    if: vars.DEPLOY_FREEZE != '1' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    # секреты прода — только в окружении production, а оно пускает только ветку main (docs/security.md)
+    environment: production
+    timeout-minutes: 30
+    env:
+      TWC_TOKEN: ${{ secrets.TWC_TOKEN }}
+      # пока на той же машине, что Массовка (Нидерланды); переезд — другое имя здесь
+      SERVER_NAME: massovka-eu
+      SSH_OPTS: -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=20 -o ServerAliveInterval=15 -o LogLevel=ERROR
+      HOST: blitz.benobody.app
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --filter @kto/blitz-web... --filter @kto/blitz-server...
+
+      - name: Тесты Блиц-клуба
+        run: |
+          pnpm --filter @kto/blitz-core test
+          pnpm --filter @kto/blitz-server test
+          pnpm --filter @kto/blitz-web test
+
+      - name: Сборка клиента
+        run: |
+          pnpm --filter @kto/blitz-web build
+          tar -czf /tmp/blitz-web.tar.gz -C apps/blitz-web/dist .
+          pnpm --filter @kto/blitz-server build
+          # картинки стикеров и статусов для бота (рисует код клиента, в репозитории — apps/blitz-server/stickers)
+          tar -czf /tmp/blitz-stickers.tar.gz -C apps/blitz-server/stickers .
+          ls -la apps/blitz-web/dist /tmp/blitz-web.tar.gz
+
+      - name: Дождаться зелёного CI
+        if: ${{ !inputs.skip_ci }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: infra/ci-wait.sh
+
+      - name: Сервер
+        id: srv
+        env:
+          # только найти: серверы создаёт game-deploy
+          FIND_ONLY: '1'
+        run: |
+          python3 -m venv /tmp/py && /tmp/py/bin/pip install -q cryptography
+          /tmp/py/bin/python infra/game/provision.py
+
+      - name: Залить
+        if: steps.srv.outputs.ip != ''
+        env:
+          IP: ${{ steps.srv.outputs.ip }}
+          BOT_TOKEN: ${{ secrets.BLITZ_BOT_TOKEN }}
+          BADGES_OWNER: ${{ vars.BLITZ_BADGES_OWNER }}
+        run: |
+          ssh $SSH_OPTS root@$IP 'rm -rf /tmp/deploy-blitz && mkdir -p /tmp/deploy-blitz'
+          scp $SSH_OPTS -q /tmp/blitz-web.tar.gz root@$IP:/tmp/deploy-blitz/web.tar.gz
+          scp $SSH_OPTS -q apps/blitz-server/dist/blitz-server.mjs packages/blitz-core/data/bank.json root@$IP:/tmp/deploy-blitz/
+          scp $SSH_OPTS -q /tmp/blitz-stickers.tar.gz root@$IP:/tmp/deploy-blitz/stickers.tar.gz
+          scp $SSH_OPTS -q infra/blitz/site.sh infra/blitz/caddy-site.sh infra/game/caddy.sh root@$IP:/tmp/deploy-blitz/
+          # ключ Telegram-бота Блиц-клуба — файлом по SSH (не в командной строке и не в логах); нет секрета — сервер без бота
+          if [ -n "$BOT_TOKEN" ]; then
+            ( umask 077; printf 'BLITZ_BOT_TOKEN=%s\n' "$BOT_TOKEN" > /tmp/blitz-bot.env
+              # владелец набора эмодзи статусов (Telegram id) — переменная репозитория, не секрет
+              [ -n "$BADGES_OWNER" ] && printf 'BLITZ_BADGES_OWNER=%s\n' "$BADGES_OWNER" >> /tmp/blitz-bot.env || true )
+            scp $SSH_OPTS -q /tmp/blitz-bot.env root@$IP:/tmp/deploy-blitz/bot.env
+            rm -f /tmp/blitz-bot.env
+          else
+            echo "::warning::BLITZ_BOT_TOKEN не задан в GitHub Secrets — бот Блиц-клуба не настроен"
+          fi
+          # в выводе может оказаться журнал службы: через фильтр личных данных (логи Actions публичные);
+          # pipefail — иначе упавший site.sh молча «проходит» (фильтр в конце трубы всегда успешен)
+          set -o pipefail
+          ssh $SSH_OPTS root@$IP "SHA=${GITHUB_SHA} bash /tmp/deploy-blitz/site.sh" 2>&1 | python3 infra/redact.py
+
+      - name: Проверка снаружи
+        if: steps.srv.outputs.ip != ''
+        env:
+          IP: ${{ steps.srv.outputs.ip }}
+        run: |
+          # куда смотрит DNS: запись *.benobody.app должна вести на этот сервер, иначе Caddy не получит сертификат
+          dns=$(dig +short A "$HOST" @1.1.1.1 | tail -1 || true)
+          echo "DNS $HOST → ${dns:-нет записи}, сервер $IP"
+          if [ "$dns" != "$IP" ]; then
+            echo "::warning::$HOST смотрит не на сервер Блиц-клуба ($IP), а на «${dns:-ничего}»: поправить запись *.benobody.app или добавить blitz"
+            exit 0
+          fi
+          # именно этот сервер, куда бы ни смотрел DNS; первый запрос ждёт выпуска сертификата
+          c() { curl -s --resolve "$HOST:443:$IP" --retry 3 --retry-all-errors "$@"; }
+          for _ in $(seq 1 24); do
+            [ "$(c -o /dev/null -w '%{http_code}' "https://$HOST/" || true)" = 200 ] && break
+            sleep 5
+          done
+          js=$(c "https://$HOST/" | grep -o 'app-[0-9a-f]*\.js' | head -1)
+          for p in / "/$js" /nope; do
+            printf '%-24s ' "$p"; c -o /dev/null -w '%{http_code} %{size_download}B %{time_total}s\n' "https://$HOST$p"
+          done
+          test "$(c -o /dev/null -w '%{http_code}' "https://$HOST/")" = 200
+          test "$(c -o /dev/null -w '%{http_code}' "https://$HOST/$js")" = 200
+          # сервер за Caddy: версия этого коммита
+          c "https://$HOST/health"; echo
+          c "https://$HOST/health" | grep -q "\"version\":\"$GITHUB_SHA\""
+          # бот Блиц-клуба: сервер узнал своё имя у Telegram (вебхук и профиль ставит сам) — иначе предупреждение
+          c "https://$HOST/health" | grep -q '"bot":"' || echo "::warning::бот Блиц-клуба не поднялся (нет ключа или Telegram не ответил) — смотреть журнал службы blitz@<цвет> на сервере"
+
+      - name: Тревога о неудачной выкладке
+        if: failure()
+        env:
+          TOKEN: ${{ secrets.ALERTS_BOT_TOKEN }}
+          CHAT: '-5387784292'
+          URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          [ -n "$TOKEN" ] || exit 0
+          text="🔴 Выкладка Блиц-клуба не прошла: $(git log -1 --format=%s | cut -c1-80)
+          $URL"
+          curl -s -m 15 -X POST "https://api.telegram.org/bot$TOKEN/sendMessage" -H 'Content-Type: application/json' \
+            -d "$(jq -nc --arg c "$CHAT" --arg t "$text" '{chat_id: $c, text: $t, disable_web_page_preview: true}')" >/dev/null || true

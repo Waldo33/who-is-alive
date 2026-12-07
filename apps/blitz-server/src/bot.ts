@@ -1,0 +1,477 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { BADGES, dayOf, packOrder, stickerDef, streakAtRisk } from '@kto/blitz-core';
+import { BOT_TEXT, fmtMs } from './bot-text';
+import type { BotLang } from './bot-text';
+import type { BotLike } from './server';
+import type { Store } from './store';
+
+/**
+ * Telegram-бот «Блиц-клуба» — свой (не бот Массовки), живёт в процессе сервера Блиц-клуба.
+ * Вебхук: https://<сайт>/tg/hook (подпись — secret_token, выводится из ключа: синий и зелёный знают один).
+ * Умеет: /start (кнопка игры; r_КОД — стол друзей, c_КОД — вызов), /play, /friends, /daily, /stickers, /help;
+ * inline-режим (карточки «Позвать» и «Вызов»), вечернее напоминание о серии, личный стикерпак
+ * (картинки рисует код: `pnpm --filter blitz-web stickers` → apps/blitz-server/stickers), набор эмодзи
+ * для статусов (custom emoji, setEmojiStatus — на телефоне). Ключ — BLITZ_BOT_TOKEN, в журнал не пишется.
+ */
+export interface BotOptions {
+  token: string;
+  /** Адрес сайта без косой черты: https://blitz.benobody.app */
+  site: string;
+  store: Store;
+  /** Папка с картинками стикеров и статусов (<id>.png, badges/<id>.png). */
+  art?: string;
+  /** Telegram id владельца набора эмодзи статусов (createNewStickerSet требует живого человека). */
+  owner?: string;
+  log?: (msg: string) => void;
+  fetch?: typeof fetch;
+  now?: () => number;
+}
+
+interface TgFrom {
+  id: number;
+  first_name?: string;
+  language_code?: string;
+  is_bot?: boolean;
+}
+interface TgUpdate {
+  message?: { message_id: number; chat: { id: number; type: string }; from?: TgFrom; text?: string };
+  inline_query?: { id: string; query: string; from: TgFrom };
+}
+
+type Button = { text: string; web_app: { url: string } } | { text: string; url: string };
+
+/** Напоминание о серии — с 19:00 по Москве (16 UTC) до 22:00. */
+export const REMIND_FROM_UTC = 16;
+const REMIND_TO_UTC = 19;
+const PER_CHAT = 5;
+const WINDOW_MS = 10_000;
+
+export function botLang(code: string | undefined): BotLang {
+  const c = code?.toLowerCase() ?? '';
+  return c.startsWith('ru') || c === 'uk' || c === 'be' || c === 'kk' ? 'ru' : 'en';
+}
+
+/** Экранировать для parse_mode HTML (имена в сообщениях). */
+export const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+export class BlitzBot implements BotLike {
+  readonly hookSecret: string;
+  username = '';
+  /** Статус → custom_emoji_id (после того, как набор собран). */
+  emoji: Record<string, string> = {};
+  private readonly f: typeof fetch;
+  private readonly now: () => number;
+  private readonly sent = new Map<number, number[]>();
+  /** Очередь выдачи стикеров (по одному игроку за раз — у Telegram жёсткие лимиты). */
+  private queue = new Set<string>();
+  private busy = false;
+
+  constructor(private readonly o: BotOptions) {
+    this.f = o.fetch ?? fetch;
+    this.now = o.now ?? Date.now;
+    this.hookSecret = createHash('sha256').update('blitz-hook:' + o.token).digest('hex').slice(0, 48);
+  }
+
+  private log(m: string): void {
+    (this.o.log ?? console.log)(m);
+  }
+
+  async api<T = unknown>(method: string, body: Record<string, unknown> | FormData = {}): Promise<T> {
+    const form = body instanceof FormData;
+    const r = await this.f(`https://api.telegram.org/bot${this.o.token}/${method}`, {
+      method: 'POST',
+      headers: form ? undefined : { 'Content-Type': 'application/json' },
+      body: form ? body : JSON.stringify(body),
+      signal: AbortSignal.timeout(20_000),
+    });
+    const j = (await r.json().catch(() => null)) as { ok?: boolean; result?: T; description?: string } | null;
+    // в ошибке — только метод и ответ Telegram, адрес с ключом наружу не уходит
+    if (!j?.ok) throw new Error(`${method}: ${j?.description ?? r.status}`);
+    return j.result as T;
+  }
+
+  verify(header: unknown): boolean {
+    const h = Buffer.from(typeof header === 'string' ? header : '');
+    const s = Buffer.from(this.hookSecret);
+    return h.length === s.length && timingSafeEqual(h, s);
+  }
+
+  /** Адрес игры: параметр запуска — как startapp у ссылки t.me. */
+  url(start?: string): string {
+    const q = new URLSearchParams({ src: 'tg' });
+    if (start) q.set('start', start);
+    return `${this.o.site}/?${q.toString()}`;
+  }
+
+  /** Ссылка, которая открывает игру в Telegram (главный Mini App бота). */
+  link(start?: string): string {
+    return this.username ? `https://t.me/${this.username}?startapp=${start ?? 'play'}` : this.url(start);
+  }
+
+  packName(uid: string): string {
+    return `bc${uid.replace(/\D/g, '')}_by_${this.username}`;
+  }
+
+  async setup(): Promise<void> {
+    const me = await this.api<{ username: string }>('getMe');
+    this.username = me.username;
+    await this.api('setWebhook', { url: `${this.o.site}/tg/hook`, secret_token: this.hookSecret, allowed_updates: ['message', 'inline_query'] });
+    const soft = async (what: string, fn: () => Promise<unknown>) => {
+      try {
+        await fn();
+      } catch (e) {
+        this.log(`бот: ${what} не вышло: ${String((e as Error).message ?? e).slice(0, 200)}`);
+      }
+    };
+    for (const lang of ['en', 'ru'] as const) {
+      const p = BOT_TEXT[lang];
+      const language_code = lang === 'en' ? undefined : lang;
+      await soft('name', async () => {
+        const cur = await this.api<{ name: string }>('getMyName', { language_code });
+        if (cur.name !== p.name) await this.api('setMyName', { name: p.name, language_code });
+      });
+      await soft('description', async () => {
+        const cur = await this.api<{ description: string }>('getMyDescription', { language_code });
+        if (cur.description !== p.description) await this.api('setMyDescription', { description: p.description, language_code });
+      });
+      await soft('short', async () => {
+        const cur = await this.api<{ short_description: string }>('getMyShortDescription', { language_code });
+        if (cur.short_description !== p.short) await this.api('setMyShortDescription', { short_description: p.short, language_code });
+      });
+      await soft('commands', () => this.api('setMyCommands', { commands: p.commands, language_code }));
+    }
+    await soft('menu', () => this.api('setChatMenuButton', { menu_button: { type: 'web_app', text: BOT_TEXT.ru.menu, web_app: { url: this.url() } } }));
+    await soft('статусы', () => this.setupEmoji());
+    // старые паки — с новым названием (ссылка на бота в заголовке)
+    if (this.o.art) for (const rec of Object.values(this.o.store.st.players)) if (rec.pack?.length && rec.packTitle !== this.packTitle(rec)) this.stickers(rec.id);
+  }
+
+  /** Название пака: ник, клуб и @бот — по названию видно, где взять такой же. До 64 знаков. */
+  packTitle(rec: { nick: string; lang: string }): string {
+    const club = botLang(rec.lang) === 'ru' ? 'Блиц-клуб' : 'Blitz Club';
+    const tail = ` · ${club} @${this.username}`;
+    return [...rec.nick].slice(0, Math.max(4, 64 - tail.length)).join('') + tail;
+  }
+
+  private allow(chat: number): boolean {
+    const t = this.now();
+    const xs = (this.sent.get(chat) ?? []).filter((x) => x > t - WINDOW_MS);
+    if (xs.length >= PER_CHAT) return false;
+    xs.push(t);
+    this.sent.set(chat, xs);
+    if (this.sent.size > 5000) for (const [k, v] of this.sent) if (!v.some((x) => x > t - WINDOW_MS)) this.sent.delete(k);
+    return true;
+  }
+
+  private async say(chat: number | string, text: string, rows: Button[][] = []): Promise<void> {
+    await this.api('sendMessage', { chat_id: chat, text, parse_mode: 'HTML', link_preview_options: { is_disabled: true }, reply_markup: rows.length ? { inline_keyboard: rows } : undefined });
+  }
+
+  private emojiBusy = false;
+
+  async onUpdate(raw: unknown): Promise<void> {
+    try {
+      const u = raw as TgUpdate;
+      if (u?.inline_query) return await this.onInline(u.inline_query);
+      const msg = u?.message;
+      const text = typeof msg?.text === 'string' ? msg.text : '';
+      if (!msg || !text.startsWith('/') || msg.from?.is_bot || !msg.from) return;
+      const [head, ...rest] = text.trim().split(/\s+/);
+      const [cmd, at] = head.slice(1).split('@');
+      if (at && this.username && at.toLowerCase() !== this.username.toLowerCase()) return;
+      if (!this.allow(msg.chat.id)) return;
+      const lang = botLang(msg.from.language_code);
+      const t = BOT_TEXT[lang];
+      const priv = msg.chat.type === 'private';
+      const btn = (label: string, start?: string): Button => (priv ? { text: label, web_app: { url: this.url(start) } } : { text: label, url: this.link(start) });
+      const uid = String(msg.from.id);
+      if (priv) {
+        // бот может писать этому игроку: напоминания и стикеры
+        const rec = this.o.store.player(uid);
+        if (rec && !rec.chat) {
+          rec.chat = true;
+          this.o.store.save();
+        }
+        // набора значков ещё нет (не было владельца) — собрать, как только кто-то начал чат с ботом
+        if (!Object.keys(this.emoji).length && !this.emojiBusy) {
+          this.emojiBusy = true;
+          void this.setupEmoji()
+            .catch((e) => this.log(`бот: статусы не собраны: ${String((e as Error).message ?? e).slice(0, 200)}`))
+            .finally(() => (this.emojiBusy = false));
+        }
+      }
+      const arg = rest.join(' ');
+      switch (cmd.toLowerCase()) {
+        case 'start': {
+          const room = /^r_([A-Z]{4})$/.exec(arg)?.[1];
+          const ch = /^c_([A-Za-z0-9]{6})$/.exec(arg)?.[1];
+          if (room) return await this.say(msg.chat.id, t.invite(room), [[btn(t.join, `r_${room}`)]]);
+          if (ch) {
+            const c = this.o.store.challenge(ch, this.now());
+            if (c) return await this.say(msg.chat.id, t.challenge(esc(c.nick), fmtMs(c.ms, lang)), [[btn(t.accept, `c_${ch}`)]]);
+          }
+          return await this.say(msg.chat.id, t.start, [[btn(t.play)], [btn(t.friends, 'friends')]]);
+        }
+        case 'play':
+          return await this.say(msg.chat.id, t.start, [[btn(t.play)]]);
+        case 'friends':
+          return await this.say(msg.chat.id, t.inlineText, [[btn(t.friends, 'friends')]]);
+        case 'daily':
+          return await this.say(msg.chat.id, t.inlineDesc, [[btn(t.play, 'daily')]]);
+        case 'stickers': {
+          const rec = this.o.store.player(uid);
+          if (!rec?.pack?.length) return await this.say(msg.chat.id, t.noPack, [[btn(t.play)]]);
+          return await this.say(msg.chat.id, t.stickers(rec.pack.length - 1), [[{ text: t.addPack, url: `https://t.me/addstickers/${this.packName(uid)}` }]]);
+        }
+        case 'help':
+          return await this.say(msg.chat.id, t.help, [[btn(t.play)]]);
+      }
+    } catch (e) {
+      this.log(`бот: ответ не ушёл: ${String((e as Error).message ?? e).slice(0, 200)}`);
+    }
+  }
+
+  /** Карточки «Позвать» и «Вызов»: «c_КОД» — вызов, «r_КОД» — стол; в конце — общая «Играть». */
+  private cards(query: string, lang: 'ru' | 'en', withPlay = true): Record<string, unknown>[] {
+    const t = BOT_TEXT[lang];
+    const results: Record<string, unknown>[] = [];
+    const ch = /^c_([A-Za-z0-9]{6})$/.exec(query.trim())?.[1];
+    const room = /^r_([A-Z]{4})$/.exec(query.trim())?.[1];
+    const c = ch ? this.o.store.challenge(ch, this.now()) : undefined;
+    if (c)
+      results.push({
+        type: 'article',
+        id: `c_${ch}`,
+        title: t.accept,
+        description: t.challenge(c.nick, fmtMs(c.ms, lang)),
+        input_message_content: { message_text: t.challenge(esc(c.nick), fmtMs(c.ms, lang)), parse_mode: 'HTML' },
+        reply_markup: { inline_keyboard: [[{ text: t.accept, url: this.link(`c_${ch}`) }]] },
+      });
+    if (room)
+      results.push({
+        type: 'article',
+        id: `r_${room}`,
+        title: t.join,
+        description: t.invite(room).replace(/<\/?b>/g, ''),
+        input_message_content: { message_text: t.invite(room), parse_mode: 'HTML' },
+        reply_markup: { inline_keyboard: [[{ text: t.join, url: this.link(`r_${room}`) }]] },
+      });
+    if (withPlay)
+      results.push({
+        type: 'article',
+        id: 'play',
+        title: t.inlineTitle,
+        description: t.inlineDesc,
+        input_message_content: {
+          message_text: t.inlineText,
+          parse_mode: 'HTML',
+        },
+        reply_markup: {
+          inline_keyboard: [[{ text: t.play, url: this.link() }]],
+        },
+      });
+    return results;
+  }
+
+  /** Inline: «@бот» в любом чате — карточка «Позвать»; «@бот c_КОД» — карточка вызова; «r_КОД» — стол. */
+  private async onInline(q: { id: string; query: string; from: TgFrom }): Promise<void> {
+    const results = this.cards(q.query, botLang(q.from.language_code));
+    await this.api('answerInlineQuery', {
+      inline_query_id: q.id,
+      results,
+      cache_time: 0,
+      is_personal: true,
+    });
+  }
+
+  /**
+   * Готовое сообщение для WebApp.shareMessage (Bot API 8.0): игрок выбирает чат, а игра остаётся открытой —
+   * switchInlineQuery сворачивал её в чат, и хост терял стол. Null — карточки нет (стол или вызов не найден).
+   */
+  async prepare(uid: string, query: string, lang: 'ru' | 'en'): Promise<string | null> {
+    const [result] = this.cards(query, lang, false);
+    if (!result) return null;
+    const r = await this.api<{ id: string }>('savePreparedInlineMessage', {
+      user_id: Number(uid),
+      result,
+      allow_user_chats: true,
+      allow_group_chats: true,
+      allow_channel_chats: true,
+    });
+    return r.id;
+  }
+
+  /** Владельцу вызова — чем кончилось у друга. */
+  challengeDone(owner: string, nick: string, ms: number, ownerMs: number): void {
+    const rec = this.o.store.player(owner);
+    if (!rec?.chat) return;
+    const lang = botLang(rec.lang);
+    const t = BOT_TEXT[lang];
+    void this.say(owner, t.challengeDone(esc(nick), fmtMs(ms, lang), fmtMs(ownerMs, lang), ms >= ownerMs), [[{ text: t.play, web_app: { url: this.url('challenge') } }]]).catch(() => undefined);
+  }
+
+  /** Вечером — тем, у кого серия под угрозой (вчера играл, сегодня ещё нет). Раз в день. */
+  async remindTick(): Promise<number> {
+    const now = this.now();
+    const h = new Date(now).getUTCHours();
+    if (h < REMIND_FROM_UTC || h >= REMIND_TO_UTC) return 0;
+    const day = dayOf(now);
+    let n = 0;
+    for (const rec of Object.values(this.o.store.st.players)) {
+      if (!rec.chat || rec.reminded === day || !streakAtRisk(rec.streak, day)) continue;
+      rec.reminded = day;
+      const t = BOT_TEXT[botLang(rec.lang)];
+      try {
+        await this.say(rec.id, t.remind(rec.streak.days), [[{ text: t.play, web_app: { url: this.url('daily') } }]]);
+        n++;
+      } catch (e) {
+        // заблокировал бота — больше не пишем
+        if (/blocked|deactivated|not found/i.test(String((e as Error).message))) rec.chat = false;
+      }
+    }
+    if (n) this.o.store.save();
+    return n;
+  }
+
+  /** Новые стикеры у игрока — поставить в очередь выдачи. */
+  stickers(uid: string): void {
+    if (!this.o.art || !this.username) return;
+    this.queue.add(uid);
+    if (!this.busy) void this.drainQueue();
+  }
+
+  private async drainQueue(): Promise<void> {
+    this.busy = true;
+    while (this.queue.size) {
+      const uid = this.queue.values().next().value as string;
+      this.queue.delete(uid);
+      try {
+        await this.syncPack(uid);
+      } catch (e) {
+        this.log(`бот: стикерпак не обновлён: ${String((e as Error).message ?? e).slice(0, 200)}`);
+      }
+    }
+    this.busy = false;
+  }
+
+  /** Картинка: сначала на языке игрока (art/<ru|en>/<id>.png), иначе общая (art/<sub>/<id>.png). */
+  private file(id: string, sub = '', lang?: BotLang): Blob | null {
+    for (const p of [lang ? join(this.o.art ?? '', lang, `${id}.png`) : '', join(this.o.art ?? '', sub, `${id}.png`)])
+      if (p && existsSync(p)) return new Blob([readFileSync(p)], { type: 'image/png' });
+    return null;
+  }
+
+  /** Свести стикерпак с выданным: недостающие — добавить, приманку — в конец. */
+  async syncPack(uid: string): Promise<number> {
+    const rec = this.o.store.player(uid);
+    if (!rec || !rec.stickers.length) return 0;
+    const want = packOrder(new Set(rec.stickers));
+    const have = rec.pack ?? [];
+    const name = this.packName(uid);
+    const missing = want.filter((id) => !have.includes(id));
+    const title = this.packTitle(rec);
+    if (have.length && rec.packTitle !== title) {
+      await this.api('setStickerSetTitle', { name, title });
+      rec.packTitle = title;
+      this.o.store.save();
+    }
+    if (!missing.length) return 0;
+    const lang = botLang(rec.lang);
+    const input = (id: string, k: string) => ({ sticker: `attach://${k}`, format: 'static', emoji_list: [stickerDef(id)?.emoji ?? '♟'] });
+    let added = 0;
+    if (!have.length) {
+      const form = new FormData();
+      const list = want.slice(0, 50);
+      list.forEach((id, i) => {
+        const b = this.file(id, '', lang);
+        if (b) form.append(`s${i}`, b, `${id}.png`);
+      });
+      form.append('user_id', uid);
+      form.append('name', name);
+      form.append('title', title);
+      form.append('stickers', JSON.stringify(list.filter((id) => this.file(id, '', lang)).map((id) => input(id, `s${list.indexOf(id)}`))));
+      await this.api('createNewStickerSet', form);
+      rec.pack = list;
+      rec.packTitle = title;
+      added = list.length - 1;
+    } else {
+      for (const id of missing) {
+        const b = this.file(id, '', lang);
+        if (!b) continue;
+        const form = new FormData();
+        form.append('s', b, `${id}.png`);
+        form.append('user_id', uid);
+        form.append('name', name);
+        form.append('sticker', JSON.stringify(input(id, 's')));
+        await this.api('addStickerToSet', form);
+        added++;
+      }
+      // приманка «Собери свой пак!» — всегда последняя
+      const set = await this.api<{ stickers: { file_id: string; emoji?: string }[] }>('getStickerSet', { name });
+      const lure = set.stickers.find((s) => s.emoji === stickerDef('lure')!.emoji);
+      if (lure) await this.api('setStickerPositionInSet', { sticker: lure.file_id, position: set.stickers.length - 1 });
+      rec.pack = want;
+    }
+    this.o.store.save();
+    if (rec.chat && added > 0) {
+      const t = BOT_TEXT[lang];
+      await this.say(uid, t.stickers(added), [[{ text: t.addPack, url: `https://t.me/addstickers/${name}` }]]).catch(() => undefined);
+    }
+    return added;
+  }
+
+  /**
+   * Владелец набора значков: BLITZ_BADGES_OWNER, а без него — самый первый игрок, который написал боту
+   * (у нового бота это его создатель). Telegram собирает набор только от имени человека, начавшего чат с ботом.
+   */
+  badgesOwner(): string | undefined {
+    if (this.o.owner) return this.o.owner;
+    let best: { id: string; created: number } | undefined;
+    for (const rec of Object.values(this.o.store.st.players)) if (rec.chat && /^\d{3,15}$/.test(rec.id) && (!best || rec.created < best.created)) best = rec;
+    return best?.id;
+  }
+
+  /** Набор эмодзи для статусов: есть — прочитать id, нет — собрать из badges/<id>.png (нужен владелец). */
+  async setupEmoji(): Promise<void> {
+    const name = `blitz_badges_by_${this.username}`;
+    const read = async () => {
+      const set = await this.api<{ stickers: { custom_emoji_id?: string }[] }>('getStickerSet', { name });
+      // порядок набора = порядок BADGES
+      set.stickers.forEach((s, i) => {
+        if (s.custom_emoji_id && BADGES[i]) this.emoji[BADGES[i].id] = s.custom_emoji_id;
+      });
+    };
+    try {
+      await read();
+      return;
+    } catch {
+      /* набора ещё нет */
+    }
+    const owner = this.badgesOwner();
+    if (!owner || !this.o.art) return;
+    const form = new FormData();
+    const list = BADGES.filter((b) => this.file(b.id, 'badges'));
+    list.forEach((b, i) => form.append(`b${i}`, this.file(b.id, 'badges')!, `${b.id}.png`));
+    form.append('user_id', owner);
+    form.append('name', name);
+    form.append('title', `Blitz Club @${this.username}`);
+    form.append('sticker_type', 'custom_emoji');
+    form.append('stickers', JSON.stringify(list.map((b, i) => ({ sticker: `attach://b${i}`, format: 'static', emoji_list: [b.emoji] }))));
+    await this.api('createNewStickerSet', form);
+    await read();
+  }
+}
+
+export function botFromEnv(store: Store): BlitzBot | null {
+  const token = process.env.BLITZ_BOT_TOKEN ?? '';
+  if (!/^\d{5,15}:[A-Za-z0-9_-]{30,64}$/.test(token)) return null;
+  return new BlitzBot({
+    token,
+    site: process.env.BLITZ_SITE ?? 'https://blitz.benobody.app',
+    store,
+    art: process.env.BLITZ_ART ?? join(process.cwd(), 'stickers'),
+    owner: /^\d{3,15}$/.test(process.env.BLITZ_BADGES_OWNER ?? '') ? process.env.BLITZ_BADGES_OWNER : undefined,
+  });
+}

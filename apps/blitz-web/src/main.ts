@@ -1,0 +1,108 @@
+import { App } from './app';
+import { AVATAR, COVER_H, COVER_W, SPLASH, drawAvatar, drawCover, drawSplash, toSvg } from './botart';
+import { canvas } from './gfx';
+import { DICTS } from './locale';
+import { BADGE, BADGE_IDS, drawBadge, stickerImage } from './stickers';
+import { STICKERS } from '@kto/blitz-core';
+import { initFont } from './font';
+import { Gfx } from './gfx';
+import { pickLang } from './locale';
+import { Net, wsUrl } from './net';
+import { bootTelegram, initData, tgLang } from './tg';
+
+/**
+ * Вход «Блиц-клуба»: шрифт → Telegram → экран → связь. Вне Telegram — экран «Открыть в Telegram»;
+ * локально (localhost) — `?dev&name=Аня` входит без Telegram (сервер пускает так только без ключа бота).
+ */
+async function main(): Promise<void> {
+  const root = document.getElementById('app')!;
+  await Promise.race([document.fonts.load("8px 'Press Start 2P'", 'АБВЁ abc 123'), new Promise((r) => setTimeout(r, 1500))]);
+  initFont();
+  if (new URLSearchParams(location.search).has('art')) return renderArt();
+  const tg = await bootTelegram();
+  const q = new URLSearchParams(location.search);
+  const local = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+  const dev = local && q.has('dev');
+  const lang = pickLang(q.get('lang') ?? tgLang() ?? navigator.language);
+  const gx = new Gfx(root);
+  let devId = '';
+  if (dev) {
+    try {
+      devId = q.get('id') ?? sessionStorage.getItem('blitz:dev') ?? String(Math.floor(Math.random() * 1e9));
+      sessionStorage.setItem('blitz:dev', devId);
+    } catch {
+      devId = String(Math.floor(Math.random() * 1e9));
+    }
+  }
+  const net = new Net(wsUrl(), () => ({ t: 'hello', init: dev ? `dev:${devId}:${q.get('name') ?? 'Dev'}` : initData(), lang }));
+  const app = new App(gx, net, lang);
+  (window as unknown as { __blitz: App }).__blitz = app;
+  if (tg || dev) net.connect();
+  else app.go('outside');
+
+  // касания: координаты холста; без зума двойным тапом и щипком
+  const c = gx.c;
+  const pt = (e: PointerEvent) => gx.toLocal(e.clientX, e.clientY);
+  c.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    c.setPointerCapture?.(e.pointerId);
+    const p = pt(e);
+    app.down(p.x, p.y);
+  });
+  c.addEventListener('pointermove', (e) => {
+    const p = pt(e);
+    app.moveTo(p.x, p.y);
+  });
+  c.addEventListener('pointerup', (e) => {
+    const p = pt(e);
+    app.up(p.x, p.y);
+  });
+  c.addEventListener('pointercancel', () => (app.ui.pressed = null));
+  document.addEventListener('gesturestart', (e) => e.preventDefault());
+  document.addEventListener('dblclick', (e) => e.preventDefault());
+
+  const loop = (t: number) => {
+    app.frame(t);
+    requestAnimationFrame(loop);
+  };
+  requestAnimationFrame(loop);
+  // пинг раз в 10 с — держать соединение (сервер сам меряет круг своим ping)
+  setInterval(() => net.send({ t: 'ping', n: Date.now() % 1e9 }), 10_000);
+}
+
+/**
+ * `?art` — картинки для Telegram (scripts/art.mjs): стикеры 512×512 на двух языках и значки статусов 100×100,
+ * целым увеличением без сглаживания. Кладёт data:URL в window.__art.
+ */
+function renderArt(): void {
+  const up = (src: HTMLCanvasElement, k: number) => {
+    const { c, g } = canvas(src.width * k, src.height * k);
+    g.drawImage(src, 0, 0, c.width, c.height);
+    return c.toDataURL('image/png');
+  };
+  const out: Record<string, string> = {};
+  for (const lang of ['ru', 'en'] as const)
+    for (const s of STICKERS) {
+      out[`${lang}/${s.id}`] = stickerImage(s.id, DICTS[lang]).toDataURL('image/png');
+    }
+  for (const id of BADGE_IDS) {
+    const { c, g } = canvas(BADGE, BADGE);
+    drawBadge(g, id);
+    out[`badges/${id}`] = up(c, 2);
+  }
+  const av = canvas(AVATAR, AVATAR);
+  drawAvatar(av.g);
+  out['bot/avatar'] = up(av.c, 4);
+  for (const lang of ['ru', 'en'] as const) {
+    const cv = canvas(COVER_W, COVER_H);
+    drawCover(cv.g, DICTS[lang].big.title, lang === 'ru' ? 'Шахматные задачи наперегонки' : 'Chess puzzles at speed');
+    out[`bot/cover-${lang}`] = up(cv.c, 2);
+  }
+  const sp = canvas(SPLASH, SPLASH);
+  drawSplash(sp.g);
+  out['bot/splash'] = up(sp.c, 8);
+  out['bot/splash-svg'] = 'data:image/svg+xml;base64,' + btoa(toSvg(sp.g, SPLASH, SPLASH));
+  (window as unknown as { __art: Record<string, string> }).__art = out;
+}
+
+void main();

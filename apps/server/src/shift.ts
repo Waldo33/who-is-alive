@@ -68,16 +68,29 @@ export function shiftBody(s: ShiftState | null, user: string, now: number) {
 
 export type ShiftBody = ReturnType<typeof shiftBody>;
 
-/** Для напоминаний: смена игрока Telegram под угрозой (по всем его телефонам — берём самую длинную живую серию). */
+const DAY = 24 * 3600_000;
+
+/**
+ * Для напоминания «Смена под угрозой»: человек Telegram вчера (сутки по Москве) доиграл матч, а сегодня ещё нет.
+ * Решение владельца 06.12.2026: пропустил вчера — не пишем, даже если дублёр ещё держит серию (иначе бот говорит
+ * «ты на площадке N подряд» тому, кто не был на площадке два дня).
+ *
+ * Учёт смены — по анонимному id игры, а у одного человека их бывает несколько (Mini App, сайт, другой телефон).
+ * Смотрим на человека целиком: играл сегодня хоть где-то — не пишем; играл вчера хоть где-то — серия того
+ * телефона, где он играл вчера (самая длинная из таких). Старые телефоны со своими дублёрами и «днями» в счёт
+ * не идут: раньше их серия («позавчера + дублёр») будила напоминание тому, кто вчера играл с другого телефона.
+ */
 export async function shiftRiskOf(store: Pick<Store, 'shifts' | 'gameUsersOf'>, tgUser: number, now: number): Promise<{ streak: number; risk: boolean; playedToday: boolean } | null> {
   const users = await store.gameUsersOf(tgUser);
   if (!users.length) return null;
   const rows = await store.shifts(users);
-  let best: { streak: number; risk: boolean; playedToday: boolean } | null = null;
+  if (!rows.size) return null;
+  const today = premiereDay(now);
+  const yesterday = premiereDay(now - DAY);
+  let streak = 0;
   for (const s of rows.values()) {
-    const v = shiftView(s, now);
-    if (v.playedToday) return { streak: v.streak, risk: false, playedToday: true };
-    if (!best || v.streak > best.streak) best = { streak: v.streak, risk: v.risk, playedToday: false };
+    if (s.day === today) return { streak: s.streak, risk: false, playedToday: true };
+    if (s.day === yesterday) streak = Math.max(streak, s.streak);
   }
-  return best;
+  return { streak, risk: streak > 0, playedToday: false };
 }
