@@ -5,7 +5,7 @@ import { WebSocketServer } from 'ws';
 import type { WebSocket } from 'ws';
 import { dailySet, dayOf } from '@kto/blitz-core';
 import type { Bank, MatchSummary, MyResult, ServerMsg } from '@kto/blitz-core';
-import { cleanNick, devUser, rudeNick, verifyInitData } from './auth';
+import { cleanNick, devUser, tgNick, rudeNick, verifyInitData } from './auth';
 
 /** Смен ника в сутки. */
 const NICK_PER_DAY = 5;
@@ -374,7 +374,7 @@ export function makeServer(o: ServerOpts): BlitzServer {
           return ws.close(4001, 'auth');
         }
         const lang = m.lang ?? (/^(ru|uk|be|kk)/.test(user.lang) ? 'ru' : 'en');
-        store.touch(user.id, cleanNick(user.name, lang === 'ru' ? 'Игрок' : 'Player'), lang, t);
+        store.touch(user.id, tgNick(user.name, lang === 'ru' ? 'Игрок' : 'Player'), lang, t);
         // второй телефон того же игрока выбивает первый
         users.get(user.id)?.close();
         users.set(user.id, conn);
@@ -414,7 +414,7 @@ export function makeServer(o: ServerOpts): BlitzServer {
           const nd = rec.nickDay?.day === day ? rec.nickDay : { day, n: 0 };
           if (nd.n >= NICK_PER_DAY) return err('nick_limit');
           const raw = m.nick.trim();
-          const tgName = cleanNick(user.name, lang === 'ru' ? 'Игрок' : 'Player');
+          const tgName = tgNick(user.name, lang === 'ru' ? 'Игрок' : 'Player');
           const nick = raw ? cleanNick(raw, '') : '';
           if (raw && (!nick || rudeNick(nick))) return err('nick_bad');
           rec.ownNick = nick || undefined;
