@@ -15,7 +15,7 @@ import type { Dict, Lang } from './locale';
 import type { Net } from './net';
 import type { PieceType } from './pieces';
 import { STICKER, drawBadge, drawSticker } from './stickers';
-import { backButton, canShareCard, inTelegram, guardClose, haptic, openLink, setStatus, share, shareCard, startParam } from './tg';
+import { backButton, canShareCard, inTelegram, guardClose, haptic, openLink, setStatus, share, shareCard, sourceTag, startParam } from './tg';
 import { UI } from './ui';
 
 /** Галочка и прочерк заданий 6×5. */
@@ -687,7 +687,7 @@ export class App {
     text(g, this.t.big.title, W / 2, 170, { scale: 3, color: PAL.amber, align: 'center' });
     const oy = 214 + para(g, this.t.outsideTitle, 30, 214, W - 60, { scale: 2, color: PAL.white, lh: 20 });
     const by = oy + 10 + para(g, this.t.outsideHint, 30, oy + 10, W - 60, { color: PAL.mist, lh: 13 }) + 16;
-    this.ui.button(this.gx, 'tg', 30, by, W - 60, 44, this.t.big.openTg, () => openLink(`https://t.me/${this.bot ?? BOT_FALLBACK}?startapp=play`), 'main');
+    this.ui.button(this.gx, 'tg', 30, by, W - 60, 44, this.t.big.openTg, () => openLink(`https://t.me/${this.bot ?? BOT_FALLBACK}?startapp=s_${sourceTag() ?? 'site'}`), 'main');
   }
 
   private drawMenu(now: number): void {

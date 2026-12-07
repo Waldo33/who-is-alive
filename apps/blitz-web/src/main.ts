@@ -9,7 +9,7 @@ import { initFont } from './font';
 import { Gfx } from './gfx';
 import { pickLang } from './locale';
 import { Net, wsUrl } from './net';
-import { bootTelegram, initData, tgLang } from './tg';
+import { bootTelegram, initData, sourceTag, tgLang } from './tg';
 
 /**
  * Вход «Блиц-клуба»: шрифт → Telegram → экран → связь. Вне Telegram — экран «Открыть в Telegram»;
@@ -36,7 +36,7 @@ async function main(): Promise<void> {
       devId = String(Math.floor(Math.random() * 1e9));
     }
   }
-  const net = new Net(wsUrl(), () => ({ t: 'hello', init: dev ? `dev:${devId}:${q.get('name') ?? 'Dev'}` : initData(), lang }));
+  const net = new Net(wsUrl(), () => ({ t: 'hello', init: dev ? `dev:${devId}:${q.get('name') ?? 'Dev'}` : initData(), lang, src: sourceTag() }));
   const app = new App(gx, net, lang);
   (window as unknown as { __blitz: App }).__blitz = app;
   if (tg || dev) net.connect();

@@ -23,6 +23,8 @@ on:
       - 'infra/game/**'
       # настройка машины — Ansible, его гоняет выкладка перед setup.sh
       - 'infra/ansible/**'
+      # панели Grafana ставит эта же выкладка (deploy/dashboards ниже)
+      - 'infra/grafana/**'
       # «Фильм матча» монтирует сервер теми же сценами, что телефон (apps/server/src/film-render.ts)
       - 'apps/web/src/game/**'
       - '.github/workflows/game-deploy.yml'

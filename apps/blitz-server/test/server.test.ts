@@ -338,6 +338,36 @@ describe('сервер Блиц-клуба', () => {
     c.ws.close();
   });
 
+  it('воронка: метка из ссылки (подписана Telegram) или из hello, первая партия — в метриках по источнику', async () => {
+    const { port, store } = await up();
+    const a = await client(port);
+    a.send({ t: 'hello', init: signInitData({ auth_date: String(Math.floor(Date.now() / 1000)), user: JSON.stringify({ id: 51, first_name: 'Аня' }), start_param: 's_shorts' }, TOKEN) });
+    await a.wait('me');
+    expect(store.player('51')?.fun).toEqual({ src: 'shorts' });
+    a.send({ t: 'play' });
+    await a.wait('start');
+    expect(store.player('51')?.fun?.start).toBeGreaterThan(0);
+    // кнопка бота: метка в hello; чужая метка — отказ сообщения целиком
+    const b = await client(port);
+    b.send({ t: 'hello', init: init(52, 'Боря'), src: 'Bad label!' });
+    expect((await b.wait('error')).error).toBe('bad_msg');
+    b.send({ t: 'hello', init: init(52, 'Боря'), src: 'tiktok' });
+    await b.wait('me');
+    expect(store.player('52')?.fun?.src).toBe('tiktok');
+    // старый игрок заходит снова — источник не меняется
+    const c = await client(port);
+    c.send({ t: 'hello', init: init(52, 'Боря'), src: 'threads' });
+    await c.wait('me');
+    expect(store.player('52')?.fun?.src).toBe('tiktok');
+    const m = (await http(port, 'GET', '/metrics')).body;
+    expect(m).toMatch(/^blitz_new_players_total\{src="shorts"\} 1$/m);
+    expect(m).toMatch(/^blitz_funnel_players\{src="shorts",stage="started",window="7d"\} 1$/m);
+    expect(m).toMatch(/^blitz_funnel_players\{src="tiktok",stage="opened",window="1d"\} 1$/m);
+    expect(m).toMatch(/^blitz_funnel_players\{src="tiktok",stage="started",window="1d"\} 0$/m);
+    a.ws.close();
+    c.ws.close();
+  });
+
   it('ошибки с телефонов: в счётчик и группу, с лимитом по адресу; мусор — 400', async () => {
     const { port } = await up();
     const post = (b: unknown, ip = '5.5.5.5') => http(port, 'POST', '/v1/errors', { 'X-Forwarded-For': ip, 'Content-Type': 'application/json' }, JSON.stringify(b));

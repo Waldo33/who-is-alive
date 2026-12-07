@@ -187,6 +187,34 @@ blitz=[
   "targets":[{"datasource":VL,"refId":"A","expr":BU+' -_msg:client_error',"queryType":"instant"}],
   "options":{"showTime":True,"wrapLogMessage":True,"sortOrder":"Descending","enableLogDetails":True}},
 ]
+# воронка новичка (apps/blitz-server/src/funnel.ts, docs/blitz.md › Воронка): снимок «кто впервые открыл игру за 7 / 30 суток
+# и докуда дошёл» по источнику (метка s_<источник> в ссылке). Учёт общий у blue и green — поэтому max, а не sum
+FSTAGES=[("opened","Открыли"),("started","Начали партию"),("finished","Доиграли"),("d1_ready","Могли вернуться"),("d1","Вернулись назавтра")]
+def fq(stage,w="7d",by="src"): return f'max by ({by}) (blitz_funnel_players{{stage="{stage}",window="{w}"}})'
+def ftot(stage,w="7d"): return f'sum({fq(stage,w)})'
+FDESC="Новички, впервые открывшие игру за последние 7 суток. Источник — метка в ссылке t.me/blitzclubchess_bot?startapp=s_shorts (docs/blitz.md › Воронка). invite — стол друга, challenge — вызов, bot — кнопка в чате бота, direct — без метки (нашли по @)"
+blitz_funnel=[
+ {"id":nid(),"type":"bargauge","title":"Воронка новичков за 7 дней","description":FDESC,"gridPos":grid(0,0,8,8),"datasource":VM,
+  "targets":[{"datasource":VM,"refId":chr(65+i),"expr":ftot(st),"legendFormat":l,"instant":True} for i,(st,l) in enumerate(FSTAGES)],
+  "options":{"orientation":"horizontal","displayMode":"basic","showUnfilled":True,"reduceOptions":{"calcs":["lastNotNull"],"fields":"","values":False},"valueMode":"text","namePlacement":"left","sizing":"auto"},
+  "fieldConfig":{"defaults":{"unit":"none","decimals":0,"min":0,"color":{"mode":"continuous-BlPu"}},"overrides":[]}},
+ {"id":nid(),"type":"table","title":"Воронка по источникам за 7 дней","description":FDESC,"gridPos":grid(8,0,10,8),"datasource":VM,
+  "targets":[{"datasource":VM,"refId":chr(65+i),"expr":fq(st),"format":"table","instant":True} for i,(st,_) in enumerate(FSTAGES)],
+  "transformations":[{"id":"merge","options":{}},{"id":"organize","options":{"excludeByName":{"Time":True},
+    "renameByName":{"src":"Источник",**{f"Value #{chr(65+i)}":l for i,(_,l) in enumerate(FSTAGES)}}}},
+    {"id":"sortBy","options":{"sort":[{"field":"Открыли","desc":True}]}}],
+  "options":{"showHeader":True},"fieldConfig":{"defaults":{"decimals":0},"overrides":[]}},
+ stat_vm("Доиграли первую (7 дней)",f'{ftot("finished")} / {ftot("opened")}',grid(18,0,3,4),unit="percentunit"),
+ stat_vm("Вернулись назавтра, D1",f'{ftot("d1")} / {ftot("d1_ready")}',grid(21,0,3,4),unit="percentunit"),
+ stat_vm("Новых за 7 дней",ftot("opened"),grid(18,4,3,4)),
+ stat_vm("Через неделю, D7 (30 дней)",f'{ftot("d7","30d")} / {ftot("d7_ready","30d")}',grid(21,4,3,4),unit="percentunit"),
+ ts_vm("Новые игроки по источникам, за час",[('sum by (src) (increase(blitz_new_players_total[1h]))','{{src}}')],grid(0,8,24,7),
+       desc="Первый вход в игру. Скачок от shorts/tiktok — значит, ролик привёл людей"),
+]
+FH=15
+for p_ in blitz: p_["gridPos"]["y"]+= (FH if p_["gridPos"]["y"]>=4 else 0)
+for p_ in blitz_funnel: p_["gridPos"]["y"]+=4
+blitz[6:6]=blitz_funnel
 open('infra/grafana/blitz.json','w').write(json.dumps(dash("blitz","Блиц-клуб",blitz,frm="now-24h",extra={"refresh":"1m","tags":["blitz"]}),ensure_ascii=False,indent=1))
 open('infra/grafana/errors.json','w').write(json.dumps(dash("massovka-errors","Массовка — ошибки",errors,frm="now-7d",
   extra={"templating":{"list":[{"type":"textbox","name":"fp","label":"Ошибка (fp)","query":"","current":{"text":"","value":""}}]}}),ensure_ascii=False,indent=1))

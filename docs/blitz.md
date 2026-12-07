@@ -106,6 +106,38 @@
 - Grafana — панель «Блиц-клуб» (`infra/grafana/generate.py` → `blitz.json`): онлайн, партии, игроки, бот,
   ошибки, шаг, память, журнал служб `blitz@*` и ошибки с телефонов. Журнал и так уходит в VictoriaLogs.
 
+## Воронка новичка (с 07.12.2026)
+
+Сколько людей из роликов и постов дошли до игры: **открыл игру → начал первую партию → доиграл → вернулся
+назавтра (D1) / через неделю (D7)**, по источнику. Смотреть — Grafana, панель «Блиц-клуб», верхний ряд.
+
+Источник — метка в ссылке, ставится один раз, при первом входе игрока:
+
+| Куда ставим | Ссылка |
+|---|---|
+| YouTube Shorts | `https://t.me/blitzclubchess_bot?startapp=s_shorts` |
+| YouTube (длинные) | `…?startapp=s_youtube` |
+| TikTok | `…?startapp=s_tiktok` |
+| Threads | `…?startapp=s_threads` |
+| Reels / Instagram | `…?startapp=s_reels` / `s_insta` |
+| ВК | `…?startapp=s_vk` |
+| Telegram-канал | `…?startapp=s_tg` |
+| Массовка | `…?startapp=s_massovka` |
+| Сайт с меткой | `https://blitz.benobody.app/?src=shorts` (кнопка «Открыть в Telegram» несёт метку; без метки — `site`) |
+
+Короткие метки тоже понимаем: `yt` = shorts, `tt` = tiktok, `ig` = insta, `th` = threads, `mv` = massovka.
+Ссылка на чат с ботом (`t.me/blitzclubchess_bot?start=s_shorts`) тоже работает: метку несёт кнопка «Играть».
+Без метки: `invite` — стол друга (`r_КОД`), `challenge` — вызов (`c_КОД`), `bot` — кнопка в чате с ботом,
+`direct` — нашли по @ или открыли из меню. Незнакомая метка — `other` (строк в метриках не размножить).
+
+Как устроено (`apps/blitz-server/src/funnel.ts`):
+- метка — из подписанного `start_param` initData (`s_<метка>`), иначе из `hello.src` (кнопка бота `?start=`,
+  сайт `?src=`; телефон — `blitz-web/src/tg.ts › sourceTag`); пишется в `PlayerRec.fun` только новичку;
+- «начал» — хук `started` стола, «доиграл» — `applyMatch`, «вернулся» — вход на 1…7 день после первого (`markBack`);
+- `/metrics`: `blitz_new_players_total{src}` (с запуска процесса) и `blitz_funnel_players{src, stage, window}` —
+  снимок когорты за 1/7/30 суток; `d1_ready`/`d7_ready` — у кого «назавтра» / «через неделю» уже наступило.
+  Только числа, без id и имён. Игроки, пришедшие до 07.12.2026, в воронке не считаются.
+
 ## Локально
 
 ```bash

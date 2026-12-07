@@ -22,6 +22,7 @@ export function applyMatch(rec: PlayerRec, m: MatchSummary, now: number, rivals:
   rec.rating = m.rating;
   rec.games = Math.max(rec.games, m.roundsPlayed);
   rec.matches++;
+  if (rec.fun && !rec.fun.done) rec.fun.done = now;
   if (m.won) rec.wins++;
   if (m.fastest > 0 && m.fastest <= 3000) rec.bolts++;
   if (m.fastest > 0 && (!rec.fastest || m.fastest < rec.fastest)) rec.fastest = m.fastest;

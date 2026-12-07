@@ -25,6 +25,14 @@ describe('итоги матча на сервере', () => {
     expect(r2.stickers).not.toContain('blunder');
   });
 
+  it('воронка: первая доигранная партия отмечается один раз', () => {
+    const p = newPlayer('1', 'Аня', 'ru', T0);
+    p.fun = { src: 'shorts', start: T0 };
+    applyMatch(p, sum(), T0 + 5000, []);
+    applyMatch(p, sum(), T0 + 9000, []);
+    expect(p.fun.done).toBe(T0 + 5000);
+  });
+
   it('серия растёт по дням, на третий день — стикер серии', () => {
     const p = newPlayer('1', 'Аня', 'ru', T0);
     applyMatch(p, sum(), T0, []);
