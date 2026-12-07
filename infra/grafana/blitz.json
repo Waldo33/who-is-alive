@@ -728,7 +728,7 @@
   {
    "id": 14,
    "type": "timeseries",
-   "title": "Память сервера (лимит 256 МБ)",
+   "title": "Память сервера и лимит (MemoryMax)",
    "description": "",
    "gridPos": {
     "x": 8,
@@ -758,6 +758,15 @@
      "refId": "B",
      "expr": "max(blitz_memory_heap_bytes)",
      "legendFormat": "heap"
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "vm"
+     },
+     "refId": "C",
+     "expr": "max(blitz_memory_limit_bytes > 0)",
+     "legendFormat": "лимит"
     }
    ],
    "fieldConfig": {

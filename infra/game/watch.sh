@@ -149,9 +149,10 @@ if [ -x /usr/local/bin/victoria-metrics ]; then
   # игроков у потолка (BLITZ_MAX_PLAYERS): выше 80% — скоро новые получат отказ
   b=$(vm 'max(blitz_players_online / blitz_players_limit)' | awk '{print $NF}' | head -1)
   if [ -n "$b" ]; then within "$b" 0.8; check blitz_players $? "Блиц-клуб: игроков $(pct "$b")% от лимита — скоро новых не пустит (BLITZ_MAX_PLAYERS в infra/blitz/site.sh)"; fi
-  # память: у экземпляра MemoryMax=256M (infra/blitz/site.sh) — выше 80% systemd скоро его убьёт
-  b=$(vm 'max(blitz_memory_rss_bytes) / (256 * 1024 * 1024)' | awk '{print $NF}' | head -1)
-  if [ -n "$b" ]; then within "$b" 0.8; check blitz_mem $? "Блиц-клуб: память сервера $(pct "$b")% от лимита 256 МБ"; fi
+  # память: у экземпляра MemoryMax (infra/blitz/site.sh, сейчас 512M; сервер отдаёт его метрикой
+  # blitz_memory_limit_bytes, у старой версии её нет — тогда 512) — выше 80% systemd скоро его убьёт
+  b=$(vm 'max(blitz_memory_rss_bytes) / (max(blitz_memory_limit_bytes > 0) or vector(536870912))' | awk '{print $NF}' | head -1)
+  if [ -n "$b" ]; then within "$b" 0.8; check blitz_mem $? "Блиц-клуб: память сервера $(pct "$b")% от лимита (MemoryMax в infra/blitz/site.sh)"; fi
   # ошибки JS с телефонов: больше 20 за 10 минут — выкладка что-то сломала (тексты — в Grafana, «Блиц-клуб»)
   b=$(vm 'sum(increase(blitz_errors_total{source="web"}[10m]))' | awk '{print $NF}' | head -1)
   if [ -n "$b" ]; then within "$b" 20; check blitz_web_errors $? "Блиц-клуб: ошибки на телефонах — $(printf '%.0f' "$b") за 10 минут (Grafana › Блиц-клуб)"; fi
@@ -159,7 +160,7 @@ if [ -x /usr/local/bin/victoria-metrics ]; then
   b=$(vm 'sum(increase(blitz_ws_rejected_total[10m]))' | awk '{print $NF}' | head -1)
   if [ -n "$b" ]; then within "$b" 20; check blitz_rejected $? "Блиц-клуб не пускает игроков: отказов $(printf '%.0f' "$b") за 10 минут (потолок BLITZ_MAX_PLAYERS в infra/blitz/site.sh)"; fi
   # учёт игроков — один JSON в памяти (apps/blitz-server/src/store.ts): замер 07.12 — 20 тыс. игроков ≈ 7,5 МБ
-  # файла и +65 МБ памяти, запись 85 мс; к 40–50 тыс. упрётся в MemoryMax 256M. Выше 20 тыс. — пора в Postgres
+  # файла и +65 МБ памяти, запись 85 мс; к ~100 тыс. упрётся в MemoryMax 512M. Выше 20 тыс. — пора в Postgres
   b=$(vm 'max(blitz_players_registered)' | awk '{print $NF}' | head -1)
   if [ -n "$b" ]; then within "$b" 20000; check blitz_store $? "Блиц-клуб: в учёте $(printf '%.0f' "$b") игроков — пора переносить учёт из JSON в Postgres (docs/blitz.md › Взлёт)"; fi
 

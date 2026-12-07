@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { IncomingMessage, Server } from 'node:http';
 import { randomInt } from 'node:crypto';
@@ -27,6 +28,22 @@ import type { Store } from './store';
  */
 export const VERSION = process.env.BLITZ_VERSION ?? 'dev';
 export const MAX_PLAYERS = Number(process.env.BLITZ_MAX_PLAYERS) || 200;
+
+/**
+ * Потолок памяти своей службы (MemoryMax в infra/blitz/site.sh) — из cgroup v2: /proc/self/cgroup даёт путь
+ * службы, /sys/fs/cgroup/<путь>/memory.max — лимит. Нет лимита или не Linux — 0 (сторож берёт 512 МБ).
+ */
+export function memoryLimit(read: (p: string) => string = (p) => readFileSync(p, 'utf8')): number {
+  try {
+    const path = /^0::(\/[^\s]*)$/m.exec(read('/proc/self/cgroup'))?.[1];
+    if (!path || path.includes('..')) return 0;
+    const v = read(`/sys/fs/cgroup${path}/memory.max`).trim();
+    return /^\d+$/.test(v) ? Number(v) : 0;
+  } catch {
+    return 0;
+  }
+}
+const MEMORY_LIMIT = memoryLimit();
 /**
  * Соединений с одного адреса. За одним адресом бывают тысячи людей (мобильные операторы, VPN, вайфай кафе) —
  * это грубая страховка от ботов, как у Массовки (CONNS_PER_IP = 200, docs/infra-plan.md › этап 4). Войти без
@@ -423,6 +440,7 @@ export function makeServer(o: ServerOpts): BlitzServer {
       ...Object.entries(o.bot?.stats ?? {}).map(([k, v]) => `blitz_bot_${k.replace(/[^a-z_]/g, '')}_total ${v}`),
       `blitz_memory_rss_bytes ${mem.rss}`,
       `blitz_memory_heap_bytes ${mem.heapUsed}`,
+      `blitz_memory_limit_bytes ${MEMORY_LIMIT}`,
       `blitz_uptime_seconds ${Math.round(process.uptime())}`,
     ];
     return l.join('\n') + '\n';

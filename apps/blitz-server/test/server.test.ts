@@ -4,7 +4,7 @@ import { request } from 'node:http';
 import WebSocket from 'ws';
 import type { ServerMsg } from '@kto/blitz-core';
 import { signInitData } from '../src/auth';
-import { makeServer, PER_IP } from '../src/server';
+import { makeServer, memoryLimit, PER_IP } from '../src/server';
 import type { BlitzServer } from '../src/server';
 import { Store } from '../src/store';
 import { bank } from './helpers';
@@ -385,5 +385,21 @@ describe('сервер Блиц-клуба', () => {
     // другой адрес — свои соединения
     const other = await client(port, { 'X-Forwarded-For': '8.8.8.8' });
     for (const c of [...many, ...rest, other]) c.ws.close();
+  });
+});
+
+describe('потолок памяти службы (метрика blitz_memory_limit_bytes)', () => {
+  const fs = (files: Record<string, string>) => (p: string) => {
+    if (!(p in files)) throw new Error('нет файла');
+    return files[p]!;
+  };
+  it('cgroup v2: путь службы → memory.max', () => {
+    const read = fs({ '/proc/self/cgroup': '0::/blitz.slice/blitz@blue.service\n', '/sys/fs/cgroup/blitz.slice/blitz@blue.service/memory.max': '536870912\n' });
+    expect(memoryLimit(read)).toBe(536870912);
+  });
+  it('без лимита (max), без cgroup или странный путь — 0', () => {
+    expect(memoryLimit(fs({ '/proc/self/cgroup': '0::/x.service', '/sys/fs/cgroup/x.service/memory.max': 'max' }))).toBe(0);
+    expect(memoryLimit(fs({}))).toBe(0);
+    expect(memoryLimit(fs({ '/proc/self/cgroup': '0::/../etc', '/sys/fs/cgroup/../etc/memory.max': '1' }))).toBe(0);
   });
 });

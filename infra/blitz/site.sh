@@ -23,8 +23,9 @@ ls -1dt "$BASE"/*/ 2>/dev/null | { grep -v -e "/$SHA/$" -e "/current" || true; }
 # сервер Блиц-клуба — синий/зелёный, как у Массовки (выкладка без обрыва матчей): blitz@blue :8291, blitz@green :8292.
 # Новая версия встаёт в свободном цвете, Caddy ведёт новые соединения к ней, старая по /internal/drain отдаёт
 # лобби соседу (телефоны переподключаются сами), доигрывает матчи и выходит (до 30 минут).
-# Лимиты (как у Хрюны): у экземпляра MemoryMax=256M, у обоих вместе (срез
-# blitz.slice) — 384M и половина ядра: упадёт или съест память — Массовку не заденет.
+# Лимиты: у экземпляра MemoryMax=512M, у обоих вместе (срез blitz.slice) — 768M и половина ядра: упадёт
+# или съест память — Массовку не заденет. 07.12.2026 подняты заранее, под взлёт (было 256M/384M и 200 игроков;
+# замер — docs/blitz.md › Взлёт): учёт игроков в памяти растёт с каждым новичком, 100 тыс. — ~465 МБ.
 SRV=/opt/blitz/server
 port_of() { [ "$1" = green ] && echo 8292 || echo 8291; }
 if [ -s "$D/blitz-server.mjs" ]; then
@@ -46,7 +47,7 @@ if [ -s "$D/blitz-server.mjs" ]; then
 Description=Блиц-клуб — общие лимиты обоих экземпляров
 
 [Slice]
-MemoryMax=384M
+MemoryMax=768M
 CPUQuota=50%
 SLICE
   cat > /etc/systemd/system/blitz@.service.new <<'UNIT'
@@ -61,7 +62,7 @@ EnvironmentFile=/etc/blitz/%i.env
 # ключ Telegram-бота (BLITZ_BOT_TOKEN) — из GitHub Secrets файлом; нет файла — сервер без бота
 EnvironmentFile=-/etc/blitz/secrets.env
 Environment=BLITZ_COLOR=%i
-Environment=BLITZ_MAX_PLAYERS=200
+Environment=BLITZ_MAX_PLAYERS=400
 Environment=NODE_ENV=production
 ExecStart=/opt/node/bin/node --enable-source-maps ${BLITZ_BIN}
 # выход 0 — сам ушёл после выкладки (матчи доиграны): не поднимать
@@ -69,7 +70,7 @@ Restart=on-failure
 RestartSec=2
 # SIGTERM — матчи рвутся; уходит экземпляр по /internal/drain, а не так
 TimeoutStopSec=10
-MemoryMax=256M
+MemoryMax=512M
 NoNewPrivileges=true
 ProtectSystem=strict
 # учёт игроков (blitz.json) — /var/lib/blitz, общий у синего и зелёного (пишет один: уходящий — через соседа)

@@ -176,7 +176,7 @@ blitz=[
  ts_vm("Ошибки за 10 минут (тревога: телефоны > 20)",[('sum by (source) (increase(blitz_errors_total[10m]))','{{source}}')],grid(12,20,12,8),
        desc="server — сервер, bot — бот, crash — процесс упал и поднялся, web — JS на телефонах. Новые группы сервера и бота сторож пишет в чат тревог"),
  ts_vm("Шаг столов, max (тревога — 50 мс все 5 минут)",[('max(blitz_step_ms_max)','мс')],grid(0,28,8,8),unit="ms"),
- ts_vm("Память сервера (лимит 256 МБ)",[('max(blitz_memory_rss_bytes)','RSS'),('max(blitz_memory_heap_bytes)','heap')],grid(8,28,8,8),unit="bytes"),
+ ts_vm("Память сервера и лимит (MemoryMax)",[('max(blitz_memory_rss_bytes)','RSS'),('max(blitz_memory_heap_bytes)','heap'),('max(blitz_memory_limit_bytes > 0)','лимит')],grid(8,28,8,8),unit="bytes"),
  ts_vm("Метрики собираются (1 — да)",[('max(up{job="blitz"})','up'),('max by (version, color) (blitz_info)','{{color}} {{version}}')],grid(16,28,8,8),
        desc="Пропало — упал сервер, вход :8279 в Европе или туннель :28279 из Нидерландов"),
  {"id":nid(),"type":"logs","title":"Ошибки JS на телефонах (последние)","gridPos":grid(0,36,24,9),"datasource":VL,
