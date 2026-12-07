@@ -16,6 +16,7 @@ export const ClientMsg = z.discriminatedUnion('t', [
   z.object({ t: z.literal('start'), ai: z.boolean().optional() }),
   // ход UCI, у «Найди фигуру» — одна клетка
   z.object({ t: z.literal('move'), uci: z.string().regex(/^[a-h][1-8]([a-h][1-8][qrbn]?)?$/) }),
+  z.object({ t: z.literal('chip') }),
   z.object({ t: z.literal('react'), r: z.number().int().min(0).max(REACTIONS - 1) }),
   z.object({ t: z.literal('again') }),
   z.object({ t: z.literal('leave') }),

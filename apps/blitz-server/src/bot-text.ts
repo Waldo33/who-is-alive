@@ -47,7 +47,7 @@ export const BOT_TEXT: Record<BotLang, BotText> = {
       { command: 'help', description: 'Правила клуба' },
     ],
     menu: 'Играть',
-    start: '<b>Добро пожаловать в Блиц-клуб!</b>\n\nВсе за столом видят одну задачу. Нашёл ход первым — раунд твой. Ошибся — доска замерла на 3 секунды.\n\nПервая партия — разминка с клубными ботами.',
+    start: '<b>Добро пожаловать в Блиц-клуб!</b>\n\nВсе за столом видят одну задачу. Нашёл ход первым — раунд твой. Ошибся — доска замерзает на 3 секунды, тапай по льду, чтобы разбить его быстрее.\n\nПервая партия — разминка с клубными ботами.',
     play: 'Сыграть',
     friends: 'Позвать друзей',
     invite: (code) => `<b>Стол ${code}</b> ждёт игроков. Партия до 7 очков, задачи наперегонки.`,
@@ -65,7 +65,7 @@ export const BOT_TEXT: Record<BotLang, BotText> = {
     inlineTitle: 'Позвать в Блиц-клуб',
     inlineDesc: 'Шахматные задачи наперегонки',
     inlineText: '<b>Блиц-клуб</b>: шахматные задачи наперегонки. Кто первым найдёт ход?',
-    help: '<b>Правила клуба</b>\n\n• Все видят одну задачу, у каждого — своя доска.\n• Первый верный ход до мата или выигрыша — раунд твой, +1 очко. Решил быстрее 3 секунд — ещё +1.\n• Ошибся — доска замерла на 3 секунды, вторая ошибка — до конца раунда ждёшь.\n• Особые раунды: «Молния», «Туман», «Найди фигуру», «Матчбол».\n• Сильному игроку — фора: доска открывается ему чуть позже.\n• Задачник дня — 5 задач, одни на всех, одна попытка в сутки.',
+    help: '<b>Правила клуба</b>\n\n• Все видят одну задачу, у каждого — своя доска.\n• Первый верный ход до мата или выигрыша — раунд твой, +1 очко. Решил быстрее 3 секунд — ещё +1.\n• Ошибся — доска замерзает на 3 секунды (тапы по льду разбивают его быстрее), вторая ошибка — до конца раунда ждёшь.\n• Особые раунды: «Молния», «Туман», «Найди фигуру», «Матчбол».\n• Сильному игроку — фора: доска открывается ему чуть позже.\n• Задачник дня — 5 задач, одни на всех, одна попытка в сутки.',
   },
   en: {
     name: 'Blitz Club',
@@ -80,7 +80,7 @@ export const BOT_TEXT: Record<BotLang, BotText> = {
       { command: 'help', description: 'Club rules' },
     ],
     menu: 'Play',
-    start: '<b>Welcome to Blitz Club!</b>\n\nEveryone at the table sees the same puzzle. Find the move first and the round is yours. A wrong move freezes your board for 3 seconds.\n\nYour first game is a warm-up with the club bots.',
+    start: '<b>Welcome to Blitz Club!</b>\n\nEveryone at the table sees the same puzzle. Find the move first and the round is yours. A wrong move freezes your board for 3 seconds — tap the ice to break it faster.\n\nYour first game is a warm-up with the club bots.',
     play: 'Play',
     friends: 'Invite friends',
     invite: (code) => `<b>Table ${code}</b> is waiting for players. First to 7, puzzles at speed.`,
@@ -98,7 +98,7 @@ export const BOT_TEXT: Record<BotLang, BotText> = {
     inlineTitle: 'Invite to Blitz Club',
     inlineDesc: 'Chess puzzles at speed',
     inlineText: '<b>Blitz Club</b>: a chess puzzle race. Who finds the move first?',
-    help: '<b>Club rules</b>\n\n• Everyone sees the same puzzle on their own board.\n• First correct line takes the round, +1 point. Under 3 seconds: +1 more.\n• A wrong move freezes your board for 3 seconds, a second one sits you out for the round.\n• Special rounds: Lightning, Fog, Find the piece, Match point.\n• Stronger players get a handicap: their board opens a bit later.\n• Daily puzzles: 5 puzzles, the same for everyone, one try a day.',
+    help: '<b>Club rules</b>\n\n• Everyone sees the same puzzle on their own board.\n• First correct line takes the round, +1 point. Under 3 seconds: +1 more.\n• A wrong move freezes your board for 3 seconds (tap the ice to break it faster), a second one sits you out for the round.\n• Special rounds: Lightning, Fog, Find the piece, Match point.\n• Stronger players get a handicap: their board opens a bit later.\n• Daily puzzles: 5 puzzles, the same for everyone, one try a day.',
   },
 };
 

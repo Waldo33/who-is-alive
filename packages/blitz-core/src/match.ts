@@ -35,6 +35,9 @@ export interface MatchCfg {
   introMs: number;
   /** Заморозка доски после ошибки. */
   freezeMs: number;
+  /** Удар по льду сокращает заморозку на chipMs, но не короче thawMinMs от ошибки. */
+  chipMs: number;
+  thawMinMs: number;
   /** Особые раунды — каждый N-й (0 — нет). */
   specialEvery: number;
   /** Фора сильным: видят доску позже. */
@@ -47,6 +50,9 @@ export interface MatchCfg {
   theme?: Theme;
 }
 
+/** Тапы по льду чаще этого (мс) не считаются. */
+export const CHIP_GAP = 90;
+
 export const DEFAULT_CFG: MatchCfg = {
   target: 7,
   maxRounds: 15,
@@ -54,6 +60,8 @@ export const DEFAULT_CFG: MatchCfg = {
   pauseMs: 3_000,
   introMs: 3_500,
   freezeMs: 3_000,
+  chipMs: 200,
+  thawMinMs: 1_500,
   specialEvery: 4,
   handicap: true,
   newbie: false,
@@ -103,6 +111,9 @@ interface Lane {
   solve: Solve;
   wrong: number;
   frozenUntil: number;
+  /** Когда заморозили и когда последний раз били по льду (тапы — не чаще CHIP_GAP). */
+  frozenAt: number;
+  chipAt: number;
   out: boolean;
   shown: boolean;
   hinted: boolean;
@@ -135,6 +146,8 @@ export type MatchEvent =
   | { e: 'reply'; slot: number; reply: string; fen: string }
   /** Ошибка: заморожен до `until`, `out` — выбыл из раунда. */
   | { e: 'wrong'; slot: number; until: number; out: boolean }
+  /** Удар по льду: заморозка теперь до `until` (только себе). */
+  | { e: 'thaw'; slot: number; until: number }
   /** Подсказка новичку: клетка фигуры. */
   | { e: 'hint'; slot: number; sq: string }
   /** Раунд взят: всем — кто, за сколько, решение целиком (теперь можно). */
@@ -278,7 +291,7 @@ export class BlitzMatch {
     const intro = kind === 'normal' ? 0 : 1200;
     const r: Round = { n, kind, puzzles, at: now + intro, who, winner: -1, ms: 0, over: false, ai: new Map(), lanes: new Map() };
     for (const slot of who) {
-      r.lanes.set(slot, { idx: 0, solve: new Solve(puzzles[0]), wrong: 0, frozenUntil: 0, out: false, shown: false, hinted: false });
+      r.lanes.set(slot, { idx: 0, solve: new Solve(puzzles[0]), wrong: 0, frozenUntil: 0, frozenAt: 0, chipAt: 0, out: false, shown: false, hinted: false });
       const p = this.players[slot];
       if (p.ai) r.ai.set(slot, this.aiTime(p, puzzles, kind));
     }
@@ -333,6 +346,19 @@ export class BlitzMatch {
     return this.flush();
   }
 
+  /**
+   * Удар по льду (тап по замороженной доске): заморозка короче на chipMs, но не короче thawMinMs.
+   * Тапы чаще CHIP_GAP не считаются — автокликер не разморозит быстрее пальца.
+   */
+  chip(slot: number, now: number): MatchEvent[] {
+    const lane = this.round?.lanes.get(slot);
+    if (this.phase !== 'round' || this.round?.over || !lane || lane.out || now >= lane.frozenUntil || now - lane.chipAt < CHIP_GAP) return [];
+    lane.chipAt = now;
+    lane.frozenUntil = Math.max(lane.frozenAt + this.cfg.thawMinMs, lane.frozenUntil - this.cfg.chipMs);
+    this.out.push({ e: 'thaw', slot, until: lane.frozenUntil });
+    return this.flush();
+  }
+
   private wrong(slot: number, lane: Lane, now: number): void {
     const p = this.players[slot];
     p.wrongs++;
@@ -344,6 +370,7 @@ export class BlitzMatch {
     lane.wrong++;
     lane.out = lane.wrong >= 2;
     lane.frozenUntil = now + this.cfg.freezeMs;
+    lane.frozenAt = now;
     this.out.push({ e: 'wrong', slot, until: lane.frozenUntil, out: lane.out });
   }
 
