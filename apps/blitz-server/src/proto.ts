@@ -20,6 +20,7 @@ export const ClientMsg = z.discriminatedUnion('t', [
   z.object({ t: z.literal('again') }),
   z.object({ t: z.literal('leave') }),
   z.object({ t: z.literal('daily') }),
+  z.object({ t: z.literal('board') }),
   z.object({ t: z.literal('challenge'), code: z.string().regex(/^[A-Za-z0-9]{6}$/).optional() }),
   z.object({ t: z.literal('ping'), n: z.number().int().min(0).max(1e9) }),
   z.object({ t: z.literal('nick'), nick: z.string().max(64) }),

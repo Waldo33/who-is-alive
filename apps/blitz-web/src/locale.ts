@@ -3,6 +3,8 @@
  * Фразы с именами — без рода и падежей (имена бывают любыми). Строки `big` — крупным шрифтом (×2):
  * не длиннее 21 знака — проверяет test/locale.test.ts.
  */
+import type { BoardId } from './boards';
+
 export type Lang = 'ru' | 'en';
 
 const ru = {
@@ -27,6 +29,10 @@ const ru = {
     share: 'ОТПРАВИТЬ ДРУГУ',
     done: 'ГОТОВО',
     accept: 'ПРИНЯТЬ ВЫЗОВ',
+    table: 'ТАБЛИЦА ДНЯ',
+    solve: 'РЕШИТЬ ЗАДАЧНИК',
+    brag: 'ПОДЕЛИТЬСЯ',
+    beatIt: 'СМОЖЕШЬ БЫСТРЕЕ?',
   },
   kind: {
     normal: '',
@@ -118,7 +124,6 @@ const ru = {
   hint: 'Подсказка: эта фигура',
   waitBoard: 'Доска откроется через',
   getReady: 'ПРИГОТОВЬСЯ',
-  mate: 'МАТ!',
   nextIn: 'ДАЛЬШЕ',
   solvedBy: (nick: string, s: string) => `${nick}: ${s} с`,
   bonus: { bolt: 'Молния +1', breaker: 'Серия сбита +1', matchball: 'Матчбол +1' } as Record<string, string>,
@@ -133,6 +138,11 @@ const ru = {
   dailyHint: '5 задач, одни на весь клуб. Одна попытка.',
   dailyDone: (place: number, of: number) => `Место ${place} из ${of}`,
   dailyAgain: 'Новый задачник завтра',
+  boardAll: 'Весь клуб',
+  boardFriends: 'Друзья',
+  boardOf: (n: number) => `Прошли сегодня: ${n}`,
+  boardEmpty: 'Сегодня ещё никто не прошёл. Будь первым!',
+  boardNoFriends: 'Сыграй с друзьями или брось вызов — они появятся здесь.',
   challengeTitle: 'Вызов',
   challengeHint: '5 задач на время. Друг решит те же — кто быстрее?',
   challengeVs: (nick: string) => `Вызов от ${nick}`,
@@ -210,6 +220,21 @@ const ru = {
   } as Record<string, string>,
   sound: 'Звук',
   music: 'Музыка',
+  settings: 'Настройки',
+  boardTheme: 'Тема доски',
+  boardHint: 'Видишь только ты',
+  /** Названия тем доски (boards.ts) — на плитке шириной 104 px: не длиннее 12 знаков. */
+  boards: {
+    club: 'Клуб',
+    casino: 'Казино',
+    miami: 'Майами',
+    neon: 'Ночь Майами',
+    party: 'Корпоратив',
+    kupala: 'Купала',
+    ice: 'Каток',
+    moon: 'Луна',
+    kitchen: 'Кухня',
+  } as Record<BoardId, string>,
   back: '< Назад',
   newbieHint: 'Найди лучший ход и сделай его: коснись фигуры, потом клетки',
   newbieWrong: 'Не тот ход — попробуй другой',
@@ -217,6 +242,12 @@ const ru = {
   reactions: ['!!', '!?', '?!', '??', 'GG', 'ХА'],
   inviteText: (code: string) => `Садись за мой стол в Блиц-клубе! Код ${code}`,
   challengeText: (s: string) => `Мой вызов в Блиц-клубе: 5 задач за ${s} с. Сможешь быстрее?`,
+  answerText: (s: string, nick: string, ns: string) => `Вызов от ${nick} в Блиц-клубе: ${ns} с, мой ответ — ${s} с. Сможешь быстрее?`,
+  dailyText: (s: string, place: number, of: number) => `Задачник дня в Блиц-клубе: ${s} с, место ${place} из ${of}. Побьёшь?`,
+  cardTagline: 'Шахматные задачи наперегонки',
+  cardBeaten: 'Вызов отбит!',
+  cardHeld: 'Вызов устоял',
+  cardMaking: 'Готовлю картинку…',
   s: 'с',
 };
 
@@ -244,6 +275,10 @@ const en: Dict = {
     share: 'SEND TO A FRIEND',
     done: 'DONE',
     accept: 'ACCEPT',
+    table: "TODAY'S TABLE",
+    solve: 'SOLVE TODAY',
+    brag: 'SHARE',
+    beatIt: 'CAN YOU BEAT IT?',
   },
   kind: { normal: '', lightning: 'LIGHTNING', fog: 'FOG', find: 'FIND THE PIECE', matchball: 'MATCH POINT', playoff: 'PLAYOFF' },
   kindHint: {
@@ -328,7 +363,6 @@ const en: Dict = {
   hint: 'Hint: this piece',
   waitBoard: 'Board opens in',
   getReady: 'GET READY',
-  mate: 'MATE!',
   nextIn: 'NEXT',
   solvedBy: (nick, s) => `${nick}: ${s} s`,
   bonus: { bolt: 'Lightning +1', breaker: 'Streak broken +1', matchball: 'Match point +1' },
@@ -343,6 +377,11 @@ const en: Dict = {
   dailyHint: '5 puzzles, the same for the whole club. One try.',
   dailyDone: (place, of) => `Place ${place} of ${of}`,
   dailyAgain: 'New puzzles tomorrow',
+  boardAll: 'Whole club',
+  boardFriends: 'Friends',
+  boardOf: (n) => `Solved today: ${n}`,
+  boardEmpty: 'Nobody has solved them yet today. Be the first!',
+  boardNoFriends: 'Play friends or send a challenge, and they will show up here.',
   challengeTitle: 'Challenge',
   challengeHint: '5 timed puzzles. A friend gets the same ones: who’s faster?',
   challengeVs: (nick) => `Challenge from ${nick}`,
@@ -420,12 +459,32 @@ const en: Dict = {
   },
   sound: 'Sound',
   music: 'Music',
+  settings: 'Settings',
+  boardTheme: 'Board theme',
+  boardHint: 'Only you see it',
+  boards: {
+    club: 'Club',
+    casino: 'Casino',
+    miami: 'Miami',
+    neon: 'Miami Night',
+    party: 'Office Party',
+    kupala: 'Midsummer',
+    ice: 'Ice Rink',
+    moon: 'Moon',
+    kitchen: 'Kitchen',
+  } as Record<BoardId, string>,
   back: '< Back',
   newbieHint: 'Find the best move: tap a piece, then a square',
   newbieWrong: 'Not that one: try another move',
   reactions: ['!!', '!?', '?!', '??', 'GG', 'HA'],
   inviteText: (code) => `Join my table in Blitz Club! Code ${code}`,
   challengeText: (s) => `My Blitz Club challenge: 5 puzzles in ${s} s. Can you beat it?`,
+  answerText: (s, nick, ns) => `Blitz Club challenge from ${nick}: ${ns} s, my answer: ${s} s. Can you beat it?`,
+  dailyText: (s, place, of) => `Blitz Club daily puzzles: ${s} s, place ${place} of ${of}. Can you beat it?`,
+  cardTagline: 'Chess puzzles, race your friends',
+  cardBeaten: 'Challenge beaten!',
+  cardHeld: 'Challenge held',
+  cardMaking: 'Making the picture…',
   s: 's',
 };
 

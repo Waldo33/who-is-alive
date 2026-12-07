@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { MatchSummary } from '@kto/blitz-core';
-import { applyEvent, applyMatch, profileOf } from '../src/results';
+import { BOARD_TOP, applyEvent, applyMatch, dailyBoard, profileOf } from '../src/results';
+import { dayOf } from '@kto/blitz-core';
 import { Store, newPlayer } from '../src/store';
 
 const DAY_MS = 86_400_000;
@@ -55,5 +56,27 @@ describe('итоги матча на сервере', () => {
     expect(pr.daily).toEqual({ ms: 40_000, wrongs: 0, place: 1, of: 2 });
     expect(pr.badges).toEqual(expect.arrayContaining(['rank_p', 'rank_n', 'rank_b', 'daybest']));
     expect(pr.plan[0].id).toBe('daily');
+  });
+});
+
+describe('таблица Задачника дня', () => {
+  it('весь клуб: лучшие и своя строка ниже; друзья — только соперники, места свои; без id', () => {
+    const store = new Store(null);
+    const day = dayOf(T0);
+    for (let i = 0; i < 15; i++) store.addDaily(day, `p${i}`, { ms: 10_000 + i * 1000, wrongs: 0, nick: `Игрок${i}` });
+    const me = newPlayer('p13', 'Аня', 'ru', T0);
+    me.rivals = { p2: { nick: 'Боря', me: 1, them: 0, at: T0 }, p20: { nick: 'Нет', me: 0, them: 1, at: T0 } };
+    const b = dailyBoard(me, store, T0);
+    expect(b.of).toBe(15);
+    expect(b.top).toHaveLength(BOARD_TOP + 1);
+    expect(b.top[0]).toEqual({ place: 1, nick: 'Игрок0', ms: 10_000 });
+    expect(b.top.at(-1)).toEqual({ place: 14, nick: 'Аня', ms: 23_000, me: true });
+    expect(b.friends).toEqual([
+      { place: 1, nick: 'Игрок2', ms: 12_000 },
+      { place: 2, nick: 'Аня', ms: 23_000, me: true },
+    ]);
+    expect(JSON.stringify(b)).not.toContain('p13');
+    // в десятке — своя строка не дублируется
+    expect(dailyBoard(newPlayer('p1', 'Вера', 'ru', T0), store, T0).top).toHaveLength(BOARD_TOP);
   });
 });

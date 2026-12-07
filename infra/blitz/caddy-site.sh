@@ -61,6 +61,21 @@ $(proxy_opts)
 $(proxy_opts)
 		}
 	}
+	# картинка результата с телефона (вход — initData, делиться только своим; лимиты — на сервере)
+	handle /v1/card {
+		request_body {
+			max_size 640KB
+		}
+		reverse_proxy $BLITZ_ACTIVE $BLITZ_OTHER {
+$(proxy_opts)
+		}
+	}
+	# картинки результата для Telegram (папка общая у синего и зелёного)
+	handle /card/* {
+		reverse_proxy $BLITZ_ACTIVE $BLITZ_OTHER {
+$(proxy_opts)
+		}
+	}
 	# вебхук Telegram-бота Блиц-клуба (подпись проверяет сервер; без неё — 404)
 	handle /tg/hook {
 		request_body {

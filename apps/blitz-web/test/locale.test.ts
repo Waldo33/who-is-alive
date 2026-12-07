@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BADGES, RANKS, STICKERS, TASKS } from '@kto/blitz-core';
 import { DICTS } from '../src/locale';
+import { BOARD_THEMES } from '../src/boards';
 
 describe('тексты Блиц-клуба', () => {
   for (const [lang, d] of Object.entries(DICTS)) {
@@ -26,6 +27,14 @@ describe('тексты Блиц-клуба', () => {
       for (const s of Object.values(d.task)) expect([...s].length, s).toBeLessThanOrEqual(40);
       for (const s of Object.values(d.badge)) expect([...s].length, s).toBeLessThanOrEqual(30);
       expect([...d.streak(30)].length).toBeLessThanOrEqual(30);
+    });
+    it(`${lang}: названия тем доски влезают на плитку (≤ 12 знаков)`, () => {
+      for (const th of BOARD_THEMES) {
+        expect(d.boards[th.id], th.id).toBeTruthy();
+        expect([...d.boards[th.id]].length, d.boards[th.id]).toBeLessThanOrEqual(12);
+      }
+      // «Тема доски» слева и подсказка справа — в одну строку экрана
+      expect([...d.boardTheme].length + [...d.boardHint].length).toBeLessThanOrEqual(40);
     });
   }
 
