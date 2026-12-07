@@ -108,7 +108,7 @@ export type ServerMsg =
 /** Телефон → сервер. */
 export type ClientMsgT =
   | { t: 'hello'; init: string; lang?: string }
-  | { t: 'play' }
+  | { t: 'play'; theme?: Theme }
   | { t: 'create' }
   | { t: 'join'; code: string }
   | { t: 'set'; settings: Partial<RoomSettings> }

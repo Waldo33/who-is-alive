@@ -429,6 +429,8 @@ export function makeServer(o: ServerOpts): BlitzServer {
           const r = rooms.create(lang);
           if (!r) return err('full');
           r.solo = true;
+          // из карточки задания дня («Реши 2 вилки») — сразу стол с этой темой
+          if (m.theme) r.settings.theme = m.theme;
           enter(r, uid);
           r.start(conn, true, t, rec.matches === 0);
           return;

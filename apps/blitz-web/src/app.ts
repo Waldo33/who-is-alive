@@ -1,6 +1,6 @@
 import { PAL, PLAYER_COLORS } from '@kto/assets';
 import { RANKS, REACTIONS, THEMES, rankProgress } from '@kto/blitz-core';
-import type { ClientMsgT, MatchPlayerView, MyResult, Profile, PuzzleView, RoomSettings, RoundKind, SeatView, ServerMsg } from '@kto/blitz-core';
+import type { ClientMsgT, MatchPlayerView, MyResult, Profile, PuzzleView, RoomSettings, RoundKind, SeatView, ServerMsg, Theme } from '@kto/blitz-core';
 import { BOLT, BOLT_PAL, CLOCK, CLOCK_PAL, FLAME, FLAME_PAL, PENCIL, PENCIL_PAL, SQ, drawMask, pieceSprite, rankIcon } from './art';
 import { editNick } from './nick';
 import { CONFETTI, fx } from './fx';
@@ -25,6 +25,8 @@ const DASH_MARK = ['......', '......', 'oooooo', '######', 'oooooo'];
 /** Доска — почти во всю ширину экрана (рамка 6 пикселей по краям). */
 /** Бот на проде — для ссылки «Открыть в Telegram», когда игра открыта вне Telegram и профиля ещё нет. */
 const BOT_FALLBACK = 'blitzclubchess_bot';
+/** Задания дня про тему задач: кнопка в карточке сразу садит за стол с этой темой. */
+const TASK_THEME: Record<string, Theme> = { fork2: 'fork', pin2: 'pin', mate2x3: 'mate' };
 const BX = (W - BOARD_PX) / 2;
 
 /**
@@ -99,6 +101,8 @@ export class App {
   runDone: Extract<ServerMsg, { t: 'runDone' }> | null = null;
   banner: Banner | null = null;
   toast: { text: string; until: number } | null = null;
+  /** Открытая карточка «как выполнить» задания дня (id задания). */
+  taskCard: string | null = null;
   online = false;
   board = new BoardView();
   ui = new UI();
@@ -673,11 +677,15 @@ export class App {
       const ph = 16 + me.plan.length * 22;
       gx.panel(12, y, W - 24, ph, PAL.night, me.planDone ? PAL.green : PAL.dusk);
       text(g, me.planDone ? this.t.planDone : this.t.planTitle, 22, y + 6, { color: me.planDone ? PAL.green : PAL.amber });
+      if (!me.planDone) text(g, this.t.taskTap, W - 22, y + 6, { color: PAL.slate, align: 'right' });
       me.plan.forEach((p, i) => {
         const ty = y + 20 + i * 22;
         const done = p.n >= p.goal;
+        // вся строка — кнопка: карточка «как выполнить» с кнопкой, ведущей прямо к делу
+        this.ui.add({ id: `task${i}`, x: 12, y: ty - 3, w: W - 24, h: 20, on: () => (this.taskCard = p.id) });
         text(g, done ? '+' : '-', 22, ty + 2, { color: done ? PAL.green : PAL.slate });
         text(g, this.t.task[p.id] ?? p.id, 34, ty + 2, { color: done ? PAL.green : PAL.white });
+        if (!done && p.goal <= 1) text(g, '>', W - 22, ty + 2, { color: PAL.amber, align: 'right' });
         if (p.goal > 1) {
           gx.box(34, ty + 13, 200, 3, PAL.ink);
           gx.box(34, ty + 13, Math.round((200 * Math.min(p.n, p.goal)) / p.goal), 3, done ? PAL.green : PAL.amber);
@@ -696,7 +704,43 @@ export class App {
       a.setSound(!a.enabled);
       a.setMusic(a.enabled);
     }, 'ghost', 1);
+    if (this.taskCard) this.drawTaskCard(this.taskCard);
     void now;
+  }
+
+  /** Карточка задания дня: что сделать, простыми словами, и кнопка прямо к делу. */
+  private drawTaskCard(id: string): void {
+    const gx = this.gx;
+    const g = gx.g;
+    const close = () => (this.taskCard = null);
+    g.save();
+    g.globalAlpha = 0.75;
+    gx.box(0, 0, W, gx.h, PAL.night);
+    g.restore();
+    // тап мимо карточки — закрыть
+    this.ui.add({ id: 'taskBg', x: 0, y: 0, w: W, h: gx.h, on: close });
+    const how = this.t.taskHow[id] ?? '';
+    const ph = 184;
+    const y = Math.round(gx.h / 2 - ph / 2);
+    gx.panel(16, y, W - 32, ph, PAL.navy, PAL.amber);
+    this.ui.add({ id: 'taskBox', x: 16, y, w: W - 32, h: ph, on: () => undefined });
+    para(g, this.t.task[id] ?? id, 28, y + 12, W - 56, { color: PAL.amber, scale: 2 });
+    para(g, how, 28, y + 62, W - 56, { color: PAL.white, lh: 13 });
+    const go = (m: ClientMsgT) => {
+      close();
+      this.send(m);
+    };
+    const theme = TASK_THEME[id];
+    const act: [string, () => void] =
+      id === 'daily'
+        ? [this.t.big.daily, () => go({ t: 'daily' })]
+        : id === 'challenge'
+          ? [this.t.big.challenge, () => go({ t: 'challenge' })]
+          : id === 'friend'
+            ? [this.t.big.friends, () => go({ t: 'create' })]
+            : [theme ? `${this.t.big.play}: ${this.t.themes[theme].toUpperCase()}` : this.t.big.play, () => go(theme ? { t: 'play', theme } : { t: 'play' })];
+    this.ui.button(gx, 'taskGo', 28, y + ph - 46, W - 56 - 90, 34, act[0], act[1], 'main', 1);
+    this.ui.button(gx, 'taskOk', W - 28 - 82, y + ph - 46, 82, 34, this.t.taskOk, close, 'ghost', 1);
   }
 
   private drawLobby(): void {

@@ -112,6 +112,20 @@ describe('сервер Блиц-клуба', () => {
     expect(show.view.fen).toMatch(/ [wb] /);
   });
 
+  it('«Играть» из карточки задания: стол с темой; чужая тема — отказ', async () => {
+    const { port } = await up();
+    const c = await client(port);
+    c.send({ t: 'hello', init: init(8, 'Боря') });
+    await c.wait('me');
+    c.send({ t: 'play', theme: 'nope' } as never);
+    expect((await c.wait('error')).error).toBe('bad_msg');
+    c.send({ t: 'play', theme: 'fork' });
+    const st = await c.wait('start');
+    expect(st.in).toBeGreaterThan(0);
+    expect(st.pauseMs).toBeGreaterThan(0);
+    expect((await c.wait('show')).view.fen).toMatch(/ [wb] /);
+  });
+
   it('«Позвать»: карточка shareMessage только своего стола; без бота — пусто (запасной путь)', async () => {
     const { port } = await up();
     const a = await client(port);
