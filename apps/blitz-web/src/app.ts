@@ -34,7 +34,7 @@ const BX = (W - BOARD_PX) / 2;
  * статусы. Каждый кадр экран рисуется заново (canvas 360×H), кнопки объявляются заново (ui.ts).
  * Всё решает сервер: телефон только показывает и шлёт ходы.
  */
-type Screen = 'boot' | 'outside' | 'menu' | 'lobby' | 'match' | 'result' | 'run' | 'runDone' | 'stickers' | 'badges';
+type Screen = 'boot' | 'outside' | 'menu' | 'lobby' | 'match' | 'result' | 'run' | 'runDone' | 'stickers' | 'badges' | 'board';
 
 interface Banner {
   title: string;
@@ -99,6 +99,11 @@ export class App {
   run: RunState | null = null;
   result: { winner: number; rows: { nick: string; ai: boolean; score: number; wins: number; fastest: number }[]; mine: MyResult | null; at: number } | null = null;
   runDone: Extract<ServerMsg, { t: 'runDone' }> | null = null;
+  /** Таблица Задачника дня и открытая вкладка. */
+  dayBoard: Extract<ServerMsg, { t: 'board' }> | null = null;
+  boardTab: 'all' | 'friends' = 'all';
+  /** Ждём таблицу, чтобы открыть её (нажали в меню). */
+  private boardWanted = false;
   banner: Banner | null = null;
   toast: { text: string; until: number } | null = null;
   /** Шторка-клетки при смене экрана: когда началась. */
@@ -420,6 +425,15 @@ export class App {
         audio().play(m.vs ? (m.ms < m.vs.ms ? 'matchWin' : 'matchLose') : 'matchWin');
         this.go('runDone');
         return;
+      case 'board':
+        this.dayBoard = m;
+        if (this.boardWanted) {
+          this.boardWanted = false;
+          // друзья уже есть — сначала они: свои ближе, чем весь клуб
+          this.boardTab = m.friends.length > 1 ? 'friends' : 'all';
+          this.go('board');
+        }
+        return;
       case 'prepared': {
         const sh = this.sharing;
         if (!sh || sh.q !== m.q) return;
@@ -488,7 +502,11 @@ export class App {
     const ch = /^c_([A-Za-z0-9]{6})$/.exec(p)?.[1];
     if (room) this.send({ t: 'join', code: room });
     else if (ch) this.send({ t: 'challenge', code: ch });
-    else if (p === 'daily' && !this.me?.daily) this.send({ t: 'daily' });
+    // задачник из ссылки: пройден — сразу таблица дня
+    else if (p === 'daily') {
+      if (this.me?.daily) this.openBoard();
+      else this.send({ t: 'daily' });
+    }
     else if (p === 'friends') this.send({ t: 'create' });
   }
 
@@ -637,6 +655,9 @@ export class App {
       case 'badges':
         this.drawBadges();
         break;
+      case 'board':
+        this.drawBoard();
+        break;
     }
     fx.draw(gx, now);
     gx.g.restore();
@@ -771,7 +792,8 @@ export class App {
     this.ui.button(gx, 'friends', 20, y, bw, 36 + tall, this.t.big.friends, () => this.send({ t: 'create' }));
     y += 42 + tall;
     const daily = me?.daily;
-    this.ui.button(gx, 'daily', 20, y, bw, 36 + tall, this.t.big.daily, () => (daily ? this.say(this.t.dailyAgain) : this.send({ t: 'daily' })), daily ? 'ghost' : 'second');
+    // пройден — кнопка открывает таблицу дня (место среди всех и среди друзей)
+    this.ui.button(gx, 'daily', 20, y, bw, 36 + tall, daily ? this.t.big.table : this.t.big.daily, () => (daily ? this.openBoard() : this.send({ t: 'daily' })), daily ? 'ghost' : 'second');
     if (daily)
       text(g, this.t.dailyDone(daily.place, daily.of), W / 2, y + 38 + tall, {
         color: PAL.green,
@@ -1361,7 +1383,7 @@ export class App {
     const g = gx.g;
     this.header(r.kind === 'daily' ? this.t.dailyTitle : this.t.challengeTitle);
     // всё крупно и по центру экрана: время — главное, под ним ошибки и итог
-    const body = 150 + (r.vs || r.kind === 'daily' ? 64 : 0) + (r.code ? 130 : 0);
+    const body = 150 + (r.vs || r.kind === 'daily' ? 64 : 0) + (r.kind === 'daily' ? 60 : 0) + (r.code ? 130 : 0);
     let y = Math.max(52, Math.floor((gx.h - 60 - body) / 2));
     gx.panel(16, y, W - 32, 120, PAL.night, PAL.dusk);
     text(g, this.t.yourTime, W / 2, y + 12, { color: PAL.mist, scale: 2, align: 'center' });
@@ -1378,6 +1400,8 @@ export class App {
       drawMask(g, BOLT, W / 2 - 8, y - 4, BOLT_PAL, 2);
       text(g, this.t.dailyDone(r.place, r.of), W / 2, y + 30, { color: PAL.amber, scale: 2, align: 'center' });
       y += 64;
+      this.ui.button(gx, 'table', 16, y, W - 32, 52, this.t.big.table, () => this.openBoard(), 'main');
+      y += 60;
     }
     if (r.code) {
       y += para(g, this.t.challengeHint, 24, y, W - 48, { color: PAL.white, scale: 2, lh: 20 }) + 12;
@@ -1388,6 +1412,58 @@ export class App {
       y += 60;
     }
     this.ui.button(gx, 'menu', 16, Math.max(y + 12, gx.h - 60), W - 32, 44, this.t.big.menu, () => this.back());
+  }
+
+  /** Таблица дня: свежая — с сервера (место меняется, пока другие решают). */
+  private openBoard(): void {
+    this.boardWanted = true;
+    this.send({ t: 'board' });
+  }
+
+  /** Таблица Задачника дня: весь клуб или друзья; своя строка — янтарная. */
+  private drawBoard(): void {
+    const b = this.dayBoard;
+    if (!b) return;
+    const gx = this.gx;
+    const g = gx.g;
+    this.backBtn();
+    this.header(this.t.dailyTitle);
+    const rowH = 26;
+    const rows = this.boardTab === 'all' ? b.top : b.friends;
+    // место под полную таблицу (10 и своя строка) — вкладки не прыгают при переключении
+    const body = 56 + 11 * rowH + 8;
+    let y = 40 + Math.max(0, Math.floor((gx.h - 100 - body) / 2));
+    text(g, this.t.boardOf(b.of), W / 2, y, { color: PAL.mist, align: 'center' });
+    y += 16;
+    const half = Math.floor((W - 40) / 2);
+    const tabs: ['all' | 'friends', string][] = [['all', this.t.boardAll], ['friends', this.t.boardFriends]];
+    tabs.forEach(([id, label], i) => this.ui.button(gx, `tab${id}`, 20 + i * (half + 0), y, half - 4, 28, label, () => (this.boardTab = id), this.boardTab === id ? 'chipOn' : 'chip', 1));
+    y += 40;
+    const lonely = this.boardTab === 'friends' && rows.length <= 1;
+    if (!rows.length || lonely) {
+      const h = para(g, lonely ? this.t.boardNoFriends : this.t.boardEmpty, 30, y + 8, W - 60, { color: PAL.mist, scale: 2, lh: 20 });
+      y += h + 24;
+      if (lonely) {
+        this.ui.button(gx, 'bchallenge', 20, y, W - 40, 40, this.t.big.challenge, () => this.send({ t: 'challenge' }), 'second');
+        y += 48;
+      }
+    }
+    if (!lonely)
+      rows.forEach((r, i) => {
+        // своя строка ниже десятки — с отступом, как «…»
+        const gap = i > 0 && r.place > rows[i - 1].place + 1 ? 8 : 0;
+        y += gap;
+        const medal = r.place === 1 ? PAL.yellow : r.place === 2 ? PAL.white : r.place === 3 ? PAL.orange : PAL.slate;
+        gx.panel(16, y, W - 32, rowH - 4, r.me ? PAL.dusk : PAL.night, r.me ? PAL.amber : PAL.ink);
+        text(g, String(r.place), 40, y + 7, { color: medal, align: 'right' });
+        text(g, [...r.nick].slice(0, 22).join(''), 52, y + 7, { color: r.me ? PAL.amber : PAL.white });
+        text(g, `${fmtS(r.ms)} ${this.t.s}`, W - 26, y + 7, { color: r.me ? PAL.amber : PAL.mist, align: 'right' });
+        y += rowH;
+      });
+    const done = !!this.me?.daily;
+    const by = Math.max(y + 12, gx.h - 60);
+    if (done) this.ui.button(gx, 'menu', 16, by, W - 32, 44, this.t.big.menu, () => this.back());
+    else this.ui.button(gx, 'solve', 16, by, W - 32, 44, this.t.big.solve, () => this.send({ t: 'daily' }), 'main');
   }
 
   private sticker(id: string): HTMLCanvasElement {

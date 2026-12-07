@@ -80,6 +80,14 @@ export interface MyResult {
   best?: { id: string; ms: number };
 }
 
+/** Строка таблицы Задачника дня: место (в своей таблице), ник, время; me — это ты. */
+export interface BoardRow {
+  place: number;
+  nick: string;
+  ms: number;
+  me?: boolean;
+}
+
 /** Сервер → телефон. */
 export type ServerMsg =
   /** Профиль; bot — имя Telegram-бота (ссылки t.me/<бот>), emoji — статус → custom_emoji_id (setEmojiStatus), pack — имя стикерпака игрока. */
@@ -99,6 +107,8 @@ export type ServerMsg =
   /** Задачник дня / вызов: задача i из 5. */
   | { t: 'run'; kind: 'daily' | 'challenge'; i: number; of: number; view: PuzzleView; ms: number; ghost?: number[] }
   | { t: 'runDone'; kind: 'daily' | 'challenge'; ms: number; wrongs: number; place: number; of: number; code?: string; vs?: { nick: string; ms: number } }
+  /** Таблица Задачника дня: весь клуб (лучшие и ты) и друзья (соперники по партиям и вызовам). */
+  | { t: 'board'; of: number; top: BoardRow[]; friends: BoardRow[] }
   | { t: 'move'; url?: string }
   | { t: 'pong'; n: number }
   | { t: 'error'; error: string }
@@ -118,6 +128,8 @@ export type ClientMsgT =
   | { t: 'again' }
   | { t: 'leave' }
   | { t: 'daily' }
+  /** Таблица Задачника дня (после своего забега). */
+  | { t: 'board' }
   | { t: 'challenge'; code?: string }
   | { t: 'ping'; n: number }
   /** Сменить ник; пустой — вернуть имя из Telegram. */

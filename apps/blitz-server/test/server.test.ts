@@ -248,6 +248,7 @@ describe('сервер Блиц-клуба', () => {
     }
     const done = await c.wait('runDone');
     expect(done).toMatchObject({ kind: 'daily', wrongs: 0, place: 1, of: 1 });
+    expect(await c.wait('board')).toMatchObject({ of: 1, top: [{ place: 1, nick: 'Вера', me: true }], friends: [{ place: 1, me: true }] });
     expect(store.player('3')!.streak.days).toBe(1);
     c.send({ t: 'daily' });
     expect((await c.wait('error')).error).toBe('daily_done');

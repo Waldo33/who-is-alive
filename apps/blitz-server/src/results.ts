@@ -1,5 +1,5 @@
 import { dayOf, earnStickers, markDay, planEvent, planFor, planMatch, rankOf, taskGoal } from '@kto/blitz-core';
-import type { MatchSummary, MyResult, PlanResult, Profile } from '@kto/blitz-core';
+import type { BoardRow, MatchSummary, MyResult, PlanResult, Profile } from '@kto/blitz-core';
 import { badgesOf, rankProgress, streakNow } from '@kto/blitz-core';
 import type { PlayerRec, Store } from './store';
 
@@ -99,4 +99,22 @@ export function profileOf(rec: PlayerRec, store: Store, now: number): Profile {
     bolts: rec.bolts,
     fastest: rec.fastest,
   };
+}
+
+/** Строк в таблице Задачника дня (своя строка — сверх, если ниже). */
+export const BOARD_TOP = 10;
+
+/**
+ * Таблица Задачника дня для игрока: весь клуб — лучшие BOARD_TOP и своя строка, друзья — соперники по
+ * партиям и вызовам (rivals, до 10), прошедшие задачник сегодня, вместе с тобой; место — в своей таблице.
+ * Наружу — только ник и время, без id.
+ */
+export function dailyBoard(rec: PlayerRec, store: Store, now: number): { of: number; top: BoardRow[]; friends: BoardRow[] } {
+  const rows = store.dailyRows(dayOf(now));
+  const row = (r: (typeof rows)[number], place: number): BoardRow => (r.id === rec.id ? { place, nick: rec.nick, ms: r.ms, me: true } : { place, nick: r.nick, ms: r.ms });
+  const top = rows.slice(0, BOARD_TOP).map((r, i) => row(r, i + 1));
+  const mine = rows.findIndex((r) => r.id === rec.id);
+  if (mine >= BOARD_TOP) top.push(row(rows[mine], mine + 1));
+  const friends = rows.filter((r) => r.id === rec.id || rec.rivals[r.id]).map((r, i) => row(r, i + 1));
+  return { of: rows.length, top, friends };
 }

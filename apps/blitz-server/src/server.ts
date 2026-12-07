@@ -12,7 +12,7 @@ const NICK_PER_DAY = 5;
 import type { TgUser } from './auth';
 import { ErrorBook, oneLine } from './errors';
 import { ClientMsg } from './proto';
-import { applyEvent, applyMatch, profileOf } from './results';
+import { applyEvent, applyMatch, dailyBoard, profileOf } from './results';
 import { Room, Rooms } from './room';
 import type { Conn } from './room';
 import { Run, challengeSet } from './runs';
@@ -455,6 +455,7 @@ export function makeServer(o: ServerOpts): BlitzServer {
       if (ev.stickers.length) o.bot?.stickers(uid);
       const rows = store.dailyRows(day);
       c.send({ t: 'runDone', kind: 'daily', ms: run.total, wrongs: run.wrongs, place: rows.findIndex((r) => r.id === uid) + 1, of: rows.length });
+      c.send({ t: 'board', ...dailyBoard(rec, store, t) });
     } else if (!run.code) {
       stats.challengesNew++;
       let code = '';
@@ -669,6 +670,8 @@ export function makeServer(o: ServerOpts): BlitzServer {
           conn.send(run.msg(t));
           return;
         }
+        case 'board':
+          return conn.send({ t: 'board', ...dailyBoard(rec, store, t) });
         case 'challenge': {
           leaveRoom(true);
           if (m.code) {
