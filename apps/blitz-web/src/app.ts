@@ -1,0 +1,901 @@
+import { PAL, PLAYER_COLORS } from '@kto/assets';
+import { RANKS, REACTIONS } from '@kto/blitz-core';
+import type { ClientMsgT, MatchPlayerView, MyResult, Profile, PuzzleView, RoomSettings, RoundKind, SeatView, ServerMsg } from '@kto/blitz-core';
+import { BOLT, BOLT_PAL, CLOCK, CLOCK_PAL, FLAME, FLAME_PAL, SQ, drawMask, pieceSprite, rankIcon } from './art';
+import type { Side } from './art';
+import { audio } from './audio';
+import { BOARD_PX, BoardView } from './board';
+import { measure, para, text } from './font';
+import { W, canvas } from './gfx';
+import type { Gfx } from './gfx';
+import { DICTS } from './locale';
+import type { Dict, Lang } from './locale';
+import type { Net } from './net';
+import type { PieceType } from './pieces';
+import { STICKER, drawBadge, drawSticker } from './stickers';
+import { backButton, guardClose, haptic, openLink, setStatus, share, startParam } from './tg';
+import { UI } from './ui';
+
+/**
+ * Экраны «Блиц-клуба» и их состояние: меню, стол друзей, партия, итог, Задачник дня и вызов, стикеры,
+ * статусы. Каждый кадр экран рисуется заново (canvas 360×H), кнопки объявляются заново (ui.ts).
+ * Всё решает сервер: телефон только показывает и шлёт ходы.
+ */
+type Screen = 'boot' | 'outside' | 'menu' | 'lobby' | 'match' | 'result' | 'run' | 'runDone' | 'stickers' | 'badges';
+
+interface Banner {
+  title: string;
+  sub?: string;
+  color: string;
+  at: number;
+  until: number;
+}
+
+interface MatchState {
+  slot: number;
+  players: MatchPlayerView[];
+  target: number;
+  roundMs: number;
+  newbie: boolean;
+  scores: number[];
+  n: number;
+  kind: RoundKind;
+  who: number[];
+  /** Когда откроется доска у меня (локальное время). */
+  openAt: number;
+  view: PuzzleView | null;
+  until: number;
+  out: boolean;
+  over: boolean;
+  wrongAt: Map<number, number>;
+  reacts: { slot: number; r: number; at: number }[];
+}
+
+interface RunState {
+  kind: 'daily' | 'challenge';
+  i: number;
+  of: number;
+  view: PuzzleView;
+  /** Время до этой задачи (со штрафами), мс, и когда она открылась. */
+  base: number;
+  shownAt: number;
+  ghost?: number[];
+  penalties: number;
+}
+
+const fmtS = (ms: number) => (ms / 1000).toFixed(1);
+const PIECES: PieceType[] = ['p', 'p', 'n', 'b', 'r', 'q', 'k'];
+
+export class App {
+  screen: Screen = 'boot';
+  lang: Lang;
+  t: Dict;
+  me: Profile | null = null;
+  bot: string | undefined;
+  /** Имя стикерпака в Telegram (есть после первой выдачи). */
+  pack: string | undefined;
+  emoji: Record<string, string> = {};
+  lobby: { code: string; you: number; host: number; seats: SeatView[]; settings: RoomSettings } | null = null;
+  match: MatchState | null = null;
+  run: RunState | null = null;
+  result: { winner: number; rows: { nick: string; ai: boolean; score: number; wins: number; fastest: number }[]; mine: MyResult | null; at: number } | null = null;
+  runDone: Extract<ServerMsg, { t: 'runDone' }> | null = null;
+  banner: Banner | null = null;
+  toast: { text: string; until: number } | null = null;
+  online = false;
+  board = new BoardView();
+  ui = new UI();
+  private fenBefore = '';
+  private started = false;
+  private solutionTimers: ReturnType<typeof setTimeout>[] = [];
+  private stickerCache = new Map<string, HTMLCanvasElement>();
+  private badgeCache = new Map<string, HTMLCanvasElement>();
+  private lastTick = 0;
+
+  constructor(
+    readonly gx: Gfx,
+    readonly net: Net,
+    lang: Lang,
+  ) {
+    this.lang = lang;
+    this.t = DICTS[lang];
+    this.board.onMove = (uci) => this.myMove(uci);
+    this.board.onFind = (sq) => {
+      audio().play('tap');
+      this.net.send({ t: 'move', uci: sq });
+    };
+    this.board.onSelect = () => audio().play('tap');
+    net.onMsg = (m) => this.onMsg(m);
+    net.onState = (on) => (this.online = on);
+  }
+
+  send(m: ClientMsgT): void {
+    this.net.send(m);
+  }
+
+  go(s: Screen): void {
+    this.screen = s;
+    guardClose(s === 'match' || s === 'run');
+    backButton(s === 'menu' || s === 'boot' || s === 'outside' ? null : () => this.back());
+    audio().music(s === 'match' || s === 'run' ? 'match' : s === 'boot' || s === 'outside' ? null : 'menu');
+  }
+
+  back(): void {
+    if (this.screen === 'match' || this.screen === 'lobby' || this.screen === 'run') this.send({ t: 'leave' });
+    this.match = null;
+    this.run = null;
+    this.clearSolution();
+    this.go('menu');
+  }
+
+  private say(textS: string, ms = 2500): void {
+    this.toast = { text: textS, until: performance.now() + ms };
+  }
+
+  // ——— сервер ———
+
+  onMsg(m: ServerMsg): void {
+    const now = performance.now();
+    switch (m.t) {
+      case 'me': {
+        this.me = m.p;
+        this.bot = m.bot;
+        this.pack = m.pack;
+        if (m.emoji) this.emoji = m.emoji;
+        if (this.screen === 'boot') {
+          this.go('menu');
+          if (!this.started) {
+            this.started = true;
+            this.launch();
+          }
+        }
+        return;
+      }
+      case 'lobby':
+        this.lobby = { code: m.code, you: m.you, host: m.host, seats: m.seats, settings: m.settings };
+        if (this.screen !== 'lobby') this.go('lobby');
+        return;
+      case 'start':
+        this.match = {
+          slot: m.slot,
+          players: m.players,
+          target: m.target,
+          roundMs: m.roundMs,
+          newbie: m.newbie,
+          scores: m.players.map(() => 0),
+          n: 0,
+          kind: 'normal',
+          who: [],
+          openAt: 0,
+          view: null,
+          until: 0,
+          out: false,
+          over: false,
+          wrongAt: new Map(),
+          reacts: [],
+        };
+        this.result = null;
+        this.board.mode = 'off';
+        // до первой задачи — начальная расстановка
+        this.board.setPosition('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1', 'w');
+        this.go('match');
+        return;
+      case 'round': {
+        const ma = this.match;
+        if (!ma) return;
+        this.clearSolution();
+        ma.n = m.n;
+        ma.kind = m.kind;
+        ma.who = m.who;
+        ma.out = !m.who.includes(ma.slot);
+        ma.over = false;
+        ma.view = null;
+        ma.openAt = now + m.in + (ma.players[ma.slot]?.delay ?? 0);
+        ma.wrongAt.clear();
+        this.board.mode = 'off';
+        this.board.fog = false;
+        this.board.hint = null;
+        this.board.frozenUntil = 0;
+        if (m.kind !== 'normal') {
+          this.banner = { title: this.t.kind[m.kind], sub: this.t.kindHint[m.kind], color: PAL.yellow, at: now, until: now + 1800 };
+          audio().play('special');
+        } else this.banner = null;
+        return;
+      }
+      case 'show': {
+        const ma = this.match;
+        if (!ma) return;
+        ma.view = m.view;
+        ma.until = now + m.left;
+        this.showPuzzle(m.view, now, ma.kind === 'find' ? 'find' : 'move');
+        if (ma.kind === 'fog') setTimeout(() => (this.board.fog = true), 3000 + 400);
+        return;
+      }
+      case 'reply':
+        setTimeout(() => {
+          this.board.play(m.reply, performance.now(), 200);
+          audio().play('reply');
+        }, 250);
+        return;
+      case 'wrong': {
+        const mine = this.screen === 'run' || (this.match && m.slot === this.match.slot);
+        if (this.match && !mine) {
+          this.match.wrongAt.set(m.slot, now);
+          return;
+        }
+        // откатить свой ход
+        if (this.fenBefore) {
+          const side = this.board.side;
+          const last = this.board.last;
+          this.board.setPosition(this.fenBefore, side);
+          this.board.last = last;
+          this.board.mode = this.match?.kind === 'find' ? 'find' : 'move';
+        }
+        this.board.shake = { sq: this.board.last?.to ?? 'a1', at: now };
+        haptic('error');
+        audio().play('wrong');
+        if (this.run) {
+          this.run.penalties++;
+          this.say(this.t.penalty, 900);
+        } else if (this.match) {
+          if (m.ms > 0) {
+            this.board.frozenUntil = now + m.ms;
+            audio().play('freeze');
+          }
+          if (m.out) {
+            this.match.out = true;
+            this.board.mode = 'off';
+          }
+          if (this.match.newbie) this.say(this.t.newbieWrong);
+        }
+        return;
+      }
+      case 'hint':
+        this.board.hint = m.sq;
+        return;
+      case 'won': {
+        const ma = this.match;
+        if (!ma) return;
+        ma.scores = m.scores;
+        ma.over = true;
+        this.board.mode = 'off';
+        this.board.fog = false;
+        const mine = m.slot === ma.slot;
+        const nick = ma.players[m.slot]?.nick ?? '?';
+        const bonus = m.bonus.map((b) => this.t.bonus[b]).filter(Boolean).join(' · ');
+        this.banner = {
+          title: mine ? this.t.big.yours : `${nick} ${this.t.points(m.points)}`,
+          sub: `${fmtS(m.ms)} ${this.t.s}${bonus ? ` · ${bonus}` : ''}`,
+          color: mine ? PAL.green : PLAYER_COLORS[m.slot] ?? PAL.white,
+          at: now,
+          until: now + 2800,
+        };
+        if (mine) {
+          haptic('success');
+          audio().play(m.bonus.includes('bolt') ? 'bolt' : 'roundWin');
+        } else {
+          audio().play('roundLose');
+          this.playSolution(m.solution);
+        }
+        return;
+      }
+      case 'timeout': {
+        if (this.run) {
+          this.say(this.t.penalty, 1200);
+          return;
+        }
+        const ma = this.match;
+        if (!ma) return;
+        ma.over = true;
+        this.board.mode = 'off';
+        this.board.fog = false;
+        this.banner = { title: this.t.big.timeout, color: PAL.slate, at: now, until: now + 2600 };
+        audio().play('roundLose');
+        this.playSolution(m.solution);
+        return;
+      }
+      case 'end': {
+        this.result = { winner: m.winner, rows: m.rows, mine: m.mine, at: now };
+        const won = this.match && m.winner === this.match.slot;
+        audio().play(won ? 'matchWin' : 'matchLose');
+        haptic(won ? 'success' : 'warning');
+        setTimeout(() => {
+          if (this.screen === 'match') this.go('result');
+          if (m.mine?.stickers.length) setTimeout(() => audio().play('sticker'), 600);
+        }, 1600);
+        return;
+      }
+      case 'react':
+        this.match?.reacts.push({ slot: m.slot, r: m.r, at: now });
+        return;
+      case 'run': {
+        const fresh = !this.run || this.run.i !== m.i || this.run.kind !== m.kind;
+        this.run = { kind: m.kind, i: m.i, of: m.of, view: m.view, base: m.ms, shownAt: now, ghost: m.ghost, penalties: this.run && !fresh ? this.run.penalties : 0 };
+        if (fresh && m.i > 0) audio().play('roundWin');
+        this.showPuzzle(m.view, now, 'move');
+        if (this.screen !== 'run') this.go('run');
+        return;
+      }
+      case 'runDone':
+        this.runDone = m;
+        this.run = null;
+        audio().play(m.vs ? (m.ms < m.vs.ms ? 'matchWin' : 'matchLose') : 'matchWin');
+        this.go('runDone');
+        return;
+      case 'error':
+        this.say(this.t.err[m.error] ?? m.error);
+        if (m.error === 'auth') this.go('outside');
+        return;
+      default:
+        return;
+    }
+  }
+
+  /** Параметр запуска: стол друга, вызов, задачник. */
+  private launch(): void {
+    const p = startParam();
+    if (!p) return;
+    const room = /^r_([A-Z]{4})$/.exec(p)?.[1];
+    const ch = /^c_([A-Za-z0-9]{6})$/.exec(p)?.[1];
+    if (room) this.send({ t: 'join', code: room });
+    else if (ch) this.send({ t: 'challenge', code: ch });
+    else if (p === 'daily' && !this.me?.daily) this.send({ t: 'daily' });
+    else if (p === 'friends') this.send({ t: 'create' });
+  }
+
+  private showPuzzle(v: PuzzleView, now: number, mode: 'move' | 'find'): void {
+    this.clearSolution();
+    const side = v.color as Side;
+    this.board.setPosition(v.before, side);
+    this.board.mode = 'off';
+    this.board.frozenUntil = 0;
+    // ход соперника — анимацией, потом доска твоя
+    this.solutionTimers.push(
+      setTimeout(() => {
+        this.board.play(v.last, performance.now(), 260);
+        audio().play('move');
+        this.board.mode = mode;
+        this.fenBefore = this.board.chess.fen();
+      }, 350),
+    );
+    void now;
+  }
+
+  private myMove(uci: string): void {
+    this.fenBefore = this.board.chess.fen();
+    const cap = this.board.play(uci, performance.now());
+    audio().play(cap ? 'capture' : 'move');
+    haptic('light');
+    this.send({ t: 'move', uci });
+  }
+
+  /** Показать решение: с позиции задачи ходы по очереди. */
+  private playSolution(sol: string[]): void {
+    const v = this.match?.view;
+    if (!v) return;
+    this.clearSolution();
+    this.board.setPosition(v.fen, v.color as Side);
+    sol.forEach((mv, i) =>
+      this.solutionTimers.push(
+        setTimeout(() => {
+          this.board.play(mv, performance.now(), 220);
+          audio().play('reply');
+        }, 300 + i * 550),
+      ),
+    );
+  }
+
+  private clearSolution(): void {
+    for (const x of this.solutionTimers) clearTimeout(x);
+    this.solutionTimers = [];
+  }
+
+  // ——— ввод ———
+
+  down(px: number, py: number): void {
+    const now = performance.now();
+    const b = this.ui.hit(px, py);
+    this.ui.pressed = b?.id ?? null;
+    if (!b && (this.screen === 'match' || this.screen === 'run')) this.board.down(px, py, now);
+  }
+
+  moveTo(px: number, py: number): void {
+    this.board.moveTo(px, py);
+  }
+
+  up(px: number, py: number): void {
+    const now = performance.now();
+    const b = this.ui.hit(px, py);
+    const was = this.ui.pressed;
+    this.ui.pressed = null;
+    if (b && b.id === was) {
+      audio().play('tap');
+      b.on();
+      return;
+    }
+    if (this.screen === 'match' || this.screen === 'run') this.board.up(px, py, now);
+  }
+
+  // ——— кадр ———
+
+  frame(now: number): void {
+    const gx = this.gx;
+    this.ui.begin();
+    gx.box(0, 0, W, gx.h, PAL.ink);
+    this.backdrop(now);
+    switch (this.screen) {
+      case 'boot':
+        text(gx.g, this.t.big.title, W / 2, gx.h / 2 - 30, { scale: 3, color: PAL.amber, align: 'center' });
+        text(gx.g, this.online ? '…' : this.t.connecting, W / 2, gx.h / 2 + 10, { color: PAL.slate, align: 'center' });
+        break;
+      case 'outside':
+        this.drawOutside();
+        break;
+      case 'menu':
+        this.drawMenu(now);
+        break;
+      case 'lobby':
+        this.drawLobby();
+        break;
+      case 'match':
+        this.drawMatch(now);
+        break;
+      case 'result':
+        this.drawResult(now);
+        break;
+      case 'run':
+        this.drawRun(now);
+        break;
+      case 'runDone':
+        this.drawRunDone();
+        break;
+      case 'stickers':
+        this.drawStickers();
+        break;
+      case 'badges':
+        this.drawBadges();
+        break;
+    }
+    if (this.toast && now < this.toast.until) {
+      const w = Math.min(W - 20, measure(this.toast.text) + 20);
+      const y = gx.h - 46;
+      gx.panel(W / 2 - w / 2, y, w, 24, PAL.night, PAL.amber);
+      text(gx.g, this.toast.text, W / 2, y + 8, { align: 'center', color: PAL.white });
+    }
+    if (!this.online && this.screen !== 'boot' && this.screen !== 'outside') {
+      gx.box(0, 0, W, 12, PAL.wine);
+      text(gx.g, this.t.offline, W / 2, 2, { align: 'center' });
+    }
+    // часы последних секунд раунда
+    const ma = this.match;
+    if (this.screen === 'match' && ma?.view && !ma.over) {
+      const left = Math.ceil((ma.until - now) / 1000);
+      if (left <= 5 && left > 0 && left !== this.lastTick) {
+        this.lastTick = left;
+        audio().play('tick');
+      }
+      audio().tension = Math.max(0, Math.min(1, 1 - (ma.until - now) / ma.roundMs));
+    } else audio().tension = 0;
+  }
+
+  /** Фон: тёмное сукно клубного стола с редким узором клеток. */
+  private backdrop(now: number): void {
+    const gx = this.gx;
+    for (let y = 0; y < gx.h; y += 16) for (let x = (y / 16) % 2 ? 16 : 0; x < W; x += 32) gx.box(x, y, 16, 16, PAL.night);
+    void now;
+  }
+
+  private header(title: string): void {
+    text(this.gx.g, title, W / 2, 18, { scale: 2, color: PAL.amber, align: 'center' });
+  }
+
+  private backBtn(): void {
+    this.ui.button(this.gx, 'back', 8, 6, 72, 20, this.t.back, () => this.back(), 'ghost', 1);
+  }
+
+  private drawOutside(): void {
+    const g = this.gx.g;
+    g.drawImage(pieceSprite('k', 'w', 3), W / 2 - 36, 60);
+    text(g, this.t.big.title, W / 2, 170, { scale: 3, color: PAL.amber, align: 'center' });
+    para(g, this.t.outsideTitle, 30, 214, W - 60, { scale: 1, color: PAL.white });
+    para(g, this.t.outsideHint, 30, 244, W - 60, { color: PAL.mist });
+    this.ui.button(this.gx, 'tg', 30, 300, W - 60, 40, this.t.big.openTg, () => openLink(`https://t.me/${this.bot ?? 'BlitzClubBot'}?startapp=play`), 'main');
+  }
+
+  private drawMenu(now: number): void {
+    const gx = this.gx;
+    const g = gx.g;
+    const me = this.me;
+    const h = gx.h;
+    const k = h >= 600 ? 1 : 0;
+    // заголовок: король и ферзь по бокам; на высоком экране всё ниже (середина)
+    let y = 14 + k * 12 + Math.max(0, Math.floor((h - 620) / 2));
+    g.drawImage(pieceSprite('k', 'w'), 26, y - 2);
+    g.drawImage(pieceSprite('q', 'b'), W - 50, y - 2);
+    text(g, this.t.big.title, W / 2, y + 6, { scale: 3, color: PAL.amber, align: 'center' });
+    y += 44 + k * 8;
+    if (me) {
+      // карточка игрока
+      gx.panel(12, y, W - 24, 58, PAL.night, PAL.dusk);
+      const piece = PIECES[me.rank] ?? 'p';
+      g.drawImage(pieceSprite(piece, 'w'), 20, y + 14);
+      text(g, me.nick, 52, y + 8, { color: PAL.white });
+      text(g, this.t.ranks[me.rank] ?? '', 52, y + 22, { color: PAL.amber });
+      text(g, `${me.rating}`, W - 22, y + 8, { color: PAL.white, scale: 2, align: 'right' });
+      text(g, this.t.rating, W - 22, y + 26, { color: PAL.slate, align: 'right' });
+      // полоса до следующего разряда
+      gx.box(52, y + 36, 180, 6, PAL.ink);
+      gx.box(53, y + 37, Math.round(178 * me.rankP), 4, PAL.amber);
+      if (me.rank < RANKS.length - 1) g.drawImage(rankIcon(PIECES[me.rank + 1] ?? 'k'), 236, y + 32);
+      // серия
+      drawMask(g, FLAME, 52, y + 45, FLAME_PAL, 1);
+      text(g, me.streak ? this.t.streak(me.streak) : this.t.noStreak, 64, y + 47, { color: me.streak ? PAL.orange : PAL.slate });
+      y += 66 + k * 6;
+    }
+    const bw = W - 40;
+    this.ui.button(gx, 'play', 20, y, bw, 44, this.t.big.play, () => this.send({ t: 'play' }), 'main');
+    y += 52;
+    this.ui.button(gx, 'friends', 20, y, bw, 32, this.t.big.friends, () => this.send({ t: 'create' }));
+    y += 38;
+    const daily = me?.daily;
+    this.ui.button(gx, 'daily', 20, y, bw, 32, this.t.big.daily, () => (daily ? this.say(this.t.dailyAgain) : this.send({ t: 'daily' })), daily ? 'ghost' : 'second');
+    if (daily) text(g, this.t.dailyDone(daily.place, daily.of), W / 2, y + 34, { color: PAL.green, align: 'center' });
+    y += 38 + (daily ? 10 : 0);
+    this.ui.button(gx, 'challenge', 20, y, bw, 32, this.t.big.challenge, () => this.send({ t: 'challenge' }));
+    y += 42;
+    // план на день
+    if (me) {
+      const ph = 16 + me.plan.length * 22;
+      gx.panel(12, y, W - 24, ph, PAL.night, me.planDone ? PAL.green : PAL.dusk);
+      text(g, me.planDone ? this.t.planDone : this.t.planTitle, 22, y + 6, { color: me.planDone ? PAL.green : PAL.amber });
+      me.plan.forEach((p, i) => {
+        const ty = y + 20 + i * 22;
+        const done = p.n >= p.goal;
+        text(g, done ? '+' : '-', 22, ty + 2, { color: done ? PAL.green : PAL.slate });
+        text(g, this.t.task[p.id] ?? p.id, 34, ty + 2, { color: done ? PAL.green : PAL.white });
+        if (p.goal > 1) {
+          gx.box(34, ty + 13, 200, 3, PAL.ink);
+          gx.box(34, ty + 13, Math.round((200 * Math.min(p.n, p.goal)) / p.goal), 3, done ? PAL.green : PAL.amber);
+          text(g, `${Math.min(p.n, p.goal)}/${p.goal}`, W - 22, ty + 2, { color: PAL.slate, align: 'right' });
+        }
+      });
+      y += ph + 10;
+    }
+    // нижний ряд
+    const by = Math.max(y, h - 36);
+    const third = Math.floor((W - 40) / 3);
+    this.ui.button(gx, 'stickers', 20, by, third - 4, 24, this.t.stickers, () => this.go('stickers'), 'ghost', 1);
+    this.ui.button(gx, 'badges', 20 + third, by, third - 4, 24, this.t.badges, () => this.go('badges'), 'ghost', 1);
+    const a = audio();
+    this.ui.button(gx, 'sound', 20 + third * 2, by, third - 4, 24, `${this.t.sound}: ${a.enabled ? this.t.on : this.t.off}`, () => {
+      a.setSound(!a.enabled);
+      a.setMusic(a.enabled);
+    }, 'ghost', 1);
+    void now;
+  }
+
+  private drawLobby(): void {
+    const gx = this.gx;
+    const g = gx.g;
+    const l = this.lobby;
+    this.backBtn();
+    if (!l) return;
+    this.header(`${this.t.lobbyTitle} ${l.code}`);
+    text(g, this.t.lobbyHint, W / 2, 44, { color: PAL.slate, align: 'center' });
+    let y = 62;
+    for (let i = 0; i < 4; i++) {
+      const s = l.seats[i];
+      gx.panel(20, y, W - 40, 36, s ? PAL.night : PAL.ink, s ? PLAYER_COLORS[i] : PAL.dusk);
+      if (s) {
+        g.drawImage(rankIcon(PIECES[s.rank] ?? 'p'), 30, y + 10);
+        text(g, s.nick, 52, y + 9, { color: PAL.white, scale: 1 });
+        const tag = [i === l.you ? this.t.you : '', i === l.host ? this.t.host : '', s.ai ? this.t.bot : ''].filter(Boolean).join(' · ');
+        text(g, tag, 52, y + 21, { color: PAL.slate });
+        text(g, this.t.ranks[s.rank] ?? '', W - 30, y + 14, { color: PAL.amber, align: 'right' });
+      } else text(g, this.t.empty, W / 2, y + 14, { color: PAL.steel, align: 'center' });
+      y += 42;
+    }
+    const host = l.you === l.host;
+    y += 4;
+    text(g, this.t.target, 24, y + 6, { color: PAL.mist });
+    ([5, 7, 10] as const).forEach((n, i) => {
+      this.ui.button(gx, `t${n}`, 190 + i * 52, y, 46, 20, String(n), () => host && this.send({ t: 'set', settings: { target: n } }), l.settings.target === n ? 'chipOn' : 'chip', 1, !host && l.settings.target !== n);
+    });
+    y += 28;
+    text(g, this.t.handicap, 24, y + 6, { color: PAL.mist });
+    this.ui.button(gx, 'hc', 190, y, 150, 20, l.settings.handicap ? this.t.on : this.t.off, () => host && this.send({ t: 'set', settings: { handicap: !l.settings.handicap } }), l.settings.handicap ? 'chipOn' : 'chip', 1, !host);
+    y += 36;
+    this.ui.button(gx, 'invite', 20, y, W - 40, 36, this.t.big.invite, () => {
+      if (!share(`r_${l.code}`, this.bot, this.t.inviteText(l.code))) this.say(`${this.t.lobbyTitle} ${l.code}`);
+    });
+    y += 44;
+    if (host) {
+      this.ui.button(gx, 'start', 20, y, W - 40, 40, this.t.big.start, () => this.send({ t: 'start' }), 'main');
+      y += 46;
+      if (l.seats.length < 4) this.ui.button(gx, 'bots', 20, y, W - 40, 22, this.t.addBots, () => this.send({ t: 'start', ai: true }), 'ghost', 1);
+    } else text(g, this.t.lobbyWait, W / 2, y + 14, { color: PAL.slate, align: 'center' });
+  }
+
+  /** Фишки игроков сверху: разряд, имя, очки (кружки до цели), фора. */
+  private drawPlayers(y: number, now: number): void {
+    const ma = this.match!;
+    const gx = this.gx;
+    const g = gx.g;
+    const n = ma.players.length;
+    const w = Math.floor((W - 8) / n);
+    ma.players.forEach((p, i) => {
+      const x = 4 + i * w;
+      const me = i === ma.slot;
+      const wrong = ma.wrongAt.get(i);
+      const shake = wrong && now - wrong < 400 ? Math.round(Math.sin((now - wrong) / 30) * 2) : 0;
+      gx.panel(x + 2 + shake, y, w - 4, 46, me ? PAL.dusk : PAL.night, PLAYER_COLORS[i] ?? PAL.white);
+      g.drawImage(rankIcon(PIECES[p.rank] ?? 'p', p.ai ? 'b' : 'w'), x + 6 + shake, y + 6);
+      text(g, [...p.nick].slice(0, 7).join(''), x + 22 + shake, y + 6, { color: me ? PAL.yellow : PAL.white });
+      text(g, String(ma.scores[i] ?? 0), x + 22 + shake, y + 20, { color: PAL.white, scale: 2 });
+      // очки до цели — точки
+      const dots = Math.min(ma.target, 10);
+      for (let d = 0; d < dots; d++) gx.box(x + 6 + d * 7 + shake, y + 38, 5, 4, d < (ma.scores[i] ?? 0) ? PLAYER_COLORS[i] ?? PAL.white : PAL.ink);
+      if (p.delay > 0) drawMask(g, CLOCK, x + w - 16, y + 20, CLOCK_PAL, 1);
+      if (wrong && now - wrong < 1500) text(g, 'x', x + w - 14, y + 6, { color: PAL.red });
+      // реакция над фишкой
+      const r = [...ma.reacts].reverse().find((rr) => rr.slot === i && now - rr.at < 2000);
+      if (r) {
+        const ry = y + 50 - Math.min(10, (now - r.at) / 60);
+        gx.panel(x + w / 2 - 16, ry, 32, 16, PAL.white, PAL.ink);
+        text(g, this.t.reactions[r.r] ?? '', x + w / 2, ry + 4, { color: PAL.ink, outline: null, align: 'center' });
+      }
+    });
+  }
+
+  private drawMatch(now: number): void {
+    const ma = this.match;
+    if (!ma) return;
+    const gx = this.gx;
+    const g = gx.g;
+    // содержимое ~500 пикселей — посередине высокого экрана
+    const top = Math.max(0, Math.floor((gx.h - 500) / 2));
+    this.drawPlayers(4 + top, now);
+    let y = 56 + top;
+    // строка раунда и таймер
+    const kindName = this.t.kind[ma.kind];
+    text(g, `${this.t.big.round} ${ma.n}${kindName ? ` · ${kindName}` : ''}`, 20, y, { color: ma.kind === 'normal' ? PAL.mist : PAL.yellow });
+    if (ma.view && !ma.over) {
+      const left = Math.max(0, ma.until - now);
+      text(g, `${Math.ceil(left / 1000)}`, W - 20, y, { color: left < 5000 ? PAL.red : PAL.white, align: 'right' });
+      gx.box(20, y + 11, BOARD_PX, 3, PAL.ink);
+      gx.box(20, y + 11, Math.round((BOARD_PX * left) / ma.roundMs), 3, left < 5000 ? PAL.red : PAL.amber);
+    }
+    y += 24;
+    this.board.x = 20;
+    this.board.y = y;
+    this.board.draw(gx, now);
+    // фора / ожидание доски
+    if (!ma.view && ma.openAt > now && !this.banner) {
+      gx.panel(70, y + 130, W - 140, 50, PAL.night, PAL.amber);
+      text(g, this.t.waitBoard, W / 2, y + 140, { color: PAL.mist, align: 'center' });
+      text(g, fmtS(ma.openAt - now), W / 2, y + 156, { color: PAL.white, scale: 2, align: 'center' });
+    }
+    if (now < this.board.frozenUntil) {
+      gx.panel(80, y + 136, W - 160, 44, PAL.navy, PAL.cyan);
+      text(g, this.t.big.frozen, W / 2, y + 144, { color: PAL.white, align: 'center' });
+      text(g, this.t.frozenFor(fmtS(this.board.frozenUntil - now)), W / 2, y + 160, { color: PAL.cyan, scale: 1, align: 'center' });
+    }
+    y += BOARD_PX + 10;
+    // подпись под доской: чей ход и задание
+    const v = ma.view;
+    if (ma.out && !ma.over) text(g, this.t.big.out, W / 2, y, { color: PAL.slate, scale: 2, align: 'center' });
+    else if (v) {
+      const goal = v.mate ? this.t.mateIn(v.n) : this.t.winIn(v.n);
+      text(g, `${v.color === 'w' ? this.t.moveW : this.t.moveB} · ${goal}`, W / 2, y, { color: PAL.white, align: 'center' });
+      if (ma.newbie && ma.n <= 2 && !ma.over) para(g, this.t.newbieHint, 24, y + 14, W - 48, { color: PAL.slate });
+    }
+    y += 40;
+    // реакции — между раундами (подсказка новичку в это время не нужна)
+    if (ma.over || !ma.view) {
+      const rw = 52;
+      const ry = Math.min(y, gx.h - 30);
+      gx.box(0, ry - 4, W, 30, PAL.ink);
+      for (let r = 0; r < REACTIONS; r++) this.ui.button(gx, `r${r}`, 20 + r * (rw + 2), ry, rw - 2, 22, this.t.reactions[r], () => this.send({ t: 'react', r }), 'ghost', 1);
+    }
+    this.drawBanner(now, this.board.y + 110);
+  }
+
+  private drawBanner(now: number, y: number): void {
+    const b = this.banner;
+    if (!b || now > b.until) return;
+    const gx = this.gx;
+    const k = Math.min(1, (now - b.at) / 150);
+    const w = Math.round((W - 20) * k);
+    gx.panel(W / 2 - w / 2, y, w, b.sub ? 58 : 40, PAL.ink, b.color);
+    if (k < 1) return;
+    text(gx.g, b.title, W / 2, y + 10, { color: b.color, scale: 2, align: 'center' });
+    if (b.sub) text(gx.g, b.sub, W / 2, y + 36, { color: PAL.white, align: 'center' });
+  }
+
+  private drawResult(now: number): void {
+    const r = this.result;
+    const ma = this.match;
+    if (!r || !ma) return;
+    const gx = this.gx;
+    const g = gx.g;
+    const won = r.winner === ma.slot;
+    const order = r.rows.map((row, i) => ({ ...row, i })).sort((a, b) => b.score - a.score);
+    const place = order.findIndex((o) => o.i === ma.slot) + 1;
+    let y = 16;
+    text(g, won ? this.t.big.win : this.t.place(place).toUpperCase(), W / 2, y, { scale: 2, color: won ? PAL.yellow : PAL.mist, align: 'center' });
+    y += 28;
+    order.forEach((o, k) => {
+      gx.panel(20, y, W - 40, 24, o.i === ma.slot ? PAL.dusk : PAL.night, PLAYER_COLORS[o.i] ?? PAL.white);
+      text(g, `${k + 1}`, 30, y + 8, { color: PAL.amber });
+      text(g, o.nick, 46, y + 8, { color: PAL.white });
+      if (o.fastest) text(g, `${fmtS(o.fastest)} ${this.t.s}`, W - 80, y + 8, { color: PAL.slate, align: 'right' });
+      text(g, String(o.score), W - 30, y + 8, { color: PAL.white, align: 'right' });
+      y += 28;
+    });
+    const m = r.mine;
+    if (m) {
+      y += 4;
+      const d = Math.round(m.rating - m.rating0);
+      gx.panel(20, y, W - 40, 40, PAL.night, PAL.dusk);
+      g.drawImage(rankIcon(PIECES[m.rank] ?? 'p'), 30, y + 12);
+      text(g, this.t.ratingDelta, 50, y + 8, { color: PAL.slate });
+      text(g, `${Math.round(m.rating)}`, 50, y + 22, { color: PAL.white });
+      text(g, `${d >= 0 ? '+' : ''}${d}`, W - 30, y + 14, { color: d >= 0 ? PAL.green : PAL.red, scale: 2, align: 'right' });
+      if (m.rank > m.rank0) text(g, `${this.t.rankUp} ${this.t.ranks[m.rank]}`, 120, y + 22, { color: PAL.yellow });
+      y += 46;
+      drawMask(g, FLAME, 24, y, FLAME_PAL, 1);
+      text(g, this.t.streak(m.streak), 38, y + 2, { color: PAL.orange });
+      if (m.streakSaved) text(g, this.t.streakSaved, 24, y + 14, { color: PAL.cyan });
+      y += m.streakSaved ? 28 : 18;
+      for (const p of m.plan) {
+        const done = p.n >= p.goal;
+        text(g, `${done ? '+' : '-'} ${this.t.task[p.id] ?? p.id}${p.goal > 1 ? ` ${Math.min(p.n, p.goal)}/${p.goal}` : ''}`, 24, y, { color: done ? PAL.green : PAL.slate });
+        y += 12;
+      }
+      if (m.stickers.length) {
+        y += 4;
+        text(g, this.t.newStickers, 24, y, { color: PAL.yellow });
+        y += 12;
+        m.stickers.slice(0, 5).forEach((id, i) => {
+          const bob = Math.round(Math.sin(now / 200 + i) * 2);
+          g.drawImage(this.sticker(id), 0, 0, STICKER, STICKER, 20 + i * 66, y + bob, 64, 64);
+        });
+        y += 70;
+      }
+    }
+    const by = Math.max(y + 6, gx.h - 92);
+    this.ui.button(gx, 'again', 20, by, W - 40, 40, this.t.big.again, () => this.send({ t: 'again' }), 'main');
+    this.ui.button(gx, 'menu', 20, by + 48, W - 40, 30, this.t.big.menu, () => this.back());
+  }
+
+  private drawRun(now: number): void {
+    const r = this.run;
+    if (!r) return;
+    const gx = this.gx;
+    const g = gx.g;
+    this.backBtn();
+    const top = Math.max(0, Math.floor((gx.h - 460) / 2));
+    this.header(r.kind === 'daily' ? this.t.dailyTitle : this.t.challengeTitle);
+    let y = 42 + top;
+    text(g, this.t.runOf(r.i + 1, r.of), 20, y, { color: PAL.mist });
+    const ms = r.base + (now - r.shownAt) + r.penalties * 5000;
+    text(g, `${fmtS(ms)} ${this.t.s}`, W - 20, y - 4, { color: PAL.white, scale: 2, align: 'right' });
+    // призрак: время соперника к концу этой задачи
+    if (r.ghost) {
+      const gt = r.ghost.slice(0, r.i + 1).reduce((a, b) => a + b, 0);
+      const ahead = ms < gt;
+      text(g, `${this.t.ghost}: ${fmtS(gt)} ${this.t.s}`, W - 20, y + 14, { color: ahead ? PAL.green : PAL.red, align: 'right' });
+    }
+    for (let i = 0; i < r.of; i++) gx.box(20 + i * 14, y + 14, 10, 6, i < r.i ? PAL.green : i === r.i ? PAL.amber : PAL.dusk);
+    y += 30;
+    this.board.x = 20;
+    this.board.y = y;
+    this.board.draw(gx, now);
+    y += BOARD_PX + 12;
+    const v = r.view;
+    text(g, `${v.color === 'w' ? this.t.moveW : this.t.moveB} · ${v.mate ? this.t.mateIn(v.n) : this.t.winIn(v.n)}`, W / 2, y, { color: PAL.white, align: 'center' });
+  }
+
+  private drawRunDone(): void {
+    const r = this.runDone;
+    if (!r) return;
+    const gx = this.gx;
+    const g = gx.g;
+    this.header(r.kind === 'daily' ? this.t.dailyTitle : this.t.challengeTitle);
+    let y = 60;
+    text(g, this.t.yourTime, W / 2, y, { color: PAL.slate, align: 'center' });
+    text(g, `${fmtS(r.ms)} ${this.t.s}`, W / 2, y + 16, { color: PAL.white, scale: 3, align: 'center' });
+    text(g, this.t.wrongs(r.wrongs), W / 2, y + 48, { color: PAL.slate, align: 'center' });
+    y += 72;
+    if (r.vs) {
+      const beat = r.ms < r.vs.ms;
+      text(g, beat ? this.t.beat : this.t.lost, W / 2, y, { color: beat ? PAL.green : PAL.red, scale: 2, align: 'center' });
+      text(g, `${r.vs.nick}: ${fmtS(r.vs.ms)} ${this.t.s}`, W / 2, y + 24, { color: PAL.mist, align: 'center' });
+      y += 44;
+    } else if (r.kind === 'daily') {
+      drawMask(g, BOLT, W / 2 - 4, y, BOLT_PAL, 1);
+      text(g, this.t.dailyDone(r.place, r.of), W / 2, y + 16, { color: PAL.amber, scale: 2, align: 'center' });
+      y += 44;
+    }
+    if (r.code) {
+      para(g, this.t.challengeHint, 30, y, W - 60, { color: PAL.mist });
+      y += 34;
+      const code = r.code;
+      this.ui.button(gx, 'share', 20, y, W - 40, 40, this.t.big.share, () => {
+        if (!share(`c_${code}`, this.bot, this.t.challengeText(fmtS(r.ms)))) this.say(code);
+      }, 'main');
+      y += 48;
+    }
+    this.ui.button(gx, 'menu', 20, Math.max(y + 10, gx.h - 50), W - 40, 34, this.t.big.menu, () => this.back());
+  }
+
+  private sticker(id: string): HTMLCanvasElement {
+    let c = this.stickerCache.get(id);
+    if (!c) {
+      const cv = canvas(STICKER, STICKER);
+      drawSticker(cv.g, id, this.t);
+      c = cv.c;
+      this.stickerCache.set(id, c);
+    }
+    return c;
+  }
+
+  private badge(id: string): HTMLCanvasElement {
+    let c = this.badgeCache.get(id);
+    if (!c) {
+      const cv = canvas(50, 50);
+      drawBadge(cv.g, id);
+      c = cv.c;
+      this.badgeCache.set(id, c);
+    }
+    return c;
+  }
+
+  private drawStickers(): void {
+    const gx = this.gx;
+    const g = gx.g;
+    this.backBtn();
+    this.header(this.t.stickers);
+    text(g, this.t.stickersHint, W / 2, 42, { color: PAL.slate, align: 'center' });
+    const have = this.me?.stickers ?? [];
+    if (!have.length) {
+      para(g, this.t.noStickers, 40, 120, W - 80, { color: PAL.mist });
+      g.drawImage(this.sticker('lure'), W / 2 - 64, 170);
+      return;
+    }
+    const list = [...have, 'lure'];
+    const size = 80;
+    list.forEach((id, i) => {
+      const x = 20 + (i % 4) * size;
+      const y = 60 + Math.floor(i / 4) * size;
+      g.drawImage(this.sticker(id), 0, 0, STICKER, STICKER, x, y, 76, 76);
+    });
+    const pack = this.pack;
+    if (pack) this.ui.button(gx, 'pack', 20, gx.h - 50, W - 40, 34, this.t.openPack, () => openLink(`https://t.me/addstickers/${pack}`), 'main', 1);
+  }
+
+  private drawBadges(): void {
+    const gx = this.gx;
+    const g = gx.g;
+    this.backBtn();
+    this.header(this.t.badges);
+    text(g, this.t.badgesHint, W / 2, 42, { color: PAL.slate, align: 'center' });
+    const open = new Set(this.me?.badges ?? []);
+    const ids = Object.keys(this.t.badge);
+    ids.forEach((id, i) => {
+      const y = 58 + i * 50;
+      const on = open.has(id);
+      gx.panel(16, y, W - 32, 46, on ? PAL.night : PAL.ink, on ? PAL.amber : PAL.dusk);
+      g.drawImage(this.badge(id), 0, 0, 50, 50, 20, y + 4, 38, 38);
+      text(g, this.t.badge[id], 66, y + 10, { color: on ? PAL.white : PAL.steel });
+      text(g, on ? '' : this.t.locked, 66, y + 24, { color: PAL.steel });
+      const eid = this.emoji[id];
+      if (on && eid)
+        this.ui.button(gx, `b${id}`, W - 100, y + 12, 76, 22, this.t.setStatus, () => {
+          void setStatus(eid).then((ok) => this.say(ok ? this.t.statusSet : this.t.needPremium));
+        }, 'chipOn', 1);
+    });
+  }
+}
+
+export { SQ };

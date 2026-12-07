@@ -79,8 +79,8 @@ export interface MyResult {
 
 /** Сервер → телефон. */
 export type ServerMsg =
-  /** Профиль; bot — имя Telegram-бота (ссылки t.me/<бот>), emoji — статус → custom_emoji_id (setEmojiStatus). */
-  | { t: 'me'; p: Profile; bot?: string; emoji?: Record<string, string> }
+  /** Профиль; bot — имя Telegram-бота (ссылки t.me/<бот>), emoji — статус → custom_emoji_id (setEmojiStatus), pack — имя стикерпака игрока. */
+  | { t: 'me'; p: Profile; bot?: string; emoji?: Record<string, string>; pack?: string }
   | { t: 'lobby'; code: string; you: number; host: number; seats: SeatView[]; settings: RoomSettings }
   | { t: 'start'; slot: number; players: MatchPlayerView[]; target: number; roundMs: number; newbie: boolean }
   | { t: 'round'; n: number; kind: RoundKind; in: number; who: number[] }

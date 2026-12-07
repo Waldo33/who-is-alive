@@ -305,9 +305,11 @@ export class BlitzBot implements BotLike {
     this.busy = false;
   }
 
-  private file(id: string, sub = ''): Blob | null {
-    const p = join(this.o.art ?? '', sub, `${id}.png`);
-    return existsSync(p) ? new Blob([readFileSync(p)], { type: 'image/png' }) : null;
+  /** Картинка: сначала на языке игрока (art/<ru|en>/<id>.png), иначе общая (art/<sub>/<id>.png). */
+  private file(id: string, sub = '', lang?: BotLang): Blob | null {
+    for (const p of [lang ? join(this.o.art ?? '', lang, `${id}.png`) : '', join(this.o.art ?? '', sub, `${id}.png`)])
+      if (p && existsSync(p)) return new Blob([readFileSync(p)], { type: 'image/png' });
+    return null;
   }
 
   /** Свести стикерпак с выданным: недостающие — добавить, приманку — в конец. */
@@ -326,19 +328,19 @@ export class BlitzBot implements BotLike {
       const form = new FormData();
       const list = want.slice(0, 50);
       list.forEach((id, i) => {
-        const b = this.file(id);
+        const b = this.file(id, '', lang);
         if (b) form.append(`s${i}`, b, `${id}.png`);
       });
       form.append('user_id', uid);
       form.append('name', name);
       form.append('title', lang === 'ru' ? `Блиц-клуб: ${rec.nick}`.slice(0, 64) : `Blitz Club: ${rec.nick}`.slice(0, 64));
-      form.append('stickers', JSON.stringify(list.filter((id) => this.file(id)).map((id) => input(id, `s${list.indexOf(id)}`))));
+      form.append('stickers', JSON.stringify(list.filter((id) => this.file(id, '', lang)).map((id) => input(id, `s${list.indexOf(id)}`))));
       await this.api('createNewStickerSet', form);
       rec.pack = list;
       added = list.length - 1;
     } else {
       for (const id of missing) {
-        const b = this.file(id);
+        const b = this.file(id, '', lang);
         if (!b) continue;
         const form = new FormData();
         form.append('s', b, `${id}.png`);

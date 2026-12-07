@@ -1,0 +1,145 @@
+#!/usr/bin/env bash
+# Выкладка «Блиц-клуба» на сервер (клиент и игровой сервер) (зовёт .github/workflows/blitz-deploy.yml по SSH):
+#   /tmp/deploy-blitz/web.tar.gz → /opt/blitz/web/<версия>, ссылка current переключается разом
+#   (открытые вкладки докачивают свой app-<хеш>.js из прошлой версии: держим три последние),
+#   блок Caddy — /etc/caddy/sites/blitz.caddy, проверка всего конфига до перезагрузки.
+# Массовку не трогает: её конфиг Caddy только подключает папку sites (infra/game/caddy.sh).
+set -euo pipefail
+D=/tmp/deploy-blitz
+: "${SHA:?}"
+. /etc/massovka/hosts.env
+BLITZ_HOST=${BLITZ_HOST:-blitz.$SITE_HOST}
+BASE=/opt/blitz/web
+case "$SHA" in *[!0-9a-f]*) echo "::error::версия не похожа на SHA"; exit 1 ;; esac
+
+mkdir -p "$BASE/$SHA"
+tar -xzf "$D/web.tar.gz" -C "$BASE/$SHA"
+test -s "$BASE/$SHA/index.html"
+chmod -R u=rwX,go=rX "$BASE/$SHA"
+ln -sfn "$BASE/$SHA" "$BASE/current.new" && mv -Tf "$BASE/current.new" "$BASE/current"
+# старые версии: оставить три последние (и текущую)
+ls -1dt "$BASE"/*/ 2>/dev/null | { grep -v -e "/$SHA/$" -e "/current" || true; } | tail -n +3 | xargs -r rm -rf
+
+# сервер Блиц-клуба — синий/зелёный, как у Массовки (выкладка без обрыва матчей): blitz@blue :8291, blitz@green :8292.
+# Новая версия встаёт в свободном цвете, Caddy ведёт новые соединения к ней, старая по /internal/drain отдаёт
+# лобби соседу (телефоны переподключаются сами), доигрывает матчи и выходит (до 30 минут).
+# Лимиты (как у Хрюны): у экземпляра MemoryMax=256M, у обоих вместе (срез
+# blitz.slice) — 384M и половина ядра: упадёт или съест память — Массовку не заденет.
+SRV=/opt/blitz/server
+port_of() { [ "$1" = green ] && echo 8292 || echo 8291; }
+if [ -s "$D/blitz-server.mjs" ]; then
+  id -u blitz >/dev/null 2>&1 || useradd --system --home-dir /nonexistent --shell /usr/sbin/nologin blitz
+  mkdir -p "$SRV/$SHA" /etc/blitz
+  install -m 644 "$D/blitz-server.mjs" "$SRV/$SHA/blitz-server.mjs"
+  # банк задач (Lichess, CC0) и картинки стикеров и статусов для бота — рядом с версией сервера
+  install -m 644 "$D/bank.json" "$SRV/$SHA/bank.json"
+  rm -rf "$SRV/$SHA/stickers" && mkdir -p "$SRV/$SHA/stickers"
+  tar -xzf "$D/stickers.tar.gz" -C "$SRV/$SHA/stickers"
+  chmod -R u=rwX,go=rX "$SRV/$SHA/stickers"
+  # версии: оставить четыре последние — уходящий экземпляр ещё работает на своей
+  ls -1dt "$SRV"/*/ 2>/dev/null | { grep -v -e "/$SHA/$" -e "/current" || true; } | tail -n +4 | xargs -r rm -rf
+  old=$(cat /etc/blitz/active 2>/dev/null || true)
+  case "$old" in blue | green) ;; *) old="" ;; esac
+  new=$([ "$old" = blue ] && echo green || echo blue)
+  cat > /etc/systemd/system/blitz.slice <<SLICE
+[Unit]
+Description=Блиц-клуб — общие лимиты обоих экземпляров
+
+[Slice]
+MemoryMax=384M
+CPUQuota=50%
+SLICE
+  cat > /etc/systemd/system/blitz@.service.new <<'UNIT'
+[Unit]
+Description=Блиц-клуб — игровой сервер, экземпляр %i (docs/blitz.md)
+After=network.target
+
+[Service]
+User=blitz
+Slice=blitz.slice
+EnvironmentFile=/etc/blitz/%i.env
+# ключ Telegram-бота (BLITZ_BOT_TOKEN) — из GitHub Secrets файлом; нет файла — сервер без бота
+EnvironmentFile=-/etc/blitz/secrets.env
+Environment=BLITZ_COLOR=%i
+Environment=BLITZ_MAX_PLAYERS=200
+Environment=NODE_ENV=production
+ExecStart=/opt/node/bin/node --enable-source-maps ${BLITZ_BIN}
+# выход 0 — сам ушёл после выкладки (матчи доиграны): не поднимать
+Restart=on-failure
+RestartSec=2
+# SIGTERM — матчи рвутся; уходит экземпляр по /internal/drain, а не так
+TimeoutStopSec=10
+MemoryMax=256M
+NoNewPrivileges=true
+ProtectSystem=strict
+# учёт игроков (blitz.json) — /var/lib/blitz, общий у синего и зелёного (пишет один: уходящий — через соседа)
+StateDirectory=blitz
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  mv -f /etc/systemd/system/blitz@.service.new /etc/systemd/system/blitz@.service
+  NEW_PORT=$(port_of "$new")
+  printf 'BLITZ_PORT=%s\nBLITZ_VERSION=%s\nBLITZ_BIN=%s\nBLITZ_SITE=%s\nBLITZ_BANK=%s\nBLITZ_ART=%s\n' "$NEW_PORT" "$SHA" "$SRV/$SHA/blitz-server.mjs" "https://$BLITZ_HOST" "$SRV/$SHA/bank.json" "$SRV/$SHA/stickers" > "/etc/blitz/$new.env"
+  # ключ бота пришёл с выкладкой (файлом по SSH, не в командной строке) — только root читает, служба получает через systemd
+  if [ -s "$D/bot.env" ]; then
+    install -m 600 -o root -g root "$D/bot.env" /etc/blitz/secrets.env
+    rm -f "$D/bot.env"
+  fi
+  systemctl daemon-reload
+  # в свободном цвете мог остаться прошлый уходящий экземпляр (выкладка за выкладкой) — его матчи рвутся
+  systemctl stop "blitz@$new" 2>/dev/null || true
+  systemctl start "blitz@$new"
+  ok=""
+  for _ in $(seq 1 20); do
+    curl -sf "http://127.0.0.1:$NEW_PORT/health" | grep -q "\"version\":\"$SHA\"" && { ok=1; break; }
+    sleep 1
+  done
+  [ -n "$ok" ] || { echo "::error::сервер Блиц-клуба ($new) не поднялся — Caddy ведёт к прежнему"; journalctl -u "blitz@$new" -n 30 --no-pager -o cat | cut -c1-200; exit 1; }
+  echo "$new" > /etc/blitz/active
+  systemctl enable -q "blitz@$new"
+  [ -n "$old" ] && systemctl disable -q "blitz@$old" 2>/dev/null || true
+  echo "сервер Блиц-клуба $SHA работает: $new (:$NEW_PORT)"
+  BLITZ_ACTIVE=127.0.0.1:$NEW_PORT
+  BLITZ_OTHER=127.0.0.1:$(port_of "$([ "$new" = blue ] && echo green || echo blue)")
+fi
+
+# основной конфиг ещё без папки sites (caddy.sh старой версии) — поставить новый caddy.sh из этой выкладки
+if ! grep -q '^import /etc/caddy/sites/\*.caddy' /etc/caddy/Caddyfile 2>/dev/null; then
+  install -m 755 "$D/caddy.sh" /opt/massovka/bin/caddy.sh
+  /opt/massovka/bin/caddy.sh
+fi
+
+mkdir -p /etc/caddy/sites
+conf=/etc/caddy/sites/blitz.caddy.new
+BLITZ_HOST="$BLITZ_HOST" BLITZ_ROOT="$BASE/current" BLITZ_ACTIVE="${BLITZ_ACTIVE:-}" BLITZ_OTHER="${BLITZ_OTHER:-}" bash "$D/caddy-site.sh" > "$conf"
+chown root:caddy "$conf" && chmod 640 "$conf"
+if cmp -s "$conf" /etc/caddy/sites/blitz.caddy; then
+  rm -f "$conf"
+  echo "Caddy: блок Блиц-клуба без изменений"
+else
+  exec 9>/run/massovka-caddy.lock
+  flock -w 60 9
+  prev=$(mktemp)
+  cp -f /etc/caddy/sites/blitz.caddy "$prev" 2>/dev/null || : > "$prev"
+  mv -f "$conf" /etc/caddy/sites/blitz.caddy
+  if ! /usr/local/bin/caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/tmp/caddy-validate.log 2>&1; then
+    cat /tmp/caddy-validate.log
+    if [ -s "$prev" ]; then mv -f "$prev" /etc/caddy/sites/blitz.caddy; else rm -f /etc/caddy/sites/blitz.caddy; fi
+    echo "::error::блок Caddy для Блиц-клуба не прошёл проверку — оставляю прежний"
+    exit 1
+  fi
+  rm -f "$prev"
+  systemctl reload caddy
+  echo "Caddy: блок Блиц-клуба обновлён ($BLITZ_HOST)"
+fi
+# уходящий экземпляр (только если в этой выкладке встал новый): лобби — соседу, матчи доиграть, выйти самому (Caddy уже ведёт новых к новому)
+if [ -n "${BLITZ_ACTIVE:-}" ] && [ -n "${old:-}" ] && systemctl is-active -q "blitz@$old"; then
+  curl -sf -m 10 -X POST "http://127.0.0.1:$(port_of "$old")/internal/drain" -H 'Content-Type: application/json' \
+    -d "{\"to\":\"http://$BLITZ_ACTIVE\"}" && echo " — $old доигрывает матчи и уйдёт сам" \
+    || { echo "::warning::$old не принял drain — останавливаю"; systemctl stop "blitz@$old"; }
+fi
+rm -f "$D/bot.env"
+echo "Блиц-клуб $SHA выложена: https://$BLITZ_HOST/"

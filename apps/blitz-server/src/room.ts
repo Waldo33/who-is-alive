@@ -93,12 +93,13 @@ export class Room {
       else this.resend(back);
       return null;
     }
-    if (this.solo) return 'no_room';
+    // стол против ИИ — только для того, кто его открыл
+    if (this.solo && this.seats.some((s) => !s.ai)) return 'no_room';
     if (this.phase !== 'lobby') return 'started';
     if (this.seats.length >= MAX_SEATS) return 'full';
     this.seats.push({ uid: j.uid, nick: j.nick, ai: false, rating: j.rating, games: j.games, conn, reactAt: 0 });
     this.emptySince = 0;
-    this.lobby();
+    if (!this.solo) this.lobby();
     return null;
   }
 

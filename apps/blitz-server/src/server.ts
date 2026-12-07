@@ -32,6 +32,7 @@ export const DRAIN_MAX_MS = 15 * 60_000;
 export interface BotLike {
   username: string;
   emoji: Record<string, string>;
+  packName(uid: string): string;
   verify(secret: unknown): boolean;
   onUpdate(u: unknown): Promise<void>;
   /** Выдать новые стикеры в пак игрока. */
@@ -238,7 +239,7 @@ export function makeServer(o: ServerOpts): BlitzServer {
 
   const me = (c: Conn, uid: string) => {
     const rec = store.player(uid);
-    if (rec) c.send({ t: 'me', p: profileOf(rec, store, now()), bot: o.bot?.username || undefined, emoji: o.bot?.emoji });
+    if (rec) c.send({ t: 'me', p: profileOf(rec, store, now()), bot: o.bot?.username || undefined, emoji: o.bot?.emoji, pack: rec.pack?.length && o.bot ? o.bot.packName(uid) : undefined });
   };
 
   /** Забег кончился: записать и ответить. */
@@ -375,9 +376,8 @@ export function makeServer(o: ServerOpts): BlitzServer {
           runs.delete(uid);
           const r = rooms.create(lang);
           if (!r) return err('full');
-          r.solo = false;
-          enter(r, uid);
           r.solo = true;
+          enter(r, uid);
           r.start(conn, true, t, rec.matches === 0);
           return;
         }
