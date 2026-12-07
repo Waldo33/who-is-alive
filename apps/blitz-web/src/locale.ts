@@ -221,6 +221,24 @@ const ru = {
    * Ролик дня для Shorts и TikTok (src/short.ts, scripts/short.mjs). Строки `big*` — крупно (×3 и ×2), ≤ 21 знака.
    * Публикация (название, описание, комментарий) — текст для владельца, на холст не идёт.
    */
+  /** Ролики для YouTube Shorts в рамке (src/yt.ts): мат в 1, мат в 2, вилка. Крупно — ×3 до 17 знаков, ×2 — до 25. */
+  yt: {
+    hook1: { mate1: 'МАТ В 1 ХОД', mate2: 'МАТ В 2 ХОДА', fork: 'НАЙДИ ВИЛКУ' } as Record<string, string>,
+    hook2: (sec: number) => `НАЙДЁШЬ ЗА ${sec} С?`,
+    done: { mate1: 'МАТ!', mate2: 'МАТ!', fork: 'ВИЛКА!' } as Record<string, string>,
+    task: { mate1: 'мат в 1 ход', mate2: 'мат в 2 хода', fork: 'выиграй фигуру вилкой' } as Record<string, string>,
+    title: (topic: string, side: 'w' | 'b') =>
+      ({
+        mate1: `Мат в 1 ход. Найдёшь за 3 секунды? ♟ ${side === 'w' ? 'Белые' : 'Чёрные'} начинают`,
+        mate2: `Мат в 2 хода за 10 секунд? ♟ ${side === 'w' ? 'Белые' : 'Чёрные'} начинают`,
+        fork: `Найди вилку за 7 секунд ♟ ${side === 'w' ? 'Белые' : 'Чёрные'} начинают и выигрывают`,
+      })[topic] ?? '',
+    desc: (topic: string, link: string) =>
+      `${{ mate1: 'Мат в 1 ход', mate2: 'Мат в 2 хода', fork: 'Вилка: одна фигура бьёт сразу две' }[topic] ?? ''}. Успел? Пиши ход в комментарии!\n\n` +
+      `Решать такие задачи наперегонки с друзьями — Блиц-клуб в Telegram: ${link}\n\n` +
+      '#шахматы #шахматныезадачи #chess #chesspuzzle #shorts',
+    comment: (link: string) => `Какой ход нашёл и за сколько секунд? 👇\nНаперегонки с друзьями — Блиц-клуб в Telegram: ${link}`,
+  },
   /** Ролик для TikTok по тренду «Братик, остановись, прогрей свой аккаунт» (src/warm.ts). */
   warm: {
     line1: 'Братик, остановись',
@@ -460,6 +478,23 @@ const en: Dict = {
   inviteText: (code) => `Join my table in Blitz Club! Code ${code}`,
   challengeText: (s) => `My Blitz Club challenge: 5 puzzles in ${s} s. Can you beat it?`,
   s: 's',
+  yt: {
+    hook1: { mate1: 'MATE IN 1', mate2: 'MATE IN 2', fork: 'FIND THE FORK' },
+    hook2: (sec) => `IN ${sec} SECONDS?`,
+    done: { mate1: 'MATE!', mate2: 'MATE!', fork: 'FORK!' },
+    task: { mate1: 'mate in 1', mate2: 'mate in 2', fork: 'win a piece with a fork' },
+    title: (topic, side) =>
+      ({
+        mate1: `Mate in 1. Can you find it in 3 seconds? ♟ ${side === 'w' ? 'White' : 'Black'} to move`,
+        mate2: `Mate in 2 in 10 seconds? ♟ ${side === 'w' ? 'White' : 'Black'} to move`,
+        fork: `Find the fork in 7 seconds ♟ ${side === 'w' ? 'White' : 'Black'} to move and win`,
+      })[topic] ?? '',
+    desc: (topic, link) =>
+      `${{ mate1: 'Mate in 1', mate2: 'Mate in 2', fork: 'Fork: one piece attacks two' }[topic] ?? ''}. Got it? Comment your move!\n\n` +
+      `Race your friends on puzzles like this: Blitz Club on Telegram ${link}\n\n` +
+      '#chess #chesspuzzle #checkmate #shorts',
+    comment: (link) => `Which move did you find, and how fast? 👇\nRace your friends: Blitz Club on Telegram ${link}`,
+  },
   warm: {
     line1: 'Bro, stop scrolling',
     line2: 'warm up your account',

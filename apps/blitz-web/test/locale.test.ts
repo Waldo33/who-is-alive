@@ -9,6 +9,13 @@ describe('тексты Блиц-клуба', () => {
       for (const [k, s] of Object.entries(d.big)) expect([...s].length, `${k}: ${s}`).toBeLessThanOrEqual(21);
       for (const s of Object.values(d.kind)) expect([...s].length).toBeLessThanOrEqual(21);
     });
+    it(`${lang}: ролики Shorts в рамке — строки влезают и есть в шрифте`, () => {
+      const y = d.yt;
+      const big = [...Object.values(y.hook1), ...Object.values(y.done), y.hook2(10)];
+      for (const s of big) expect([...s].length, s).toBeLessThanOrEqual(17);
+      for (const s of Object.values(y.task)) expect([...s].length, s).toBeLessThanOrEqual(25);
+      for (const ch of [...big, ...Object.values(y.task)].join('')) expect(FONT_CHARS.includes(ch) || ch === ' ', `нет в шрифте: ${ch}`).toBe(true);
+    });
     it(`${lang}: ролик дня — строки влезают в кадр 360 точек и есть в шрифте`, () => {
       const sh = d.short;
       // ×3 — заголовок-крючок (14 знаков × 24 = 336), ×2 — остальное крупное, ×1 — подписи

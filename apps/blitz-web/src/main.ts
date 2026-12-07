@@ -8,6 +8,8 @@ import { STICKERS } from '@kto/blitz-core';
 import type { Puzzle } from '@kto/blitz-core';
 import { FPS, Short, wavBase64 } from './short';
 import { Warm } from './warm';
+import { Yt } from './yt';
+import type { YtTopic } from './yt';
 import { initFont } from './font';
 import { Gfx } from './gfx';
 import { pickLang } from './locale';
@@ -122,7 +124,7 @@ function renderArt(): void {
 function renderShort(root: HTMLElement): void {
   const w = window as unknown as { __shortIn: ShortIn; __short: unknown };
   const inp = w.__shortIn;
-  const s = inp.kind === 'warm' ? new Warm(root, inp.puzzles ?? [], DICTS[inp.lang], inp.bot) : new Short(root, inp.puzzle, DICTS[inp.lang], inp.bot, inp.dayN);
+  const s = inp.kind === 'yt' ? new Yt(root, inp.topic ?? 'mate1', inp.puzzle, DICTS[inp.lang], inp.bot) : inp.kind === 'warm' ? new Warm(root, inp.puzzles ?? [], DICTS[inp.lang], inp.bot) : new Short(root, inp.puzzle, DICTS[inp.lang], inp.bot, inp.dayN);
   w.__short = {
     frames: s.frames,
     fps: FPS,
@@ -139,7 +141,9 @@ function renderShort(root: HTMLElement): void {
 
 interface ShortIn {
   /** short — ролик дня (по умолчанию), warm — «Прогрей свой аккаунт» для TikTok (три задачи). */
-  kind?: 'short' | 'warm';
+  kind?: 'short' | 'warm' | 'yt';
+  /** Для yt: мат в 1, мат в 2 или вилка (src/yt.ts). */
+  topic?: YtTopic;
   puzzle: Puzzle;
   puzzles?: Puzzle[];
   lang: 'ru' | 'en';
