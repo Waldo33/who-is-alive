@@ -44,6 +44,8 @@ interface Banner {
   title: string;
   sub?: string;
   color: string;
+  /** под доской, а не поверх неё (показываем решение соперника) */
+  low?: boolean;
   at: number;
   until: number;
 }
@@ -340,6 +342,8 @@ export class App {
           color: mine ? PAL.green : PLAYER_COLORS[m.slot] ?? PAL.white,
           at: now,
           until: now + 2800,
+          // решил соперник — табличка под доской, чтобы было видно, как он решил
+          low: !mine,
         };
         const was = ma.combo ?? 0;
         ma.combo = mine ? was + 1 : 0;
@@ -378,7 +382,7 @@ export class App {
         if (ma.pauseMs) ma.openAt = now + ma.pauseMs + (ma.players[ma.slot]?.delay ?? 0);
         this.board.mode = 'off';
         this.board.fog = false;
-        this.banner = { title: this.t.big.timeout, color: PAL.slate, at: now, until: now + 2600 };
+        this.banner = { title: this.t.big.timeout, color: PAL.slate, at: now, until: now + 2600, low: true };
         audio().play('roundLose');
         this.playSolution(m.solution);
         return;
@@ -1215,13 +1219,16 @@ export class App {
     y += BOARD_PX + 10;
     // подпись под доской: чей ход и задание
     const v = ma.view;
-    if (ma.out && !ma.over) text(g, this.t.big.out, W / 2, y, { color: PAL.slate, scale: 2, align: 'center' });
+    const lowBanner = !!this.banner?.low && now < this.banner.until;
+    if (lowBanner) {
+      // подпись закрыта табличкой, реакции — под ней
+    } else if (ma.out && !ma.over) text(g, this.t.big.out, W / 2, y, { color: PAL.slate, scale: 2, align: 'center' });
     else if (v) {
       const goal = v.mate ? this.t.mateIn(v.n) : this.t.winIn(v.n);
       text(g, `${v.color === 'w' ? this.t.moveW : this.t.moveB} · ${goal}`, W / 2, y, { color: PAL.white, align: 'center' });
       if (ma.newbie && ma.n <= 2 && !ma.over) para(g, this.t.newbieHint, 24, y + 14, W - 48, { color: PAL.mist, lh: 13 });
     }
-    y += 40;
+    y += ma.over ? 64 : 40;
     // реакции — между раундами (подсказка новичку в это время не нужна)
     if (ma.over || !ma.view) {
       const rw = 52;
@@ -1229,7 +1236,7 @@ export class App {
       gx.box(0, ry - 4, W, 30, PAL.ink);
       for (let r = 0; r < REACTIONS; r++) this.ui.button(gx, `r${r}`, 20 + r * (rw + 2), ry, rw - 2, 22, this.t.reactions[r], () => this.send({ t: 'react', r }), 'ghost', 1);
     }
-    this.drawBanner(now, this.board.y + 110);
+    this.drawBanner(now, lowBanner ? Math.min(this.board.y + BOARD_PX + 4, gx.h - 62) : this.board.y + 110);
     this.drawPressure(ma, now);
   }
 
