@@ -1,5 +1,6 @@
 import type { RoundKind } from './match';
 import type { PuzzleView } from './puzzle';
+import type { Theme } from './bank';
 
 /**
  * Сообщения «Блиц-клуба» поверх WebSocket (/ws): общие для сервера (apps/blitz-server, там же проверка
@@ -42,6 +43,8 @@ export interface SeatView {
 export interface RoomSettings {
   target: 5 | 7 | 10;
   handicap: boolean;
+  /** Тема задач (bank.ts › THEMES); старый клиент не знает — значит «вперемешку». */
+  theme?: Theme;
 }
 
 export interface MatchPlayerView {
@@ -97,7 +100,9 @@ export type ServerMsg =
   | { t: 'runDone'; kind: 'daily' | 'challenge'; ms: number; wrongs: number; place: number; of: number; code?: string; vs?: { nick: string; ms: number } }
   | { t: 'move'; url?: string }
   | { t: 'pong'; n: number }
-  | { t: 'error'; error: string };
+  | { t: 'error'; error: string }
+  /** Готовое сообщение для shareMessage; null — делиться старым путём. */
+  | { t: 'prepared'; q: string; id: string | null };
 
 /** Телефон → сервер. */
 export type ClientMsgT =
@@ -113,7 +118,11 @@ export type ClientMsgT =
   | { t: 'leave' }
   | { t: 'daily' }
   | { t: 'challenge'; code?: string }
-  | { t: 'ping'; n: number };
+  | { t: 'ping'; n: number }
+  /** Сменить ник; пустой — вернуть имя из Telegram. */
+  | { t: 'nick'; nick: string }
+  /** Подготовить карточку для WebApp.shareMessage: «r_КОД» — свой стол, «c_КОД» — свой вызов. */
+  | { t: 'share'; q: string };
 
 /** Реакции между раундами (без свободного чата — модерация не нужна). */
 export const REACTIONS = 6;

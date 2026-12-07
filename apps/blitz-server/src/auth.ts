@@ -91,3 +91,18 @@ export function cleanNick(s: string, fallback: string): string {
     .trim();
   return t || fallback;
 }
+
+/** Грубые корни — ник с ними не принимаем (видят соперники и таблица дня). Сравнение без пробелов и точек. */
+const RUDE = ['хуй', 'хуе', 'хуё', 'хуя', 'пизд', 'ебат', 'ебан', 'ёбан', 'ебл', 'бля', 'сука', 'мудак', 'мудил', 'гандон', 'пидор', 'пидар', 'шлюх', 'fuck', 'shit', 'cunt', 'bitch', 'nigg', 'fag', 'whore'];
+
+export function rudeNick(s: string): boolean {
+  const t = s
+    .toLowerCase()
+    .replace(/[\s._\-*]/g, '')
+    .replace(/0/g, 'o')
+    .replace(/[@4]/g, 'a')
+    .replace(/3/g, 'e')
+    .replace(/1/g, 'i')
+    .replace(/[xх]y[йиеёя]/g, (w) => 'ху' + w.slice(2));
+  return RUDE.some((r) => t.includes(r));
+}

@@ -1,11 +1,12 @@
 import { Chess } from 'chess.js';
 import type { Square } from 'chess.js';
 import { PAL } from '@kto/assets';
-import { BOARD, SQ, boardSprite, pieceSprite } from './art';
+import { BOARD, SQ, bigPiece, boardSprite } from './art';
 import type { Side } from './art';
 import { text } from './font';
 import type { Gfx } from './gfx';
-import { PH, PW } from './pieces';
+import { fx } from './fx';
+import { BH, BW } from './pieces';
 import type { PieceType } from './pieces';
 
 /**
@@ -24,6 +25,8 @@ interface Anim {
   t0: number;
   dur: number;
   sq: string;
+  /** Пыль при постановке уже поднята. */
+  landed?: boolean;
 }
 
 export type BoardMode = 'move' | 'find' | 'off';
@@ -85,6 +88,7 @@ export class BoardView {
     const from = uci.slice(0, 2) as Square;
     const to = uci.slice(2, 4) as Square;
     const p = this.chess.get(from);
+    const victim = this.chess.get(to);
     let cap = false;
     try {
       const mv = this.chess.move({ from, to, promotion: (uci[4] as 'q' | undefined) ?? 'q' });
@@ -92,7 +96,22 @@ export class BoardView {
     } catch {
       return false;
     }
-    if (p) this.anims.push({ type: p.type as PieceType, side: p.color as Side, from: this.sqXY(from), to: this.sqXY(to), t0: now, dur, sq: to });
+    if (p)
+      this.anims.push({
+        type: p.type as PieceType,
+        side: p.color as Side,
+        from: this.sqXY(from),
+        to: this.sqXY(to),
+        t0: now,
+        dur,
+        sq: to,
+      });
+    if (cap && victim && !this.fog) {
+      // взятая фигура разлетается осколками — в момент, когда на неё опускается берущая
+      const at = this.sqXY(to);
+      const spr = bigPiece(victim.type as PieceType, victim.color as Side);
+      setTimeout(() => fx.shatter(spr, at.x + Math.floor((SQ - BW) / 2), at.y + SQ - BH - 1, performance.now()), Math.max(0, dur - 40));
+    }
     this.last = { from, to };
     this.sel = null;
     this.targets = [];
@@ -157,6 +176,10 @@ export class BoardView {
     // рамка: орех с латунными уголками
     gx.box(this.x - 6, this.y - 6, BOARD_PX + 12, BOARD_PX + 12, BOARD.frameEdge);
     gx.box(this.x - 5, this.y - 5, BOARD_PX + 10, BOARD_PX + 10, BOARD.frame);
+    // рамка-орех с фаской: блик сверху, тень снизу, латунная нить по краю доски
+    gx.box(this.x - 5, this.y - 5, BOARD_PX + 10, 1, PAL.rust);
+    gx.box(this.x - 5, this.y + BOARD_PX + 4, BOARD_PX + 10, 1, PAL.plum);
+    gx.frame(this.x - 2, this.y - 2, BOARD_PX + 4, BOARD_PX + 4, PAL.amber);
     gx.box(this.x - 1, this.y - 1, BOARD_PX + 2, BOARD_PX + 2, PAL.ink);
     for (const [cx, cy] of [
       [this.x - 6, this.y - 6],
@@ -178,7 +201,7 @@ export class BoardView {
     if (this.sel) this.ring(gx, this.sel, PAL.green, 3);
     if (this.hint) this.ring(gx, this.hint, (now >> 8) % 2 ? PAL.cyan : PAL.white, 3);
     const animating = new Set(this.anims.filter((a) => now < a.t0 + a.dur).map((a) => a.sq));
-    this.anims = this.anims.filter((a) => now < a.t0 + a.dur + 50);
+    this.anims = this.anims.filter((a) => now < a.t0 + a.dur + 50 || !a.landed);
     const board = this.chess.board();
     for (const row of board)
       for (const cell of row) {
@@ -188,9 +211,11 @@ export class BoardView {
         const { x, y } = this.sqXY(cell.square);
         let dx = 0;
         if (this.shake?.sq === cell.square && now - this.shake.at < 300) dx = Math.round(Math.sin((now - this.shake.at) / 25) * 3);
-        const spr = pieceSprite(cell.type as PieceType, this.fog ? 'ghost' : (cell.color as Side));
         if (this.fog) continue;
-        g.drawImage(spr, x + (SQ - PW) / 2 + dx, y + SQ - PH - 3);
+        this.shadow(gx, x + dx, y);
+        // выбранная фигура приподнята и покачивается
+        const lift = this.sel === cell.square ? 3 + Math.round(Math.sin(now / 120)) : 0;
+        g.drawImage(bigPiece(cell.type as PieceType, cell.color as Side), x + Math.floor((SQ - BW) / 2) + dx, y + SQ - BH - 1 - lift);
       }
     // точки возможных ходов
     for (const sq of this.targets) {
@@ -210,16 +235,44 @@ export class BoardView {
     }
     for (const a of this.anims) {
       const k = Math.min(1, (now - a.t0) / a.dur);
-      const e = 1 - (1 - k) * (1 - k);
+      const e = k < 0.5 ? 2 * k * k : 1 - 2 * (1 - k) * (1 - k);
       const x = a.from.x + (a.to.x - a.from.x) * e;
-      const y = a.from.y + (a.to.y - a.from.y) * e - Math.sin(k * Math.PI) * 6;
-      if (k < 1 && !this.fog) g.drawImage(pieceSprite(a.type, a.side), Math.round(x + (SQ - PW) / 2), Math.round(y + SQ - PH - 3));
+      const gy = a.from.y + (a.to.y - a.from.y) * e;
+      // дуга: фигура взлетает над доской, тень скользит по клеткам
+      const hop = Math.sin(k * Math.PI) * Math.min(18, 6 + Math.hypot(a.to.x - a.from.x, a.to.y - a.from.y) / 12);
+      if (k < 1 && !this.fog) {
+        this.shadow(gx, Math.round(x), Math.round(gy), true);
+        g.drawImage(bigPiece(a.type, a.side), Math.round(x + Math.floor((SQ - BW) / 2)), Math.round(gy + SQ - BH - 1 - hop));
+      }
+      if (k >= 1 && !a.landed) {
+        a.landed = true;
+        if (!this.fog) {
+          fx.dust(a.to.x, a.to.y + SQ - 3, SQ, now, PAL.mist);
+          fx.ring(a.to.x + SQ / 2, a.to.y + SQ / 2, now, PAL.white, SQ / 2 - 2, SQ / 2 + 6, 200);
+        }
+      }
     }
     if (this.drag?.moved) {
       const p = this.chess.get(this.drag.sq as Square);
-      if (p) g.drawImage(pieceSprite(p.type as PieceType, p.color as Side, 2), this.drag.x - PW, this.drag.y - PH * 2 + 6);
+      if (p) g.drawImage(bigPiece(p.type as PieceType, p.color as Side), this.drag.x - BW / 2, this.drag.y - BH - 10);
     }
     if (now < this.frozenUntil) this.drawFrost(gx, now);
+    const fl = fx.flash;
+    if (fl && now < fl.until && ((fl.until - now) >> 7) % 2 === 0) gx.frame(this.x - 6, this.y - 6, BOARD_PX + 12, BOARD_PX + 12, fl.c, 4);
+  }
+
+  /** Тень под фигурой: тёмный овал у основания (цвет — темнее клетки, без полупрозрачности). */
+  private shadow(gx: Gfx, x: number, y: number, flying = false): void {
+    const col = Math.floor((x - this.x + SQ / 2) / SQ);
+    const row = Math.floor((y - this.y + SQ / 2) / SQ);
+    const light = (col + row) % 2 === 0;
+    const s = light ? BOARD.lightShade : BOARD.darkShade;
+    const w = flying ? 20 : 28;
+    const bx = x + Math.floor((SQ - w) / 2) + 2;
+    const by = y + SQ - 4;
+    gx.box(bx + 3, by, w - 6, 1, s);
+    gx.box(bx, by + 1, w, 2, s);
+    gx.box(bx + 3, by + 3, w - 6, 1, s);
   }
 
   private ring(gx: Gfx, sq: string, c: string, t: number): void {

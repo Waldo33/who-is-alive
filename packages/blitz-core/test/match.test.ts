@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Bank } from '../src/bank';
+import { Bank, THEMES, themeFilter } from '../src/bank';
 import { BlitzMatch, HINT_MS } from '../src/match';
 import type { MatchEvent, PlayerSpec } from '../src/match';
 import { fakeBank } from './fixtures';
@@ -26,6 +26,33 @@ function solution(m: BlitzMatch): string[] {
 }
 
 describe('матч', () => {
+  it('тема стола: «вилки» — только вилки, «мат» — только маты; особый раунд с матом в 1 при «вилках» берёт вилку', () => {
+    for (const [theme, tag] of [
+      ['fork', 'fork'],
+      ['mate', 'backRankMate'],
+    ] as const) {
+      const m = new BlitzMatch(bank, [human('А'), human('Б')], 5, 0, {
+        specialEvery: 2,
+        handicap: false,
+        theme,
+      });
+      let t = 0;
+      const kinds: string[] = [];
+      for (let k = 0; k < 4; k++) {
+        t = toShow(m, t).t;
+        kinds.push(m.round!.kind);
+        for (const p of m.round!.puzzles) expect(p.themes).toContain(tag);
+        t += 4000;
+        for (const p of m.round!.puzzles) for (const mv of p.moves.filter((_, i) => i % 2 === 1)) m.move(0, mv, t);
+        for (let i = 0; i < 60 && m.phase !== 'round'; i++) m.tick((t += 200));
+      }
+      expect(kinds.length).toBe(4);
+      expect(kinds.some((x) => x !== 'normal')).toBe(true);
+    }
+    expect(themeFilter('mix')).toBeUndefined();
+    expect(THEMES[0]).toBe('mix');
+  });
+
   it('первый решивший забирает раунд, раунд обрывается у всех', () => {
     const m = new BlitzMatch(bank, [human('А'), human('Б')], 1, 0, { specialEvery: 0, handicap: false });
     const { t } = toShow(m);

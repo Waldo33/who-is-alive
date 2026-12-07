@@ -144,6 +144,15 @@ export class BlitzBot implements BotLike {
     }
     await soft('menu', () => this.api('setChatMenuButton', { menu_button: { type: 'web_app', text: BOT_TEXT.ru.menu, web_app: { url: this.url() } } }));
     await soft('статусы', () => this.setupEmoji());
+    // старые паки — с новым названием (ссылка на бота в заголовке)
+    if (this.o.art) for (const rec of Object.values(this.o.store.st.players)) if (rec.pack?.length && rec.packTitle !== this.packTitle(rec)) this.stickers(rec.id);
+  }
+
+  /** Название пака: ник, клуб и @бот — по названию видно, где взять такой же. До 64 знаков. */
+  packTitle(rec: { nick: string; lang: string }): string {
+    const club = botLang(rec.lang) === 'ru' ? 'Блиц-клуб' : 'Blitz Club';
+    const tail = ` · ${club} @${this.username}`;
+    return [...rec.nick].slice(0, Math.max(4, 64 - tail.length)).join('') + tail;
   }
 
   private allow(chat: number): boolean {
@@ -159,6 +168,8 @@ export class BlitzBot implements BotLike {
   private async say(chat: number | string, text: string, rows: Button[][] = []): Promise<void> {
     await this.api('sendMessage', { chat_id: chat, text, parse_mode: 'HTML', link_preview_options: { is_disabled: true }, reply_markup: rows.length ? { inline_keyboard: rows } : undefined });
   }
+
+  private emojiBusy = false;
 
   async onUpdate(raw: unknown): Promise<void> {
     try {
@@ -182,6 +193,13 @@ export class BlitzBot implements BotLike {
         if (rec && !rec.chat) {
           rec.chat = true;
           this.o.store.save();
+        }
+        // набора значков ещё нет (не было владельца) — собрать, как только кто-то начал чат с ботом
+        if (!Object.keys(this.emoji).length && !this.emojiBusy) {
+          this.emojiBusy = true;
+          void this.setupEmoji()
+            .catch((e) => this.log(`бот: статусы не собраны: ${String((e as Error).message ?? e).slice(0, 200)}`))
+            .finally(() => (this.emojiBusy = false));
         }
       }
       const arg = rest.join(' ');
@@ -215,13 +233,12 @@ export class BlitzBot implements BotLike {
     }
   }
 
-  /** Inline: «@бот» в любом чате — карточка «Позвать»; «@бот c_КОД» — карточка вызова; «r_КОД» — стол. */
-  private async onInline(q: { id: string; query: string; from: TgFrom }): Promise<void> {
-    const lang = botLang(q.from.language_code);
+  /** Карточки «Позвать» и «Вызов»: «c_КОД» — вызов, «r_КОД» — стол; в конце — общая «Играть». */
+  private cards(query: string, lang: 'ru' | 'en', withPlay = true): Record<string, unknown>[] {
     const t = BOT_TEXT[lang];
     const results: Record<string, unknown>[] = [];
-    const ch = /^c_([A-Za-z0-9]{6})$/.exec(q.query.trim())?.[1];
-    const room = /^r_([A-Z]{4})$/.exec(q.query.trim())?.[1];
+    const ch = /^c_([A-Za-z0-9]{6})$/.exec(query.trim())?.[1];
+    const room = /^r_([A-Z]{4})$/.exec(query.trim())?.[1];
     const c = ch ? this.o.store.challenge(ch, this.now()) : undefined;
     if (c)
       results.push({
@@ -241,15 +258,49 @@ export class BlitzBot implements BotLike {
         input_message_content: { message_text: t.invite(room), parse_mode: 'HTML' },
         reply_markup: { inline_keyboard: [[{ text: t.join, url: this.link(`r_${room}`) }]] },
       });
-    results.push({
-      type: 'article',
-      id: 'play',
-      title: t.inlineTitle,
-      description: t.inlineDesc,
-      input_message_content: { message_text: t.inlineText, parse_mode: 'HTML' },
-      reply_markup: { inline_keyboard: [[{ text: t.play, url: this.link() }]] },
+    if (withPlay)
+      results.push({
+        type: 'article',
+        id: 'play',
+        title: t.inlineTitle,
+        description: t.inlineDesc,
+        input_message_content: {
+          message_text: t.inlineText,
+          parse_mode: 'HTML',
+        },
+        reply_markup: {
+          inline_keyboard: [[{ text: t.play, url: this.link() }]],
+        },
+      });
+    return results;
+  }
+
+  /** Inline: «@бот» в любом чате — карточка «Позвать»; «@бот c_КОД» — карточка вызова; «r_КОД» — стол. */
+  private async onInline(q: { id: string; query: string; from: TgFrom }): Promise<void> {
+    const results = this.cards(q.query, botLang(q.from.language_code));
+    await this.api('answerInlineQuery', {
+      inline_query_id: q.id,
+      results,
+      cache_time: 0,
+      is_personal: true,
     });
-    await this.api('answerInlineQuery', { inline_query_id: q.id, results, cache_time: 0, is_personal: true });
+  }
+
+  /**
+   * Готовое сообщение для WebApp.shareMessage (Bot API 8.0): игрок выбирает чат, а игра остаётся открытой —
+   * switchInlineQuery сворачивал её в чат, и хост терял стол. Null — карточки нет (стол или вызов не найден).
+   */
+  async prepare(uid: string, query: string, lang: 'ru' | 'en'): Promise<string | null> {
+    const [result] = this.cards(query, lang, false);
+    if (!result) return null;
+    const r = await this.api<{ id: string }>('savePreparedInlineMessage', {
+      user_id: Number(uid),
+      result,
+      allow_user_chats: true,
+      allow_group_chats: true,
+      allow_channel_chats: true,
+    });
+    return r.id;
   }
 
   /** Владельцу вызова — чем кончилось у друга. */
@@ -320,6 +371,12 @@ export class BlitzBot implements BotLike {
     const have = rec.pack ?? [];
     const name = this.packName(uid);
     const missing = want.filter((id) => !have.includes(id));
+    const title = this.packTitle(rec);
+    if (have.length && rec.packTitle !== title) {
+      await this.api('setStickerSetTitle', { name, title });
+      rec.packTitle = title;
+      this.o.store.save();
+    }
     if (!missing.length) return 0;
     const lang = botLang(rec.lang);
     const input = (id: string, k: string) => ({ sticker: `attach://${k}`, format: 'static', emoji_list: [stickerDef(id)?.emoji ?? '♟'] });
@@ -333,10 +390,11 @@ export class BlitzBot implements BotLike {
       });
       form.append('user_id', uid);
       form.append('name', name);
-      form.append('title', lang === 'ru' ? `Блиц-клуб: ${rec.nick}`.slice(0, 64) : `Blitz Club: ${rec.nick}`.slice(0, 64));
+      form.append('title', title);
       form.append('stickers', JSON.stringify(list.filter((id) => this.file(id, '', lang)).map((id) => input(id, `s${list.indexOf(id)}`))));
       await this.api('createNewStickerSet', form);
       rec.pack = list;
+      rec.packTitle = title;
       added = list.length - 1;
     } else {
       for (const id of missing) {
@@ -364,6 +422,17 @@ export class BlitzBot implements BotLike {
     return added;
   }
 
+  /**
+   * Владелец набора значков: BLITZ_BADGES_OWNER, а без него — самый первый игрок, который написал боту
+   * (у нового бота это его создатель). Telegram собирает набор только от имени человека, начавшего чат с ботом.
+   */
+  badgesOwner(): string | undefined {
+    if (this.o.owner) return this.o.owner;
+    let best: { id: string; created: number } | undefined;
+    for (const rec of Object.values(this.o.store.st.players)) if (rec.chat && /^\d{3,15}$/.test(rec.id) && (!best || rec.created < best.created)) best = rec;
+    return best?.id;
+  }
+
   /** Набор эмодзи для статусов: есть — прочитать id, нет — собрать из badges/<id>.png (нужен владелец). */
   async setupEmoji(): Promise<void> {
     const name = `blitz_badges_by_${this.username}`;
@@ -380,13 +449,14 @@ export class BlitzBot implements BotLike {
     } catch {
       /* набора ещё нет */
     }
-    if (!this.o.owner || !this.o.art) return;
+    const owner = this.badgesOwner();
+    if (!owner || !this.o.art) return;
     const form = new FormData();
     const list = BADGES.filter((b) => this.file(b.id, 'badges'));
     list.forEach((b, i) => form.append(`b${i}`, this.file(b.id, 'badges')!, `${b.id}.png`));
-    form.append('user_id', this.o.owner);
+    form.append('user_id', owner);
     form.append('name', name);
-    form.append('title', 'Blitz Club');
+    form.append('title', `Blitz Club @${this.username}`);
     form.append('sticker_type', 'custom_emoji');
     form.append('stickers', JSON.stringify(list.map((b, i) => ({ sticker: `attach://b${i}`, format: 'static', emoji_list: [b.emoji] }))));
     await this.api('createNewStickerSet', form);

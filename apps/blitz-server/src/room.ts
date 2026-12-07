@@ -21,6 +21,8 @@ export interface Seat {
   rating: number;
   games: number;
   conn: Conn | null;
+  /** Когда телефон пропал из лобби (0 — в сети): место держим LOBBY_TTL. */
+  goneAt?: number;
   /** Последняя реакция (не чаще раза в секунду). */
   reactAt: number;
 }
@@ -30,6 +32,12 @@ export const MAX_LAG_COMP = 150;
 export const MAX_SEATS = 4;
 /** Комната без людей в сети живёт 2 минуты (вернуться после обрыва). */
 export const EMPTY_TTL = 2 * 60_000;
+/**
+ * Лобби держит место ушедшего 10 минут: хост зовёт друга, Telegram сворачивает игру в чат — стол не должен
+ * пропасть. Хост, которого нет дольше минуты, передаёт стол тому, кто в сети.
+ */
+export const LOBBY_TTL = 10 * 60_000;
+export const HOST_GRACE = 60_000;
 
 const AI_NICKS = {
   ru: ['Пешкин', 'Конев', 'Слонов', 'Ладьин', 'Ферзева', 'Гамбитов', 'Эндшпилев', 'Рокировкин'],
@@ -58,7 +66,7 @@ const CODE_ABC = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
 export class Room {
   seats: Seat[] = [];
   host = 0;
-  settings: RoomSettings = { target: 7, handicap: true };
+  settings: RoomSettings = { target: 7, handicap: true, theme: 'mix' };
   match: BlitzMatch | null = null;
   phase: 'lobby' | 'match' | 'done' = 'lobby';
   /** Игра против ИИ: стол закрыт для кода, «Ещё» — сразу новый матч. */
@@ -88,6 +96,7 @@ export class Room {
     if (back >= 0) {
       this.seats[back].conn?.close();
       this.seats[back].conn = conn;
+      this.seats[back].goneAt = 0;
       this.emptySince = 0;
       if (this.phase === 'lobby') this.lobby();
       else this.resend(back);
@@ -107,15 +116,23 @@ export class Room {
   drop(conn: Conn, leave = false): void {
     const i = this.slotOf(conn);
     if (i < 0) return;
-    if (this.phase === 'lobby' || leave) {
+    if (this.phase === 'lobby' && leave) this.unseat(i);
+    else {
+      this.seats[i].conn = null;
+      // обрыв в лобби — место держим (вернётся по ссылке или открыв игру снова)
       if (this.phase === 'lobby') {
-        this.seats.splice(i, 1);
-        if (this.host >= this.seats.length || this.host === i) this.host = Math.max(0, this.seats.findIndex((s) => !s.ai && s.conn));
-        else if (this.host > i) this.host--;
+        this.seats[i].goneAt = Date.now();
         this.lobby();
-      } else this.seats[i].conn = null;
-    } else this.seats[i].conn = null;
+      }
+    }
     if (!this.online) this.emptySince = Date.now();
+  }
+
+  private unseat(i: number): void {
+    this.seats.splice(i, 1);
+    if (this.host >= this.seats.length || this.host === i) this.host = Math.max(0, this.seats.findIndex((s) => !s.ai && s.conn));
+    else if (this.host > i) this.host--;
+    this.lobby();
   }
 
   set(conn: Conn, s: Partial<RoomSettings>): string | null {
@@ -123,6 +140,7 @@ export class Room {
     if (this.phase !== 'lobby') return 'started';
     if (s.target) this.settings.target = s.target;
     if (s.handicap !== undefined) this.settings.handicap = s.handicap;
+    if (s.theme) this.settings.theme = s.theme;
     this.lobby();
     return null;
   }
@@ -146,7 +164,13 @@ export class Room {
     const humans = this.humans;
     if (!humans.length) return 'no_room';
     if (ai || humans.length < 2) this.fillAi(Math.min(...humans.map((s) => s.rating)), newbie);
-    const cfg: Partial<MatchCfg> = newbie ? NEWBIE_CFG : { target: this.settings.target, handicap: this.settings.handicap };
+    const cfg: Partial<MatchCfg> = newbie
+      ? NEWBIE_CFG
+      : {
+          target: this.settings.target,
+          handicap: this.settings.handicap,
+          theme: this.settings.theme,
+        };
     this.match = new BlitzMatch(
       this.hooks.bank,
       this.seats.map((s) => ({ nick: s.nick, ai: s.ai, rating: s.rating, games: s.games })),
@@ -224,6 +248,7 @@ export class Room {
   }
 
   tick(now: number): void {
+    if (this.phase === 'lobby') return this.lobbyTick(now);
     if (this.phase !== 'match' || !this.match) return;
     // все люди ушли — матч без итогов
     if (!this.online && this.emptySince && now - this.emptySince > 30_000) {
@@ -231,6 +256,22 @@ export class Room {
       return;
     }
     this.route(this.match.tick(now));
+  }
+
+  /** Лобби: давно ушедших — со стола, пропавший хост — передаёт стол. */
+  private lobbyTick(now: number): void {
+    for (let i = this.seats.length - 1; i >= 0; i--) {
+      const s = this.seats[i];
+      if (!s.ai && !s.conn && s.goneAt && now - s.goneAt > LOBBY_TTL) this.unseat(i);
+    }
+    const h = this.seats[this.host];
+    if (h && !h.conn && h.goneAt && now - h.goneAt > HOST_GRACE) {
+      const next = this.seats.findIndex((s) => !s.ai && s.conn);
+      if (next >= 0) {
+        this.host = next;
+        this.lobby();
+      }
+    }
   }
 
   private route(evs: MatchEvent[]): void {
@@ -336,7 +377,7 @@ export class Rooms {
     const t0 = performance.now();
     for (const [code, r] of this.rooms) {
       r.tick(now);
-      const idle = !r.online && r.emptySince && now - r.emptySince > EMPTY_TTL;
+      const idle = !r.online && r.emptySince && now - r.emptySince > (r.phase === 'lobby' && r.seats.length ? LOBBY_TTL : EMPTY_TTL);
       if (idle || (r.phase === 'done' && !r.online)) this.rooms.delete(code);
     }
     this.slowest = Math.max(this.slowest, performance.now() - t0);

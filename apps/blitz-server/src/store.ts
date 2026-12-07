@@ -12,6 +12,10 @@ import type { Plan, Streak } from '@kto/blitz-core';
 export interface PlayerRec {
   id: string;
   nick: string;
+  /** Ник, выбранный в игре (иначе — имя из Telegram при каждом входе). */
+  ownNick?: string;
+  /** Смен ника за сутки — от перебора: { день, сколько }. */
+  nickDay?: { day: number; n: number };
   lang: string;
   rating: number;
   /** Раундов сыграно (коэффициент рейтинга). */
@@ -36,6 +40,8 @@ export interface PlayerRec {
   reminded: number;
   /** Стикерпак у Telegram в порядке packOrder (для синхронизации). */
   pack?: string[];
+  /** Название пака в Telegram, с которым он сейчас (сменился формат или ник — переименовать). */
+  packTitle?: string;
   created: number;
 }
 
@@ -106,7 +112,7 @@ export class Store {
   touch(id: string, nick: string, lang: string, now: number): PlayerRec {
     let p = this.st.players[id];
     if (!p) p = this.st.players[id] = newPlayer(id, nick, lang, now);
-    p.nick = nick;
+    p.nick = p.ownNick ?? nick;
     p.lang = lang;
     this.save();
     return p;

@@ -31,7 +31,7 @@ interface TgWebApp {
   setBackgroundColor(c: string): void;
   setBottomBarColor?(c: string): void;
   openTelegramLink(url: string): void;
-  switchInlineQuery?(q: string, types?: string[]): void;
+  shareMessage?(id: string, cb?: (sent: boolean) => void): void;
   setEmojiStatus?(id: string, params: Record<string, unknown>, cb?: (ok: boolean) => void): void;
   HapticFeedback?: { impactOccurred(s: string): void; notificationOccurred(s: string): void };
   BackButton?: { show(): void; hide(): void; onClick(cb: () => void): void; offClick(cb: () => void): void };
@@ -119,18 +119,28 @@ export function haptic(kind: 'light' | 'heavy' | 'success' | 'error' | 'warning'
   }
 }
 
+/** Можно ли делиться готовой карточкой (Bot API 8.0): выбор чата поверх игры, игра не закрывается. */
+export function canShareCard(): boolean {
+  return !!app?.shareMessage && app.isVersionAtLeast('8.0');
+}
+
+/** Показать выбор чата для готовой карточки (id — от сервера: savePreparedInlineMessage). */
+export function shareCard(id: string): boolean {
+  try {
+    app!.shareMessage!(id);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Отправить другу: в Telegram — inline-карточка бота (switchInlineQuery: «r_КОД» — стол, «c_КОД» — вызов),
- * если нельзя — окно выбора чата со ссылкой. Вызывать только из свежего жеста (pointerup).
+ * Запасной путь (старый Telegram, бот не ответил): окно выбора чата со ссылкой «startapp=r_КОД» / «c_КОД».
+ * Раньше здесь был switchInlineQuery — он сворачивал игру в чат, и хост терял стол.
  */
 export function share(query: string, bot: string | undefined, text: string): boolean {
-  if (!app) return false;
+  if (!app || !bot || !/^[A-Za-z0-9_]{5,32}$/.test(bot)) return false;
   try {
-    if (app.isVersionAtLeast('6.7') && app.switchInlineQuery) {
-      app.switchInlineQuery(query, ['users', 'groups', 'channels']);
-      return true;
-    }
-    if (!bot || !/^[A-Za-z0-9_]{5,32}$/.test(bot)) return false;
     const link = `https://t.me/${bot}?startapp=${query}`;
     app.openTelegramLink(`https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent(text)}`);
     return true;

@@ -106,6 +106,49 @@ describe('стол', () => {
     expect(a2.of('show')).toHaveLength(1);
   });
 
+  it('лобби: ушедший (хост позвал друга, Telegram свернул игру) держит место 10 минут, хост через минуту передаёт стол', () => {
+    const r = new Room('ABCD', hooks());
+    const a = fakeConn();
+    const b = fakeConn();
+    r.join(a, joiner('a'));
+    const t0 = Date.now();
+    r.drop(a);
+    expect(r.seats).toHaveLength(1);
+    expect(r.join(b, joiner('b'))).toBeNull();
+    expect(b.of('lobby').at(-1)).toMatchObject({
+      host: 0,
+      seats: [{ online: false }, { online: true }],
+    });
+    r.tick(t0 + 30_000);
+    expect(r.host).toBe(0);
+    // хост вернулся — на своё место и снова хост
+    const a2 = fakeConn();
+    expect(r.join(a2, joiner('a'))).toBeNull();
+    expect(a2.of('lobby').at(-1)).toMatchObject({ you: 0, host: 0 });
+    // ушёл надолго: через минуту стол у друга, через 10 — место свободно
+    r.drop(a2);
+    r.tick(Date.now() + 61_000);
+    expect(r.host).toBe(1);
+    r.tick(Date.now() + 11 * 60_000);
+    expect(r.seats.map((s) => s.uid)).toEqual(['b']);
+    expect(r.host).toBe(0);
+    // «Выйти» — сразу со стола
+    r.drop(b, true);
+    expect(r.seats).toHaveLength(0);
+  });
+
+  it('пустое лобби живёт 10 минут, потом убирается', () => {
+    const rs = new Rooms(hooks());
+    const r = rs.create('ru')!;
+    const a = fakeConn();
+    r.join(a, joiner('a'));
+    r.drop(a);
+    rs.tick(Date.now() + 5 * 60_000);
+    expect(rs.get(r.code)).toBe(r);
+    rs.tick(Date.now() + 11 * 60_000);
+    expect(rs.get(r.code)).toBeUndefined();
+  });
+
   it('реакции — не чаще раза в секунду', () => {
     const r = new Room('ABCD', hooks());
     const a = fakeConn();

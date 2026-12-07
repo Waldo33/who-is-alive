@@ -5,7 +5,10 @@ import { WebSocketServer } from 'ws';
 import type { WebSocket } from 'ws';
 import { dailySet, dayOf } from '@kto/blitz-core';
 import type { Bank, MatchSummary, MyResult, ServerMsg } from '@kto/blitz-core';
-import { cleanNick, devUser, verifyInitData } from './auth';
+import { cleanNick, devUser, rudeNick, verifyInitData } from './auth';
+
+/** Смен ника в сутки. */
+const NICK_PER_DAY = 5;
 import type { TgUser } from './auth';
 import { ClientMsg } from './proto';
 import { applyEvent, applyMatch, profileOf } from './results';
@@ -25,6 +28,8 @@ export const MAX_PLAYERS = Number(process.env.BLITZ_MAX_PLAYERS) || 200;
 const PER_IP = 8;
 /** Сообщений в секунду: больше — выбрасываем, втрое больше — закрываем. */
 const MSG_PER_SEC = 20;
+/** Готовых карточек shareMessage — не больше 10 в минуту на игрока (каждая — запрос к Telegram). */
+const SHARE_PER_MIN = 10;
 /** Сколько ждать, пока доиграются матчи (матч — до ~10 минут). */
 export const DRAIN_MAX_MS = 15 * 60_000;
 
@@ -39,6 +44,8 @@ export interface BotLike {
   stickers(uid: string): void;
   /** Владельцу вызова — результат друга. */
   challengeDone(owner: string, nick: string, ms: number, ownerMs: number): void;
+  /** Готовая карточка «Позвать»/«Вызов» для WebApp.shareMessage. */
+  prepare?(uid: string, query: string, lang: 'ru' | 'en'): Promise<string | null>;
 }
 
 export interface BlitzServer {
@@ -244,6 +251,18 @@ export function makeServer(o: ServerOpts): BlitzServer {
 
   const roomOf = new Map<Conn, Room>();
 
+  const shares = new Map<string, number[]>();
+  const shareRate = {
+    hit(uid: string, t: number): boolean {
+      const a = (shares.get(uid) ?? []).filter((x) => t - x < 60_000);
+      if (a.length >= SHARE_PER_MIN) return false;
+      a.push(t);
+      shares.set(uid, a);
+      if (shares.size > 10_000) shares.clear();
+      return true;
+    },
+  };
+
   const me = (c: Conn, uid: string) => {
     const rec = store.player(uid);
     if (rec) c.send({ t: 'me', p: profileOf(rec, store, now()), bot: o.bot?.username || undefined, emoji: o.bot?.emoji, pack: rec.pack?.length && o.bot ? o.bot.packName(uid) : undefined });
@@ -362,7 +381,7 @@ export function makeServer(o: ServerOpts): BlitzServer {
         me(conn, user.id);
         // вернуться к столу или забегу после обрыва
         for (const r of rooms.rooms.values())
-          if (r.seats.some((x) => x.uid === user!.id) && r.phase === 'match') {
+          if (r.seats.some((x) => x.uid === user!.id) && (r.phase === 'match' || (r.phase === 'lobby' && !r.solo))) {
             enter(r, user.id);
             break;
           }
@@ -378,6 +397,32 @@ export function makeServer(o: ServerOpts): BlitzServer {
       const lang = rec.lang === 'en' ? 'en' : 'ru';
       if (self.draining && ['play', 'create', 'join', 'daily', 'challenge'].includes(m.t)) return conn.send({ t: 'move' });
       switch (m.t) {
+        case 'share': {
+          // карточка — только своего стола или своего вызова; ответ — id готового сообщения или пусто (запасной путь)
+          const mine = m.q.startsWith('r_') ? room?.code === m.q.slice(2) : store.challenge(m.q.slice(2), t)?.owner === uid;
+          const bot = o.bot;
+          if (!mine || !bot?.prepare || !shareRate.hit(uid, t)) return conn.send({ t: 'prepared', q: m.q, id: null });
+          void bot.prepare(uid, m.q, lang).then(
+            (id) => conn.send({ t: 'prepared', q: m.q, id }),
+            () => conn.send({ t: 'prepared', q: m.q, id: null }),
+          );
+          return;
+        }
+        case 'nick': {
+          // свой ник: без ссылок, @ и невидимых символов (cleanNick), без мата; смен — не больше 5 в сутки
+          const day = dayOf(t);
+          const nd = rec.nickDay?.day === day ? rec.nickDay : { day, n: 0 };
+          if (nd.n >= NICK_PER_DAY) return err('nick_limit');
+          const raw = m.nick.trim();
+          const tgName = cleanNick(user.name, lang === 'ru' ? 'Игрок' : 'Player');
+          const nick = raw ? cleanNick(raw, '') : '';
+          if (raw && (!nick || rudeNick(nick))) return err('nick_bad');
+          rec.ownNick = nick || undefined;
+          rec.nick = nick || tgName;
+          rec.nickDay = { day, n: nd.n + 1 };
+          store.save();
+          return me(conn, uid);
+        }
         case 'play': {
           leaveRoom(true);
           runs.delete(uid);

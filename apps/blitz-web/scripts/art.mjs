@@ -20,9 +20,13 @@ await p.waitForFunction(() => window.__art, null, { timeout: 15000 });
 const art = await p.evaluate(() => window.__art);
 await b.close();
 const out = resolve(root, '../blitz-server/stickers');
+// картинки профиля бота (ставит владелец в @BotFather) — не в выкладку, а рядом: apps/blitz-web/bot-art
+const botOut = resolve(root, 'bot-art');
 let n = 0;
 for (const [k, url] of Object.entries(art)) {
-  const f = resolve(out, `${k}.png`);
+  const svg = k.endsWith('-svg');
+  const name = svg ? `${k.slice(0, -4)}.svg` : `${k}.png`;
+  const f = k.startsWith('bot/') ? resolve(botOut, name.slice(4)) : resolve(out, name);
   mkdirSync(dirname(f), { recursive: true });
   writeFileSync(f, Buffer.from(url.split(',')[1], 'base64'));
   n++;

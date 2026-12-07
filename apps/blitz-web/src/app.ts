@@ -1,7 +1,9 @@
 import { PAL, PLAYER_COLORS } from '@kto/assets';
-import { RANKS, REACTIONS } from '@kto/blitz-core';
+import { RANKS, REACTIONS, THEMES, rankProgress } from '@kto/blitz-core';
 import type { ClientMsgT, MatchPlayerView, MyResult, Profile, PuzzleView, RoomSettings, RoundKind, SeatView, ServerMsg } from '@kto/blitz-core';
-import { BOLT, BOLT_PAL, CLOCK, CLOCK_PAL, FLAME, FLAME_PAL, SQ, drawMask, pieceSprite, rankIcon } from './art';
+import { BOLT, BOLT_PAL, CLOCK, CLOCK_PAL, FLAME, FLAME_PAL, PENCIL, PENCIL_PAL, SQ, drawMask, pieceSprite, rankIcon } from './art';
+import { editNick } from './nick';
+import { CONFETTI, fx } from './fx';
 import type { Side } from './art';
 import { audio } from './audio';
 import { BOARD_PX, BoardView } from './board';
@@ -13,8 +15,15 @@ import type { Dict, Lang } from './locale';
 import type { Net } from './net';
 import type { PieceType } from './pieces';
 import { STICKER, drawBadge, drawSticker } from './stickers';
-import { backButton, guardClose, haptic, openLink, setStatus, share, startParam } from './tg';
+import { backButton, canShareCard, inTelegram, guardClose, haptic, openLink, setStatus, share, shareCard, startParam } from './tg';
 import { UI } from './ui';
+
+/** Галочка и прочерк заданий 6×5. */
+const CHECK_MARK = ['.....o', '....o#', 'o..o#o', '#oo#o.', '.##o..'];
+const DASH_MARK = ['......', '......', 'oooooo', '######', 'oooooo'];
+
+/** Доска — почти во всю ширину экрана (рамка 6 пикселей по краям). */
+const BX = (W - BOARD_PX) / 2;
 
 /**
  * Экраны «Блиц-клуба» и их состояние: меню, стол друзей, партия, итог, Задачник дня и вызов, стикеры,
@@ -49,6 +58,8 @@ interface MatchState {
   over: boolean;
   wrongAt: Map<number, number>;
   reacts: { slot: number; r: number; at: number }[];
+  /** Побед подряд в этом матче (для «Серия ×N»). */
+  combo?: number;
 }
 
 interface RunState {
@@ -271,9 +282,11 @@ export class App {
           at: now,
           until: now + 2800,
         };
+        ma.combo = mine ? (ma.combo ?? 0) + 1 : 0;
         if (mine) {
           haptic('success');
           audio().play(m.bonus.includes('bolt') ? 'bolt' : 'roundWin');
+          this.celebrate(now, m.points, m.bonus.includes('bolt'), 1, ma.combo);
         } else {
           audio().play('roundLose');
           this.playSolution(m.solution);
@@ -301,7 +314,12 @@ export class App {
         audio().play(won ? 'matchWin' : 'matchLose');
         haptic(won ? 'success' : 'warning');
         setTimeout(() => {
-          if (this.screen === 'match') this.go('result');
+          if (this.screen === 'match') {
+            this.go('result');
+            // итоги разворачиваются с этого момента
+            if (this.result) this.result.at = performance.now();
+            this.beats.clear();
+          }
           if (m.mine?.stickers.length) setTimeout(() => audio().play('sticker'), 600);
         }, 1600);
         return;
@@ -311,8 +329,20 @@ export class App {
         return;
       case 'run': {
         const fresh = !this.run || this.run.i !== m.i || this.run.kind !== m.kind;
-        this.run = { kind: m.kind, i: m.i, of: m.of, view: m.view, base: m.ms, shownAt: now, ghost: m.ghost, penalties: this.run && !fresh ? this.run.penalties : 0 };
-        if (fresh && m.i > 0) audio().play('roundWin');
+        this.run = {
+          kind: m.kind,
+          i: m.i,
+          of: m.of,
+          view: m.view,
+          base: m.ms,
+          shownAt: now,
+          ghost: m.ghost,
+          penalties: this.run && !fresh ? this.run.penalties : 0,
+        };
+        if (fresh && m.i > 0) {
+          audio().play('roundWin');
+          this.celebrate(now, 0, false, 0.6);
+        }
         this.showPuzzle(m.view, now, 'move');
         if (this.screen !== 'run') this.go('run');
         return;
@@ -323,6 +353,14 @@ export class App {
         audio().play(m.vs ? (m.ms < m.vs.ms ? 'matchWin' : 'matchLose') : 'matchWin');
         this.go('runDone');
         return;
+      case 'prepared': {
+        const sh = this.sharing;
+        if (!sh || sh.q !== m.q) return;
+        this.sharing = null;
+        if (m.id && shareCard(m.id)) return;
+        if (!share(sh.q, this.bot, sh.text)) this.say(sh.plain);
+        return;
+      }
       case 'error':
         this.say(this.t.err[m.error] ?? m.error);
         if (m.error === 'auth') this.go('outside');
@@ -330,6 +368,49 @@ export class App {
       default:
         return;
     }
+  }
+
+  /**
+   * Задача решена: конфетти из клетки последнего хода, кольца, «+очки» крупно, вспышка рамки, лёгкая тряска.
+   * «Молния» — жёлтым и сильнее; серия побед подряд в матче — надпись «Серия ×N».
+   */
+  private celebrate(now: number, points: number, bolt: boolean, power = 1, combo = 0): void {
+    const b = this.board;
+    const sq = b.last?.to;
+    const at = sq ? b.sqXY(sq) : { x: b.x + BOARD_PX / 2 - SQ / 2, y: b.y + BOARD_PX / 2 - SQ / 2 };
+    const cx = at.x + SQ / 2;
+    const cy = at.y + SQ / 2;
+    const colors = bolt ? [PAL.yellow, PAL.white, PAL.amber] : CONFETTI;
+    fx.burst(cx, cy, now, Math.round(70 * power), colors, 1 + (bolt ? 0.3 : 0));
+    // конфетти сверху на всю доску — «салют»
+    if (power >= 1) for (let i = 0; i < 3; i++) setTimeout(() => fx.burst(b.x + 40 + i * 132, b.y + 10, performance.now(), 24, colors, 0.8), 120 + i * 90);
+    fx.ring(cx, cy, now, bolt ? PAL.yellow : PAL.white, 8, 70, 450);
+    fx.ring(cx, cy, now + 0, PAL.amber, 4, 44, 300);
+    fx.flash = { until: now + 900, c: bolt ? PAL.yellow : PAL.green };
+    fx.shake(now, bolt ? 4 : 2, 280);
+    if (points > 0) fx.float(`+${points}`, cx, cy - 14, now, PAL.yellow, 3, 1300, 34);
+    if (combo >= 2) setTimeout(() => fx.float(this.t.combo(combo), W / 2, b.y + BOARD_PX / 2 + 40, performance.now(), PAL.orange, 2, 1400, 20), 250);
+  }
+
+  /** Позвать друга: карточка бота поверх игры (shareMessage), иначе — окно со ссылкой, иначе — код на экране. */
+  private sharing: { q: string; text: string; plain: string } | null = null;
+  private invite(q: string, textS: string, plain: string): void {
+    if (canShareCard()) {
+      this.sharing = { q, text: textS, plain };
+      this.send({ t: 'share', q });
+      return;
+    }
+    if (!share(q, this.bot, textS)) this.say(plain);
+  }
+
+  private editNick(): void {
+    const me = this.me;
+    if (!me) return;
+    editNick(this.t, me.nick, (nick) => {
+      if (nick === null) return;
+      this.send({ t: 'nick', nick });
+      this.say(this.t.nickChanged, 1200);
+    });
   }
 
   /** Параметр запуска: стол друга, вызов, задачник. */
@@ -424,6 +505,9 @@ export class App {
     this.ui.begin();
     gx.box(0, 0, W, gx.h, PAL.ink);
     this.backdrop(now);
+    const sh = fx.offset(now);
+    gx.g.save();
+    gx.g.translate(sh.x, sh.y);
     switch (this.screen) {
       case 'boot':
         text(gx.g, this.t.big.title, W / 2, gx.h / 2 - 30, { scale: 3, color: PAL.amber, align: 'center' });
@@ -457,6 +541,8 @@ export class App {
         this.drawBadges();
         break;
     }
+    fx.draw(gx, now);
+    gx.g.restore();
     if (this.toast && now < this.toast.until) {
       const w = Math.min(W - 20, measure(this.toast.text) + 20);
       const y = gx.h - 46;
@@ -491,6 +577,7 @@ export class App {
   }
 
   private backBtn(): void {
+    if (inTelegram()) return;
     this.ui.button(this.gx, 'back', 8, 6, 72, 20, this.t.back, () => this.back(), 'ghost', 1);
   }
 
@@ -510,40 +597,64 @@ export class App {
     const h = gx.h;
     const k = h >= 600 ? 1 : 0;
     // заголовок: король и ферзь по бокам; на высоком экране всё ниже (середина)
-    let y = 14 + k * 12 + Math.max(0, Math.floor((h - 620) / 2));
+    let y = 14 + k * 12 + Math.max(0, Math.floor((h - 700) / 2));
     g.drawImage(pieceSprite('k', 'w'), 26, y - 2);
     g.drawImage(pieceSprite('q', 'b'), W - 50, y - 2);
     text(g, this.t.big.title, W / 2, y + 6, { scale: 3, color: PAL.amber, align: 'center' });
     y += 44 + k * 8;
     if (me) {
       // карточка игрока
-      gx.panel(12, y, W - 24, 58, PAL.night, PAL.dusk);
+      gx.panel(12, y, W - 24, 64, PAL.night, PAL.dusk);
       const piece = PIECES[me.rank] ?? 'p';
-      g.drawImage(pieceSprite(piece, 'w'), 20, y + 14);
-      text(g, me.nick, 52, y + 8, { color: PAL.white });
-      text(g, this.t.ranks[me.rank] ?? '', 52, y + 22, { color: PAL.amber });
-      text(g, `${me.rating}`, W - 22, y + 8, { color: PAL.white, scale: 2, align: 'right' });
-      text(g, this.t.rating, W - 22, y + 26, { color: PAL.slate, align: 'right' });
+      g.drawImage(pieceSprite(piece, 'w'), 20, y + 17);
+      const nick = [...me.nick].slice(0, 11).join('');
+      text(g, nick, 52, y + 4, { color: PAL.white, scale: 2 });
+      // карандаш у ника — сменить ник
+      const nw = measure(nick, 2);
+      drawMask(g, PENCIL, 52 + nw + 4, y + 6, PENCIL_PAL, 1);
+      this.ui.add({
+        id: 'nick',
+        x: 44,
+        y: y,
+        w: nw + 26,
+        h: 22,
+        on: () => this.editNick(),
+      });
+      text(g, this.t.ranks[me.rank] ?? '', 52, y + 26, { color: PAL.amber });
+      text(g, `${me.rating}`, W - 22, y + 8, {
+        color: PAL.white,
+        scale: 2,
+        align: 'right',
+      });
+      text(g, this.t.rating, W - 22, y + 26, {
+        color: PAL.slate,
+        align: 'right',
+      });
       // полоса до следующего разряда
-      gx.box(52, y + 36, 180, 6, PAL.ink);
-      gx.box(53, y + 37, Math.round(178 * me.rankP), 4, PAL.amber);
-      if (me.rank < RANKS.length - 1) g.drawImage(rankIcon(PIECES[me.rank + 1] ?? 'k'), 236, y + 32);
+      gx.box(52, y + 40, 180, 6, PAL.ink);
+      gx.box(53, y + 41, Math.round(178 * me.rankP), 4, PAL.amber);
+      if (me.rank < RANKS.length - 1) g.drawImage(rankIcon(PIECES[me.rank + 1] ?? 'k'), 236, y + 36);
       // серия
-      drawMask(g, FLAME, 52, y + 45, FLAME_PAL, 1);
-      text(g, me.streak ? this.t.streak(me.streak) : this.t.noStreak, 64, y + 47, { color: me.streak ? PAL.orange : PAL.slate });
-      y += 66 + k * 6;
+      drawMask(g, FLAME, 52, y + 50, FLAME_PAL, 1);
+      text(g, me.streak ? this.t.streak(me.streak) : this.t.noStreak, 64, y + 52, { color: me.streak ? PAL.orange : PAL.slate });
+      y += 72 + k * 6;
     }
     const bw = W - 40;
-    this.ui.button(gx, 'play', 20, y, bw, 44, this.t.big.play, () => this.send({ t: 'play' }), 'main');
-    y += 52;
-    this.ui.button(gx, 'friends', 20, y, bw, 32, this.t.big.friends, () => this.send({ t: 'create' }));
-    y += 38;
+    const tall = h >= 620 ? 8 : 0;
+    this.ui.button(gx, 'play', 20, y, bw, 48 + tall, this.t.big.play, () => this.send({ t: 'play' }), 'main');
+    y += 56 + tall;
+    this.ui.button(gx, 'friends', 20, y, bw, 36 + tall, this.t.big.friends, () => this.send({ t: 'create' }));
+    y += 42 + tall;
     const daily = me?.daily;
-    this.ui.button(gx, 'daily', 20, y, bw, 32, this.t.big.daily, () => (daily ? this.say(this.t.dailyAgain) : this.send({ t: 'daily' })), daily ? 'ghost' : 'second');
-    if (daily) text(g, this.t.dailyDone(daily.place, daily.of), W / 2, y + 34, { color: PAL.green, align: 'center' });
-    y += 38 + (daily ? 10 : 0);
-    this.ui.button(gx, 'challenge', 20, y, bw, 32, this.t.big.challenge, () => this.send({ t: 'challenge' }));
-    y += 42;
+    this.ui.button(gx, 'daily', 20, y, bw, 36 + tall, this.t.big.daily, () => (daily ? this.say(this.t.dailyAgain) : this.send({ t: 'daily' })), daily ? 'ghost' : 'second');
+    if (daily)
+      text(g, this.t.dailyDone(daily.place, daily.of), W / 2, y + 38 + tall, {
+        color: PAL.green,
+        align: 'center',
+      });
+    y += 42 + tall + (daily ? 10 : 0);
+    this.ui.button(gx, 'challenge', 20, y, bw, 36 + tall, this.t.big.challenge, () => this.send({ t: 'challenge' }));
+    y += 46 + tall;
     // план на день
     if (me) {
       const ph = 16 + me.plan.length * 22;
@@ -563,12 +674,12 @@ export class App {
       y += ph + 10;
     }
     // нижний ряд
-    const by = Math.max(y, h - 36);
+    const by = Math.max(y, h - 40);
     const third = Math.floor((W - 40) / 3);
-    this.ui.button(gx, 'stickers', 20, by, third - 4, 24, this.t.stickers, () => this.go('stickers'), 'ghost', 1);
-    this.ui.button(gx, 'badges', 20 + third, by, third - 4, 24, this.t.badges, () => this.go('badges'), 'ghost', 1);
+    this.ui.button(gx, 'stickers', 20, by, third - 4, 30, this.t.stickers, () => this.go('stickers'), 'ghost', 1);
+    this.ui.button(gx, 'badges', 20 + third, by, third - 4, 30, this.t.badges, () => this.go('badges'), 'ghost', 1);
     const a = audio();
-    this.ui.button(gx, 'sound', 20 + third * 2, by, third - 4, 24, `${this.t.sound}: ${a.enabled ? this.t.on : this.t.off}`, () => {
+    this.ui.button(gx, 'sound', 20 + third * 2, by, third - 4, 30, `${this.t.sound}: ${a.enabled ? this.t.on : this.t.off}`, () => {
       a.setSound(!a.enabled);
       a.setMusic(a.enabled);
     }, 'ghost', 1);
@@ -581,40 +692,85 @@ export class App {
     const l = this.lobby;
     this.backBtn();
     if (!l) return;
+    // содержимое ~560 пикселей — посередине высокого экрана
+    const top = Math.max(0, Math.floor((gx.h - 616) / 2));
+    const tall = gx.h >= 600 ? 1 : 0;
+    gx.g.save();
+    gx.g.translate(0, top);
+    this.ui.shift = top;
     this.header(`${this.t.lobbyTitle} ${l.code}`);
     text(g, this.t.lobbyHint, W / 2, 44, { color: PAL.slate, align: 'center' });
     let y = 62;
+    const rh = 40 + tall * 8;
     for (let i = 0; i < 4; i++) {
       const s = l.seats[i];
-      gx.panel(20, y, W - 40, 36, s ? PAL.night : PAL.ink, s ? PLAYER_COLORS[i] : PAL.dusk);
+      gx.panel(16, y, W - 32, rh, s ? PAL.night : PAL.ink, s ? PLAYER_COLORS[i] : PAL.dusk);
       if (s) {
-        g.drawImage(rankIcon(PIECES[s.rank] ?? 'p'), 30, y + 10);
-        text(g, s.nick, 52, y + 9, { color: PAL.white, scale: 1 });
-        const tag = [i === l.you ? this.t.you : '', i === l.host ? this.t.host : '', s.ai ? this.t.bot : ''].filter(Boolean).join(' · ');
-        text(g, tag, 52, y + 21, { color: PAL.slate });
-        text(g, this.t.ranks[s.rank] ?? '', W - 30, y + 14, { color: PAL.amber, align: 'right' });
-      } else text(g, this.t.empty, W / 2, y + 14, { color: PAL.steel, align: 'center' });
-      y += 42;
+        g.drawImage(pieceSprite(PIECES[s.rank] ?? 'p', s.ai ? 'b' : 'w'), 22, y + Math.floor((rh - 30) / 2));
+        text(g, [...s.nick].slice(0, 13).join(''), 52, y + 6 + tall * 2, {
+          color: s.online ? PAL.white : PAL.slate,
+          scale: 2,
+        });
+        const tag = [i === l.you ? this.t.you : '', i === l.host ? this.t.host : '', s.ai ? this.t.bot : '', s.online ? '' : this.t.away].filter(Boolean).join(' · ');
+        text(g, tag, 52, y + rh - 14 - tall * 2, { color: PAL.slate });
+        text(g, this.t.ranks[s.rank] ?? '', W - 26, y + rh - 14 - tall * 2, {
+          color: PAL.amber,
+          align: 'right',
+        });
+      } else
+        text(g, this.t.empty, W / 2, y + rh / 2 - 4, {
+          color: PAL.steel,
+          align: 'center',
+        });
+      y += rh + 6;
     }
     const host = l.you === l.host;
     y += 4;
-    text(g, this.t.target, 24, y + 6, { color: PAL.mist });
+    text(g, this.t.target, 20, y + 9, { color: PAL.mist });
     ([5, 7, 10] as const).forEach((n, i) => {
-      this.ui.button(gx, `t${n}`, 190 + i * 52, y, 46, 20, String(n), () => host && this.send({ t: 'set', settings: { target: n } }), l.settings.target === n ? 'chipOn' : 'chip', 1, !host && l.settings.target !== n);
+      this.ui.button(gx, `t${n}`, 176 + i * 58, y, 52, 28, String(n), () => host && this.send({ t: 'set', settings: { target: n } }), l.settings.target === n ? 'chipOn' : 'chip', 2, !host && l.settings.target !== n);
     });
-    y += 28;
-    text(g, this.t.handicap, 24, y + 6, { color: PAL.mist });
-    this.ui.button(gx, 'hc', 190, y, 150, 20, l.settings.handicap ? this.t.on : this.t.off, () => host && this.send({ t: 'set', settings: { handicap: !l.settings.handicap } }), l.settings.handicap ? 'chipOn' : 'chip', 1, !host);
     y += 36;
-    this.ui.button(gx, 'invite', 20, y, W - 40, 36, this.t.big.invite, () => {
-      if (!share(`r_${l.code}`, this.bot, this.t.inviteText(l.code))) this.say(`${this.t.lobbyTitle} ${l.code}`);
-    });
+    text(g, this.t.handicap, 20, y + 9, { color: PAL.mist });
+    this.ui.button(gx, 'hc', 176, y, 168, 28, l.settings.handicap ? this.t.on : this.t.off, () => host && this.send({ t: 'set', settings: { handicap: !l.settings.handicap } }), l.settings.handicap ? 'chipOn' : 'chip', 2, !host);
+    y += 36;
+    // тема задач: касание — следующая
+    const th = l.settings.theme ?? 'mix';
+    text(g, this.t.themeLabel, 20, y + 9, { color: PAL.mist });
+    this.ui.button(
+      gx,
+      'theme',
+      176,
+      y,
+      168,
+      28,
+      this.t.themes[th] ?? th,
+      () =>
+        host &&
+        this.send({
+          t: 'set',
+          settings: { theme: THEMES[(THEMES.indexOf(th) + 1) % THEMES.length] },
+        }),
+      th === 'mix' ? 'chip' : 'chipOn',
+      2,
+      !host,
+    );
     y += 44;
+    this.ui.button(gx, 'invite', 16, y, W - 32, 44 + tall * 4, this.t.big.invite, () => {
+      this.invite(`r_${l.code}`, this.t.inviteText(l.code), `${this.t.lobbyTitle} ${l.code}`);
+    });
+    y += 52 + tall * 4;
     if (host) {
-      this.ui.button(gx, 'start', 20, y, W - 40, 40, this.t.big.start, () => this.send({ t: 'start' }), 'main');
-      y += 46;
-      if (l.seats.length < 4) this.ui.button(gx, 'bots', 20, y, W - 40, 22, this.t.addBots, () => this.send({ t: 'start', ai: true }), 'ghost', 1);
-    } else text(g, this.t.lobbyWait, W / 2, y + 14, { color: PAL.slate, align: 'center' });
+      this.ui.button(gx, 'start', 16, y, W - 32, 48 + tall * 4, this.t.big.start, () => this.send({ t: 'start' }), 'main');
+      y += 56 + tall * 4;
+      if (l.seats.length < 4) this.ui.button(gx, 'bots', 16, y, W - 32, 32, this.t.addBots, () => this.send({ t: 'start', ai: true }), 'ghost', 1);
+    } else
+      text(g, this.t.lobbyWait, W / 2, y + 14, {
+        color: PAL.slate,
+        align: 'center',
+      });
+    gx.g.restore();
+    this.ui.shift = 0;
   }
 
   /** Фишки игроков сверху: разряд, имя, очки (кружки до цели), фора. */
@@ -654,7 +810,7 @@ export class App {
     const gx = this.gx;
     const g = gx.g;
     // содержимое ~500 пикселей — посередине высокого экрана
-    const top = Math.max(0, Math.floor((gx.h - 500) / 2));
+    const top = Math.max(0, Math.floor((gx.h - 524) / 2));
     this.drawPlayers(4 + top, now);
     let y = 56 + top;
     // строка раунда и таймер
@@ -662,12 +818,15 @@ export class App {
     text(g, `${this.t.big.round} ${ma.n}${kindName ? ` · ${kindName}` : ''}`, 20, y, { color: ma.kind === 'normal' ? PAL.mist : PAL.yellow });
     if (ma.view && !ma.over) {
       const left = Math.max(0, ma.until - now);
-      text(g, `${Math.ceil(left / 1000)}`, W - 20, y, { color: left < 5000 ? PAL.red : PAL.white, align: 'right' });
-      gx.box(20, y + 11, BOARD_PX, 3, PAL.ink);
-      gx.box(20, y + 11, Math.round((BOARD_PX * left) / ma.roundMs), 3, left < 5000 ? PAL.red : PAL.amber);
+      text(g, `${Math.ceil(left / 1000)}`, W - 20, y, {
+        color: left < 5000 ? PAL.red : PAL.white,
+        align: 'right',
+      });
+      gx.box(BX, y + 11, BOARD_PX, 3, PAL.ink);
+      gx.box(BX, y + 11, Math.round((BOARD_PX * left) / ma.roundMs), 3, left < 5000 ? PAL.red : PAL.amber);
     }
     y += 24;
-    this.board.x = 20;
+    this.board.x = BX;
     this.board.y = y;
     this.board.draw(gx, now);
     // фора / ожидание доски
@@ -713,60 +872,153 @@ export class App {
     if (b.sub) text(gx.g, b.sub, W / 2, y + 36, { color: PAL.white, align: 'center' });
   }
 
+  /** Такт экрана итогов: true — ровно один раз, когда время дошло (звук и вибрация — по тактам). */
+  private beats = new Set<string>();
+  private beat(id: string, t: number, el: number): boolean {
+    if (el < t || this.beats.has(id)) return false;
+    this.beats.add(id);
+    return true;
+  }
+
+  /**
+   * Итоги матча — «живые», как в Массовке: строки въезжают по очереди со щелчком, рейтинг набегает с тиками
+   * и вибрацией, полоса разряда заполняется (новый разряд — салют), задания отмечаются со звоном, стикеры
+   * выпрыгивают. Кнопки доступны сразу — ждать не обязательно.
+   */
   private drawResult(now: number): void {
     const r = this.result;
     const ma = this.match;
     if (!r || !ma) return;
     const gx = this.gx;
     const g = gx.g;
+    const el = now - r.at;
     const won = r.winner === ma.slot;
     const order = r.rows.map((row, i) => ({ ...row, i })).sort((a, b) => b.score - a.score);
     const place = order.findIndex((o) => o.i === ma.slot) + 1;
-    let y = 16;
-    text(g, won ? this.t.big.win : this.t.place(place).toUpperCase(), W / 2, y, { scale: 2, color: won ? PAL.yellow : PAL.mist, align: 'center' });
-    y += 28;
+    const top = Math.max(0, Math.floor((gx.h - 640) / 3));
+    let y = 16 + top;
+    // заголовок падает сверху
+    const drop = Math.round(Math.max(0, 1 - el / 260) * -40);
+    text(g, won ? this.t.big.win : this.t.place(place).toUpperCase(), W / 2, y + drop, { scale: 3, color: won ? PAL.yellow : PAL.mist, align: 'center' });
+    if (won && this.beat('title', 200, el)) {
+      fx.burst(W / 2, y + 12, now, 50);
+      fx.shake(now, 2, 220);
+    }
+    y += 36;
+    let t = 350;
     order.forEach((o, k) => {
-      gx.panel(20, y, W - 40, 24, o.i === ma.slot ? PAL.dusk : PAL.night, PLAYER_COLORS[o.i] ?? PAL.white);
-      text(g, `${k + 1}`, 30, y + 8, { color: PAL.amber });
-      text(g, o.nick, 46, y + 8, { color: PAL.white });
-      if (o.fastest) text(g, `${fmtS(o.fastest)} ${this.t.s}`, W - 80, y + 8, { color: PAL.slate, align: 'right' });
-      text(g, String(o.score), W - 30, y + 8, { color: PAL.white, align: 'right' });
-      y += 28;
-    });
-    const m = r.mine;
-    if (m) {
-      y += 4;
-      const d = Math.round(m.rating - m.rating0);
-      gx.panel(20, y, W - 40, 40, PAL.night, PAL.dusk);
-      g.drawImage(rankIcon(PIECES[m.rank] ?? 'p'), 30, y + 12);
-      text(g, this.t.ratingDelta, 50, y + 8, { color: PAL.slate });
-      text(g, `${Math.round(m.rating)}`, 50, y + 22, { color: PAL.white });
-      text(g, `${d >= 0 ? '+' : ''}${d}`, W - 30, y + 14, { color: d >= 0 ? PAL.green : PAL.red, scale: 2, align: 'right' });
-      if (m.rank > m.rank0) text(g, `${this.t.rankUp} ${this.t.ranks[m.rank]}`, 120, y + 22, { color: PAL.yellow });
-      y += 46;
-      drawMask(g, FLAME, 24, y, FLAME_PAL, 1);
-      text(g, this.t.streak(m.streak), 38, y + 2, { color: PAL.orange });
-      if (m.streakSaved) text(g, this.t.streakSaved, 24, y + 14, { color: PAL.cyan });
-      y += m.streakSaved ? 28 : 18;
-      for (const p of m.plan) {
-        const done = p.n >= p.goal;
-        text(g, `${done ? '+' : '-'} ${this.t.task[p.id] ?? p.id}${p.goal > 1 ? ` ${Math.min(p.n, p.goal)}/${p.goal}` : ''}`, 24, y, { color: done ? PAL.green : PAL.slate });
-        y += 12;
+      const at = t + k * 220;
+      if (el < at) return;
+      if (this.beat(`row${k}`, at, el)) {
+        audio().blip(order.length - k);
+        haptic('light');
       }
-      if (m.stickers.length) {
-        y += 4;
-        text(g, this.t.newStickers, 24, y, { color: PAL.yellow });
+      const slide = Math.round(Math.max(0, 1 - (el - at) / 180) * W);
+      const x = 16 + slide;
+      gx.panel(x, y + k * 40, W - 32, 34, o.i === ma.slot ? PAL.dusk : PAL.night, PLAYER_COLORS[o.i] ?? PAL.white);
+      text(g, `${k + 1}`, x + 10, y + k * 40 + 9, { color: k === 0 ? PAL.yellow : PAL.amber, scale: 2 });
+      text(g, [...o.nick].slice(0, 10).join(''), x + 34, y + k * 40 + 9, { color: PAL.white, scale: 2 });
+      if (o.fastest) text(g, `${fmtS(o.fastest)} ${this.t.s}`, x + W - 82, y + k * 40 + 13, { color: PAL.slate, align: 'right' });
+      text(g, String(o.score), x + W - 42, y + k * 40 + 9, { color: PAL.white, scale: 2, align: 'right' });
+    });
+    y += order.length * 40 + 6;
+    t += order.length * 220 + 150;
+    const m = r.mine;
+    if (m && el >= t) {
+      // рейтинг набегает: 1.2 секунды, тик на каждый шаг, вибрация через раз
+      const d = Math.round(m.rating - m.rating0);
+      const dur = Math.min(1400, 300 + Math.abs(d) * 12);
+      const k = Math.min(1, (el - t) / dur);
+      const e = 1 - (1 - k) * (1 - k);
+      const shown = Math.round(m.rating0 + (m.rating - m.rating0) * e);
+      const step = Math.floor(e * 16);
+      if (k < 1 && this.beat(`tick${step}`, t, el)) {
+        audio().blip(step, 0.04);
+        if (step % 2 === 0) haptic('light');
+      }
+      gx.panel(16, y, W - 32, 60, PAL.night, k >= 1 && d > 0 ? PAL.green : PAL.dusk);
+      const piece = PIECES[shown >= m.rating ? m.rank : m.rank0] ?? 'p';
+      g.drawImage(pieceSprite(piece, 'w'), 24, y + 14);
+      text(g, this.t.ratingDelta, 56, y + 8, { color: PAL.slate });
+      text(g, String(shown), 56, y + 22, { color: PAL.white, scale: 2 });
+      // разница выпрыгивает в конце
+      if (k >= 1) {
+        if (this.beat('delta', t + dur, el)) {
+          audio().play(d >= 0 ? 'roundWin' : 'roundLose');
+          haptic(d >= 0 ? 'success' : 'warning');
+          if (d > 0) fx.float(`+${d}`, W - 60, y + 6, now, PAL.green, 2, 900, 14);
+        }
+        const pop = el - t - dur < 120 ? 4 : 0;
+        text(g, `${d >= 0 ? '+' : ''}${d}`, W - 26, y + 16 - pop, { color: d >= 0 ? PAL.green : PAL.red, scale: 3, align: 'right' });
+      }
+      // полоса до следующего разряда
+      const rp = rankProgress(shown);
+      gx.box(56, y + 44, 196, 8, PAL.ink);
+      gx.box(57, y + 45, Math.round(194 * rp), 6, PAL.amber);
+      if (rp > 0.02) gx.box(57, y + 45, Math.round(194 * rp), 1, PAL.yellow);
+      y += 66;
+      // новый разряд — салют и строка
+      if (m.rank > m.rank0 && el >= t + dur) {
+        if (this.beat('rank', t + dur + 150, el)) {
+          audio().play('matchWin');
+          haptic('heavy');
+          fx.burst(W / 2, y, now, 60, [PAL.yellow, PAL.amber, PAL.white]);
+          fx.ring(W / 2, y, now, PAL.yellow, 10, 120, 600);
+        }
+        text(g, `${this.t.rankUp} ${this.t.ranks[m.rank] ?? ''}`, W / 2, y, { color: (now >> 8) % 2 ? PAL.yellow : PAL.white, align: 'center', scale: 1 });
+        y += 14;
+      }
+      t += dur + (m.rank > m.rank0 ? 600 : 250);
+      // серия
+      if (el >= t) {
+        if (this.beat('streak', t, el)) {
+          audio().ding(0);
+          haptic('light');
+        }
+        drawMask(g, FLAME, 20, y, FLAME_PAL, 2);
+        text(g, this.t.streak(m.streak), 44, y + 6, { color: PAL.orange, scale: 2 });
+        if (m.streakSaved) text(g, this.t.streakSaved, 20, y + 26, { color: PAL.cyan });
+        y += m.streakSaved ? 40 : 28;
+      }
+      t += 300;
+      // задания дня: отмечаются по одному
+      m.plan.forEach((p, i) => {
+        const at = t + i * 280;
+        if (el < at) return;
+        const done = p.n >= p.goal;
+        if (done && this.beat(`plan${i}`, at, el)) {
+          audio().ding(i + 1);
+          haptic('success');
+          fx.burst(28, y + i * 18 + 4, now, 10, [PAL.green, PAL.white], 0.5);
+        }
+        const fresh = done && el - at < 200;
+        drawMask(g, done ? CHECK_MARK : DASH_MARK, 20, y + i * 18 - (fresh ? 2 : 0), done ? { o: PAL.ink, '#': PAL.green } : { o: PAL.ink, '#': PAL.steel }, 2);
+        text(g, `${this.t.task[p.id] ?? p.id}${p.goal > 1 ? ` ${Math.min(p.n, p.goal)}/${p.goal}` : ''}`, 42, y + i * 18 + 3, { color: done ? PAL.green : PAL.mist });
+      });
+      y += m.plan.length * 18 + 4;
+      t += m.plan.length * 280;
+      // стикеры выпрыгивают
+      if (m.stickers.length && el >= t) {
+        text(g, this.t.newStickers, 20, y, { color: PAL.yellow });
         y += 12;
         m.stickers.slice(0, 5).forEach((id, i) => {
-          const bob = Math.round(Math.sin(now / 200 + i) * 2);
-          g.drawImage(this.sticker(id), 0, 0, STICKER, STICKER, 20 + i * 66, y + bob, 64, 64);
+          const at = t + 200 + i * 260;
+          if (el < at) return;
+          if (this.beat(`st${i}`, at, el)) {
+            audio().play('sticker');
+            haptic('light');
+          }
+          const k2 = Math.min(1, (el - at) / 260);
+          const jump = Math.round(Math.sin(k2 * Math.PI) * 14);
+          const bob = k2 >= 1 ? Math.round(Math.sin(now / 200 + i) * 2) : 0;
+          g.drawImage(this.sticker(id), 0, 0, STICKER, STICKER, 12 + i * 68, y - jump + bob, 68, 68);
         });
-        y += 70;
+        y += 74;
       }
     }
-    const by = Math.max(y + 6, gx.h - 92);
-    this.ui.button(gx, 'again', 20, by, W - 40, 40, this.t.big.again, () => this.send({ t: 'again' }), 'main');
-    this.ui.button(gx, 'menu', 20, by + 48, W - 40, 30, this.t.big.menu, () => this.back());
+    const by = Math.max(y + 6, gx.h - 104);
+    this.ui.button(gx, 'again', 16, by, W - 32, 48, this.t.big.again, () => this.send({ t: 'again' }), 'main');
+    this.ui.button(gx, 'menu', 16, by + 56, W - 32, 40, this.t.big.menu, () => this.back());
   }
 
   private drawRun(now: number): void {
@@ -775,7 +1027,7 @@ export class App {
     const gx = this.gx;
     const g = gx.g;
     this.backBtn();
-    const top = Math.max(0, Math.floor((gx.h - 460) / 2));
+    const top = Math.max(0, Math.floor((gx.h - 484) / 2));
     this.header(r.kind === 'daily' ? this.t.dailyTitle : this.t.challengeTitle);
     let y = 42 + top;
     text(g, this.t.runOf(r.i + 1, r.of), 20, y, { color: PAL.mist });
@@ -789,7 +1041,7 @@ export class App {
     }
     for (let i = 0; i < r.of; i++) gx.box(20 + i * 14, y + 14, 10, 6, i < r.i ? PAL.green : i === r.i ? PAL.amber : PAL.dusk);
     y += 30;
-    this.board.x = 20;
+    this.board.x = BX;
     this.board.y = y;
     this.board.draw(gx, now);
     y += BOARD_PX + 12;
@@ -823,7 +1075,7 @@ export class App {
       y += 34;
       const code = r.code;
       this.ui.button(gx, 'share', 20, y, W - 40, 40, this.t.big.share, () => {
-        if (!share(`c_${code}`, this.bot, this.t.challengeText(fmtS(r.ms)))) this.say(code);
+        this.invite(`c_${code}`, this.t.challengeText(fmtS(r.ms)), code);
       }, 'main');
       y += 48;
     }
@@ -879,22 +1131,27 @@ export class App {
     const gx = this.gx;
     const g = gx.g;
     this.backBtn();
+    const top = Math.max(0, Math.floor((gx.h - 560) / 2));
     this.header(this.t.badges);
-    text(g, this.t.badgesHint, W / 2, 42, { color: PAL.slate, align: 'center' });
+    text(g, this.t.badgesHint, W / 2, 42, { color: PAL.mist, align: 'center' });
     const open = new Set(this.me?.badges ?? []);
     const ids = Object.keys(this.t.badge);
+    const rh = Math.min(54, Math.floor((gx.h - 90 - top) / ids.length) - 4);
     ids.forEach((id, i) => {
-      const y = 58 + i * 50;
+      const y = 58 + top / 2 + i * (rh + 4);
       const on = open.has(id);
-      gx.panel(16, y, W - 32, 46, on ? PAL.night : PAL.ink, on ? PAL.amber : PAL.dusk);
-      g.drawImage(this.badge(id), 0, 0, 50, 50, 20, y + 4, 38, 38);
-      text(g, this.t.badge[id], 66, y + 10, { color: on ? PAL.white : PAL.steel });
-      text(g, on ? '' : this.t.locked, 66, y + 24, { color: PAL.steel });
       const eid = this.emoji[id];
-      if (on && eid)
-        this.ui.button(gx, `b${id}`, W - 100, y + 12, 76, 22, this.t.setStatus, () => {
-          void setStatus(eid).then((ok) => this.say(ok ? this.t.statusSet : this.t.needPremium));
-        }, 'chipOn', 1);
+      gx.panel(12, y, W - 24, rh, on ? PAL.night : PAL.ink, on ? PAL.amber : PAL.dusk);
+      g.drawImage(this.badge(id), 0, 0, 50, 50, 18, y + Math.floor((rh - 40) / 2), 40, 40);
+      text(g, this.t.badge[id], 66, y + 8, { color: on ? PAL.white : PAL.slate });
+      if (!on) text(g, this.t.locked, 66, y + rh - 16, { color: PAL.steel });
+      else if (!eid) text(g, this.t.badgeSoon, 66, y + rh - 16, { color: PAL.slate });
+      // открыт и набор значков готов — кнопка «Поставить» (и вся строка нажимается)
+      if (on && eid) {
+        const set = () => void setStatus(eid).then((ok) => this.say(ok ? this.t.statusSet : this.t.needPremium, 3500));
+        this.ui.add({ id: `row${id}`, x: 12, y, w: W - 24, h: rh, on: set });
+        this.ui.button(gx, `b${id}`, W - 118, y + Math.floor((rh - 28) / 2), 98, 28, this.t.setStatus, set, 'main', 1);
+      }
     });
   }
 }

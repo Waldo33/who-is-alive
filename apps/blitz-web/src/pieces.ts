@@ -197,3 +197,94 @@ export const PIECE_ART: Record<PieceType, string[]> = {
 
 /** Глаз коня (поверх тела). */
 export const KNIGHT_EYE = { x: 12, y: 6 };
+
+/**
+ * Крупные фигуры для доски — 34×40 (с контуром), объёмные: силуэт задан профилем вращения (как выточенная
+ * фигура: полуширина по строкам) или рисунком (конь), а светотень считает art.ts › bigPiece — цилиндр, свет
+ * слева спереди и сверху. Знаки: # — тело, = — поясок (тёмная полоса), x — прорезь/ноздря, e — глаз, . — пусто.
+ */
+export const BW = 34;
+export const BH = 40;
+const HALF = BW / 2;
+
+/** Строка левой половины с полушириной h (от оси). */
+const row = (h: number, ch = '#'): string => '.'.repeat(HALF - h) + ch.repeat(h);
+const ring = (h: number): string => row(h, '=');
+const taper = (n: number, a: number, b: number): string[] => Array.from({ length: n }, (_, i) => row(Math.round(a + ((b - a) * i) / Math.max(1, n - 1))));
+const ball = (r: number): string[] =>
+  Array.from({ length: 2 * r }, (_, i) => {
+    const dy = i - r + 0.5;
+    return row(Math.max(1, Math.round(Math.sqrt(r * r - dy * dy))));
+  });
+
+/** Подставка: фланец, поясок, широкое основание. */
+const BIG_BASE = [row(10), row(11), ring(12), row(13), row(14), row(14), ring(15), row(15), row(15)];
+
+const mirrorBig = (half: string[]): string[] => half.map((l) => l + [...l].reverse().join(''));
+
+const BIG_PAWN = mirrorBig([...ball(5), row(4), row(8), ring(8), ...taper(8, 5, 9), ...BIG_BASE]);
+
+const BIG_ROOK = mirrorBig(['.....####...#####', '.....####...#####', '.....####...#####', row(12), row(12), ring(12), ...taper(16, 9, 11), ...BIG_BASE]);
+
+const BIG_BISHOP = (() => {
+  const top = [row(1), row(2), row(2), row(1), row(1)];
+  const mitre = [2, 3, 4, 5, 6, 7, 7, 8, 8, 7, 6, 5].map((h) => row(h));
+  const rows = mirrorBig([...top, ...mitre, row(8), ring(9), ...taper(8, 5, 9), ...BIG_BASE]);
+  // прорезь митры — наискосок справа сверху к оси
+  return rows.map((l, y) => {
+    const k = y - top.length - 3;
+    if (k < 0 || k > 4) return l;
+    const x = HALF + 4 - k;
+    return l.slice(0, x) + 'x' + l.slice(x + 1);
+  });
+})();
+
+const BIG_QUEEN = mirrorBig(['...##....##.....#', '...##....##.....#', '....#....##....##', '....##...##...###', '....###.####.####', '.....############', '.....############', ring(12), row(11), ...taper(7, 10, 6), ...taper(6, 6, 8), row(10), ring(10), ...BIG_BASE]);
+
+const BIG_KING = mirrorBig([row(2), row(2), row(5), row(5), row(2), row(2), row(5), row(8), row(10), row(11), row(12), row(12), ring(12), row(11), ...taper(7, 10, 6), ...taper(6, 6, 8), row(10), ring(10), ...BIG_BASE]);
+
+/** Конь смотрит влево: уши, лоб, морда, челюсть, шея; грива — поясками по спине. */
+const BIG_KNIGHT = [
+  '...............##..##',
+  '..............###.###',
+  '.............########',
+  '...........############',
+  '..........###############',
+  '.........#################',
+  '........######e###########',
+  '.......#######e############',
+  '......######################',
+  '.....#######################',
+  '....########################',
+  '...#x#######################',
+  '..##########################',
+  '..######..##################',
+  '..#####....#################',
+  '...###......################',
+  '............################',
+  '...........#################',
+  '..........##################',
+  '.........###################',
+  '........####################',
+  '........####################',
+  '.......#####################',
+  '.......#####################',
+  '......######################',
+  '......######################',
+]
+  .map((l, y) => {
+    const s = ('..' + l).padEnd(BW, '.');
+    // грива: зубчатая тёмная полоса вдоль спины
+    const x = 26 + (y > 6 ? 1 : 0);
+    return y >= 3 && y <= 24 && y % 2 === 1 && s[x] === '#' ? s.slice(0, x) + '=' + s.slice(x + 1) : s;
+  })
+  .concat(mirrorBig(BIG_BASE.slice(1)));
+
+export const BIG_ART: Record<PieceType, string[]> = {
+  p: BIG_PAWN,
+  n: BIG_KNIGHT,
+  b: BIG_BISHOP,
+  r: BIG_ROOK,
+  q: BIG_QUEEN,
+  k: BIG_KING,
+};

@@ -53,14 +53,38 @@ function rotated(g: CanvasRenderingContext2D, t: PieceType, side: Side, cx: numb
   g.restore();
 }
 
-/** Нарисовать стикер `id` на холст 128×128. */
+/** Стикер для Telegram 512×512: рисунок целиком, крупнейший целый масштаб (×4, а если рисунок шире — ×3), по центру. */
+export function stickerImage(id: string, d: Dict): HTMLCanvasElement {
+  const { c: art, b } = stickerArt(id, d);
+  const k = Math.max(1, Math.min(4, Math.floor(STICKER_PX / Math.max(b.w, b.h, 1))));
+  const out = canvas(512, 512);
+  out.g.imageSmoothingEnabled = false;
+  out.g.drawImage(art, b.x, b.y, b.w, b.h, Math.round((512 - b.w * k) / 2), Math.round((512 - b.h * k) / 2), b.w * k, b.h * k);
+  return out.c;
+}
+
+/** Рисунок стикера в Telegram — не больше 500 из 512 (поля по краям). */
+const STICKER_PX = 500;
+
+/** Нарисовать стикер `id` на холст 128×128 (превью в игре): рисунок по центру, не влез — уменьшен. */
 export function drawSticker(g: CanvasRenderingContext2D, id: string, d: Dict): void {
   g.imageSmoothingEnabled = false;
   g.clearRect(0, 0, STICKER, STICKER);
+  const { c: art, b } = stickerArt(id, d);
+  const k = Math.min(1, (STICKER - 2) / Math.max(b.w, b.h, 1));
+  const w = Math.round(b.w * k);
+  const h = Math.round(b.h * k);
+  g.drawImage(art, b.x, b.y, b.w, b.h, Math.round((STICKER - w) / 2), Math.round((STICKER - h) / 2), w, h);
+}
+
+/** Рисунок стикера с белой наклейкой на холсте с запасом + рамка непрозрачного. */
+function stickerArt(id: string, d: Dict): { c: HTMLCanvasElement; b: { x: number; y: number; w: number; h: number } } {
   const cx = STICKER / 2;
   const P2W = PW * 2;
-  const art = canvas(STICKER, STICKER);
+  // рисуем на холсте с запасом по краям (ничего не обрежется), потом ставим рисунок по центру 128×128
+  const art = canvas(STICKER + 2 * PAD, STICKER + 2 * PAD);
   const a = art.g;
+  a.translate(PAD, PAD);
   switch (id) {
     case 'blunder':
       piece(a, 'q', 'w', cx - P2W / 2, 18);
@@ -139,8 +163,30 @@ export function drawSticker(g: CanvasRenderingContext2D, id: string, d: Dict): v
     const y = STICKER - 8 * scale - 4 - (lines.length - 1 - i) * lh;
     text(a, l, cx, y, { color: id === 'blunder' || id === 'tilt' ? PAL.red : PAL.yellow, scale, align: 'center' });
   });
-  outline(a, STICKER, STICKER, 3);
-  g.drawImage(art.c, 0, 0);
+  a.setTransform(1, 0, 0, 1, 0, 0);
+  outline(a, art.c.width, art.c.height, 3);
+  return { c: art.c, b: bbox(a, art.c.width, art.c.height) };
+}
+
+/** Запас холста стикера по краям. */
+const PAD = 24;
+
+/** Рамка непрозрачных пикселей. */
+export function bbox(g: CanvasRenderingContext2D, w: number, h: number): { x: number; y: number; w: number; h: number } {
+  const a = g.getImageData(0, 0, w, h).data;
+  let x0 = w;
+  let y0 = h;
+  let x1 = -1;
+  let y1 = -1;
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++)
+      if (a[(y * w + x) * 4 + 3] > 0) {
+        x0 = Math.min(x0, x);
+        x1 = Math.max(x1, x);
+        y0 = Math.min(y0, y);
+        y1 = Math.max(y1, y);
+      }
+  return x1 < 0 ? { x: 0, y: 0, w: 0, h: 0 } : { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
 }
 
 /** Значок статуса 50×50. */

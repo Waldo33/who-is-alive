@@ -28,13 +28,15 @@ const STYLE: Record<BtnKind, { fill: string; edge: string; text: string; outline
 export class UI {
   btns: Btn[] = [];
   pressed: string | null = null;
+  /** Сдвиг по вертикали (экран нарисован с translate): кнопки запоминаются в координатах холста. */
+  shift = 0;
 
   begin(): void {
     this.btns = [];
   }
 
   add(b: Btn): void {
-    this.btns.push(b);
+    this.btns.push(this.shift ? { ...b, y: b.y + this.shift } : b);
   }
 
   /** Кнопка с подписью; scale 2 — крупный шрифт. */
