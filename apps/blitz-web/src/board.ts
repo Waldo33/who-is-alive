@@ -245,9 +245,6 @@ export class BoardView {
     if (this.last) for (const sq of [this.last.from, this.last.to]) this.ring(gx, sq, PAL.yellow, 2);
     if (this.sel) this.ring(gx, this.sel, th.sel ?? PAL.green, 3);
     if (this.hint) this.ring(gx, this.hint, (now >> 8) % 2 ? PAL.cyan : PAL.white, 3);
-    // шах — клетка короля пульсирует красным, мат — золотом; в «Тумане» не подсказываем
-    const check = this.fog ? null : this.checkInfo();
-    if (check) this.drawCheckSquare(gx, check, now);
     const animating = new Set(this.anims.filter((a) => now < a.t0 + a.dur).map((a) => a.sq));
     this.anims = this.anims.filter((a) => now < a.t0 + a.dur + 50 || !a.landed);
     const board = this.chess.board();
@@ -300,7 +297,6 @@ export class BoardView {
         gx.box(x + SQ / 2 - 3, y + SQ / 2 - 3, 6, 6, th.mark ?? PAL.forest);
       }
     }
-    if (check && !animating.size) this.drawAttack(gx, check, now);
     for (const a of this.anims) {
       const k = Math.min(1, (now - a.t0) / a.dur);
       const e = k < 0.5 ? 2 * k * k : 1 - 2 * (1 - k) * (1 - k);
@@ -564,50 +560,6 @@ export class BoardView {
     g.rotate(Math.PI / 2);
     g.drawImage(spr, -BW + 4, -BH / 2);
     g.restore();
-  }
-
-  /** Шах на доске: клетка короля стороны на ходу и кто его атакует; null — шаха нет. */
-  private checkInfo(): { king: string; from: string[]; mate: boolean } | null {
-    if (!this.chess.inCheck()) return null;
-    const turn = this.chess.turn();
-    const king = this.chess
-      .board()
-      .flat()
-      .find((c) => c && c.type === 'k' && c.color === turn);
-    if (!king) return null;
-    return { king: king.square, from: this.chess.attackers(king.square, turn === 'w' ? 'b' : 'w'), mate: this.chess.isCheckmate() };
-  }
-
-  /** Клетка короля под шахом: заливка и рамка пульсируют (мат — золото, шах — красный). */
-  private drawCheckSquare(gx: Gfx, c: { king: string; mate: boolean }, now: number): void {
-    const { x, y } = this.sqXY(c.king);
-    const on = (now >> 7) % 2 === 0;
-    gx.box(x + 3, y + 3, SQ - 6, SQ - 6, c.mate ? (on ? PAL.yellow : PAL.amber) : on ? PAL.red : PAL.wine);
-    gx.frame(x, y, SQ, SQ, c.mate ? PAL.white : PAL.red, on ? 3 : 2);
-  }
-
-  /** Линия удара от атакующей фигуры к королю: бегущий пунктир пикселями (без полупрозрачности). */
-  private drawAttack(gx: Gfx, c: { king: string; from: string[]; mate: boolean }, now: number): void {
-    const to = this.sqXY(c.king);
-    const tx = to.x + SQ / 2;
-    const ty = to.y + SQ / 2;
-    for (const sq of c.from) {
-      const f = this.sqXY(sq);
-      const fx0 = f.x + SQ / 2;
-      const fy0 = f.y + SQ / 2;
-      const len = Math.hypot(tx - fx0, ty - fy0);
-      const n = Math.floor(len / 4);
-      const shift = Math.floor(now / 60) % 3;
-      for (let i = 2; i < n - 2; i++) {
-        if ((i + 3 - shift) % 3 === 0) continue;
-        const px = Math.round(fx0 + ((tx - fx0) * i) / n) - 2;
-        const py = Math.round(fy0 + ((ty - fy0) * i) / n) - 2;
-        gx.box(px - 1, py - 1, 6, 6, PAL.ink);
-        gx.box(px, py, 4, 4, c.mate ? PAL.yellow : PAL.red);
-      }
-      // атакующая фигура тоже в рамке
-      gx.frame(f.x, f.y, SQ, SQ, c.mate ? PAL.yellow : PAL.red, 2);
-    }
   }
 
   /** Тень под фигурой: тёмный овал у основания (цвет — темнее клетки, без полупрозрачности). */
