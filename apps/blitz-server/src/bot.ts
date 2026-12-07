@@ -25,6 +25,8 @@ export interface BotOptions {
   /** Telegram id владельца набора эмодзи статусов (createNewStickerSet требует живого человека). */
   owner?: string;
   log?: (msg: string) => void;
+  /** Сбой бота — в трекер ошибок сервера (сторож пишет в чат тревог про новые). */
+  onError?: (e: unknown, where: string) => void;
   fetch?: typeof fetch;
   now?: () => number;
 }
@@ -67,6 +69,8 @@ export class BlitzBot implements BotLike {
   /** Очередь выдачи стикеров (по одному игроку за раз — у Telegram жёсткие лимиты). */
   private queue = new Set<string>();
   private busy = false;
+  /** Счётчики для /metrics (blitz_bot_<имя>_total). */
+  readonly stats = { updates: 0, api_calls: 0, api_errors: 0, reminders: 0, packs: 0 };
 
   constructor(private readonly o: BotOptions) {
     this.f = o.fetch ?? fetch;
@@ -78,7 +82,15 @@ export class BlitzBot implements BotLike {
     (this.o.log ?? console.log)(m);
   }
 
+  /** Сбой: в журнал и в трекер ошибок. Игрок заблокировал бота — не сбой. */
+  private fail(what: string, e: unknown): void {
+    const msg = String((e as Error)?.message ?? e);
+    this.log(`бот: ${what}: ${msg.slice(0, 200)}`);
+    if (!/blocked|deactivated|user not found|chat not found/i.test(msg)) this.o.onError?.(e, `бот › ${what}`);
+  }
+
   async api<T = unknown>(method: string, body: Record<string, unknown> | FormData = {}): Promise<T> {
+    this.stats.api_calls++;
     const form = body instanceof FormData;
     const r = await this.f(`https://api.telegram.org/bot${this.o.token}/${method}`, {
       method: 'POST',
@@ -88,7 +100,10 @@ export class BlitzBot implements BotLike {
     });
     const j = (await r.json().catch(() => null)) as { ok?: boolean; result?: T; description?: string } | null;
     // в ошибке — только метод и ответ Telegram, адрес с ключом наружу не уходит
-    if (!j?.ok) throw new Error(`${method}: ${j?.description ?? r.status}`);
+    if (!j?.ok) {
+      this.stats.api_errors++;
+      throw new Error(`${method}: ${j?.description ?? r.status}`);
+    }
     return j.result as T;
   }
 
@@ -110,6 +125,19 @@ export class BlitzBot implements BotLike {
     return this.username ? `https://t.me/${this.username}?startapp=${start ?? 'play'}` : this.url(start);
   }
 
+  /** Сторожу: вебхук на месте, очередь Telegram не растёт, последняя ошибка доставки. */
+  async status(): Promise<Record<string, unknown>> {
+    const w = await this.api<{ url?: string; pending_update_count?: number; last_error_date?: number; last_error_message?: string }>('getWebhookInfo');
+    return {
+      bot: this.username || null,
+      webhook: w.url === `${this.o.site}/tg/hook`,
+      pending: w.pending_update_count ?? 0,
+      lastError: w.last_error_message ?? null,
+      lastErrorAt: w.last_error_date ? new Date(w.last_error_date * 1000).toISOString() : null,
+      queue: this.queue.size,
+    };
+  }
+
   packName(uid: string): string {
     return `bc${uid.replace(/\D/g, '')}_by_${this.username}`;
   }
@@ -122,7 +150,7 @@ export class BlitzBot implements BotLike {
       try {
         await fn();
       } catch (e) {
-        this.log(`бот: ${what} не вышло: ${String((e as Error).message ?? e).slice(0, 200)}`);
+        this.fail(`${what} не вышло`, e);
       }
     };
     for (const lang of ['en', 'ru'] as const) {
@@ -172,6 +200,7 @@ export class BlitzBot implements BotLike {
   private emojiBusy = false;
 
   async onUpdate(raw: unknown): Promise<void> {
+    this.stats.updates++;
     try {
       const u = raw as TgUpdate;
       if (u?.inline_query) return await this.onInline(u.inline_query);
@@ -198,7 +227,7 @@ export class BlitzBot implements BotLike {
         if (!Object.keys(this.emoji).length && !this.emojiBusy) {
           this.emojiBusy = true;
           void this.setupEmoji()
-            .catch((e) => this.log(`бот: статусы не собраны: ${String((e as Error).message ?? e).slice(0, 200)}`))
+            .catch((e) => this.fail('статусы не собраны', e))
             .finally(() => (this.emojiBusy = false));
         }
       }
@@ -229,7 +258,7 @@ export class BlitzBot implements BotLike {
           return await this.say(msg.chat.id, t.help, [[btn(t.play)]]);
       }
     } catch (e) {
-      this.log(`бот: ответ не ушёл: ${String((e as Error).message ?? e).slice(0, 200)}`);
+      this.fail('ответ не ушёл', e);
     }
   }
 
@@ -326,6 +355,7 @@ export class BlitzBot implements BotLike {
       try {
         await this.say(rec.id, t.remind(rec.streak.days), [[{ text: t.play, web_app: { url: this.url('daily') } }]]);
         n++;
+        this.stats.reminders++;
       } catch (e) {
         // заблокировал бота — больше не пишем
         if (/blocked|deactivated|not found/i.test(String((e as Error).message))) rec.chat = false;
@@ -349,8 +379,9 @@ export class BlitzBot implements BotLike {
       this.queue.delete(uid);
       try {
         await this.syncPack(uid);
+        this.stats.packs++;
       } catch (e) {
-        this.log(`бот: стикерпак не обновлён: ${String((e as Error).message ?? e).slice(0, 200)}`);
+        this.fail('стикерпак не обновлён', e);
       }
     }
     this.busy = false;
@@ -464,7 +495,7 @@ export class BlitzBot implements BotLike {
   }
 }
 
-export function botFromEnv(store: Store): BlitzBot | null {
+export function botFromEnv(store: Store, onError?: (e: unknown, where: string) => void): BlitzBot | null {
   const token = process.env.BLITZ_BOT_TOKEN ?? '';
   if (!/^\d{5,15}:[A-Za-z0-9_-]{30,64}$/.test(token)) return null;
   return new BlitzBot({
@@ -473,5 +504,6 @@ export function botFromEnv(store: Store): BlitzBot | null {
     store,
     art: process.env.BLITZ_ART ?? join(process.cwd(), 'stickers'),
     owner: /^\d{3,15}$/.test(process.env.BLITZ_BADGES_OWNER ?? '') ? process.env.BLITZ_BADGES_OWNER : undefined,
+    onError,
   });
 }

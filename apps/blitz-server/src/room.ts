@@ -51,6 +51,8 @@ export interface RoomHooks {
    * экземпляр пишет итоги через соседа (`/internal/apply`) — тогда ответ приходит позже (Promise).
    */
   end(room: Room, m: BlitzMatch): (MyResult | null)[] | Promise<(MyResult | null)[]>;
+  /** Ошибка в шаге стола (стол пропускает шаг, остальные идут дальше). */
+  error?(e: unknown): void;
 }
 
 export interface Joiner {
@@ -346,6 +348,8 @@ export class Rooms {
   private timer: ReturnType<typeof setInterval> | null = null;
   /** Самый долгий шаг (мс) — для журнала. */
   slowest = 0;
+  /** Самый долгий шаг с прошлого опроса /metrics. */
+  peak = 0;
 
   constructor(
     private hooks: RoomHooks,
@@ -378,11 +382,18 @@ export class Rooms {
   tick(now: number): void {
     const t0 = performance.now();
     for (const [code, r] of this.rooms) {
-      r.tick(now);
+      // ошибка одного стола не роняет весь сервер (раньше — падение процесса и обрыв всех партий)
+      try {
+        r.tick(now);
+      } catch (e) {
+        this.hooks.error?.(e);
+      }
       const idle = !r.online && r.emptySince && now - r.emptySince > (r.phase === 'lobby' && r.seats.length ? LOBBY_TTL : EMPTY_TTL);
       if (idle || (r.phase === 'done' && !r.online)) this.rooms.delete(code);
     }
-    this.slowest = Math.max(this.slowest, performance.now() - t0);
+    const ms = performance.now() - t0;
+    this.slowest = Math.max(this.slowest, ms);
+    this.peak = Math.max(this.peak, ms);
   }
 
   run(): void {

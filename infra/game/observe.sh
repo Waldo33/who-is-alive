@@ -4,7 +4,8 @@
 #   game (Европа): роль базы «только чтение» grafana_ro (для Grafana и ночной копии);
 #   infra (Нидерланды): VictoriaMetrics (:8428), VictoriaLogs (:9428), Grafana (:3001, /grafana), копии базы игры.
 # Игровой сервер и Нидерланды связаны только туннелем (massovka-tunnel-eu): игровой сервер видит логи Нидерландов
-# на 127.0.0.1:9428, Нидерланды видят базу, метрики и node_exporter Европы на 127.0.0.1:25432, :28080, :29100.
+# на 127.0.0.1:9428, Нидерланды видят базу, метрики и node_exporter Европы на 127.0.0.1:25432, :28080, :29100,
+# метрики Блиц-клуба — на :28279 (вход :8279 там, infra/blitz/caddy-site.sh).
 # Москва (msk, :15432/:18080/:19100) выключена 25.11.2026 (docs/server-migration.md › 15).
 # GAME_SITE (запоминается в /etc/massovka/game-site) — где живёт игра: оттуда Grafana берёт базу и туда
 # смотрят ночные копии. Сейчас только eu.
@@ -124,6 +125,7 @@ $([ -n "$eu_on" ] && printf "      - targets: ['127.0.0.1:29100']\n        label
 $([ -n "$eu_on" ] && printf "      - targets: ['127.0.0.1:28080']\n        labels: { server: eu }")
       - targets: ['127.0.0.1:8080']
         labels: { server: nl }
+$([ -n "$eu_on" ] && printf "  - job_name: blitz\n    metrics_path: /metrics\n    static_configs:\n      - targets: ['127.0.0.1:28279']\n        labels: { server: eu }")
   - job_name: victoria
     static_configs:
       - targets: ['127.0.0.1:8428', '127.0.0.1:9428']

@@ -52,6 +52,15 @@ $(proxy_opts)
 $(proxy_opts)
 		}
 	}
+	# ошибки JS с телефонов (apps/blitz-web/src/errors.ts): лимит по адресу — на сервере
+	handle /v1/errors {
+		request_body {
+			max_size 8KB
+		}
+		reverse_proxy $BLITZ_ACTIVE $BLITZ_OTHER {
+$(proxy_opts)
+		}
+	}
 	# вебхук Telegram-бота Блиц-клуба (подпись проверяет сервер; без неё — 404)
 	handle /tg/hook {
 		request_body {
@@ -68,4 +77,26 @@ fi)
 		file_server
 	}
 }
+$(if [ -n "${BLITZ_ACTIVE:-}" ]; then cat <<INNER
+
+# вход для туннеля из Нидерландов (massovka-tunnel-eu, :28279 там): метрики, состояние бота и список ошибок
+# для сторожа и VictoriaMetrics — только эти пути и только чтение. Без имени хоста (через туннель — любой Host),
+# только 127.0.0.1. Caddy ставит X-Forwarded-For 127.0.0.1 — сервер пускает (server.ts › local)
+http://:8279 {
+	bind 127.0.0.1
+	@allowed {
+		method GET
+		path /metrics /tg/status /internal/errors
+	}
+	handle @allowed {
+		reverse_proxy $BLITZ_ACTIVE $BLITZ_OTHER {
+$(proxy_opts)
+		}
+	}
+	handle {
+		respond 404
+	}
+}
+INNER
+fi)
 CADDY

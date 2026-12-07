@@ -1,8 +1,9 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Bank, fromRows } from '@kto/blitz-core';
 import type { BankRow } from '@kto/blitz-core';
 import { botFromEnv } from './bot';
+import { ErrorBook, oneLine } from './errors';
 import { makeServer, VERSION } from './server';
 import { Store } from './store';
 
@@ -18,8 +19,36 @@ if (!bankFile) {
   process.exit(1);
 }
 const bank = new Bank(fromRows(JSON.parse(readFileSync(bankFile, 'utf8')) as BankRow[]));
-const store = new Store(process.env.STATE_DIRECTORY ?? join(process.cwd(), '.state'));
-const bot = botFromEnv(store);
+const stateDir = process.env.STATE_DIRECTORY ?? join(process.cwd(), '.state');
+const store = new Store(stateDir);
+const errors = new ErrorBook(VERSION);
+
+// падение процесса: записать причину файлом (память пропадёт), systemd поднимет снова, а новый процесс
+// отдаст её сторожу как ошибку «crash» — так в чат тревог приходит и то, что уронило сервер
+const crashFile = join(stateDir, `crash-${process.env.BLITZ_COLOR ?? 'dev'}.json`);
+try {
+  const c = JSON.parse(readFileSync(crashFile, 'utf8')) as { message?: string; stack?: string };
+  const e = new Error(String(c.message ?? 'падение'));
+  e.stack = String(c.stack ?? '');
+  errors.capture('crash', e);
+  console.log(`прошлый запуск упал: ${oneLine(String(c.message), 300)}`);
+  rmSync(crashFile, { force: true });
+} catch {
+  /* не падал */
+}
+const crash = (e: unknown) => {
+  console.error('падение:', e);
+  try {
+    writeFileSync(crashFile, JSON.stringify({ message: String((e as Error)?.message ?? e), stack: String((e as Error)?.stack ?? '') }));
+  } catch {
+    /* некуда записать — останется журнал */
+  }
+  process.exit(1);
+};
+process.on('uncaughtException', crash);
+process.on('unhandledRejection', crash);
+
+const bot = botFromEnv(store, (e, where) => void errors.capture('bot', e, where));
 if (bot) {
   let tries = 0;
   const up = () =>
@@ -27,6 +56,7 @@ if (bot) {
       () => console.log(`бот @${bot.username}: вебхук и профиль на месте, статусов: ${Object.keys(bot.emoji).length}`),
       (e: unknown) => {
         console.log(`бот: настройка не удалась: ${String((e as Error).message ?? e).slice(0, 200)}`);
+        errors.capture('bot', e, 'бот › настройка');
         if (++tries < 10) setTimeout(up, 60_000).unref();
       },
     );
@@ -38,6 +68,7 @@ const server = makeServer({
   token: process.env.BLITZ_BOT_TOKEN ?? '',
   devAuth: process.env.BLITZ_DEV_AUTH === '1',
   bot,
+  errors,
   onDrained: () => {
     console.log('выкладка: матчи доиграны — выхожу');
     void server.close().then(() => process.exit(0));

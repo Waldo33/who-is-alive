@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Сторож (сервер в Нидерландах, раз в минуту): сайт, игра, бот, туннели к игровым серверам.
+# Сторож (сервер в Нидерландах, раз в минуту): сайт, игра, бот, туннели к игровым серверам; Блиц-клуб —
+# сайт, сервер, бот, нагрузка и ошибки (раздел «Блиц-клуб» ниже, docs/blitz.md › Наблюдение).
 # Где живёт игра — /etc/massovka/game-site (eu, пишет observe.sh): по нему метки метрик и тексты тревог.
 # Тревога в Telegram — если проверка не проходит 5 минут подряд; «восстановлено» — когда снова в порядке.
 # Связь Нидерланды → Москва режется фильтрами (новые соединения проходят на 20–40%), поэтому каждая
@@ -54,7 +55,7 @@ http_ok https://benobody.app/sandbox; check site_sandbox $? "страница п
 # режется фильтром, поэтому без ответа просто ждём следующего часа, тревожит только известный срок
 if [ "$(date +%M)" = 17 ] || [ ! -s "$STATE/cert_days" ]; then
   min=""
-  for h in benobody.app api.benobody.app; do
+  for h in benobody.app api.benobody.app blitz.benobody.app; do
     for _ in 1 2 3 4 5 6; do
       end=$(echo | timeout 8 openssl s_client -connect "$h:443" -servername "$h" 2>/dev/null | openssl x509 -noout -enddate 2>/dev/null | cut -d= -f2)
       [ -n "$end" ] && break
@@ -67,7 +68,7 @@ if [ "$(date +%M)" = 17 ] || [ ! -s "$STATE/cert_days" ]; then
   [ -n "$min" ] && echo "$min" > "$STATE/cert_days"
 fi
 cd_=$(cat "$STATE/cert_days" 2>/dev/null || echo "")
-if [ -n "$cd_" ]; then [ "$cd_" -ge 14 ]; check cert $? "сертификат benobody.app истекает через $cd_ дн. — Caddy не продлил"; fi
+if [ -n "$cd_" ]; then [ "$cd_" -ge 14 ]; check cert $? "сертификат benobody.app (или api, blitz) истекает через $cd_ дн. — Caddy не продлил"; fi
 http_ok https://api.benobody.app/healthz; check game $? "игровой сервер api.benobody.app"
 # бот через игровой сервер — заодно проверка туннеля
 http_ok https://api.benobody.app/tg/info; check bot_via_msk $? "бот через игровой сервер $GW (туннель из Нидерландов)"
@@ -79,7 +80,7 @@ fi
 # IPv6: у серверов его нет, поэтому записей AAAA у домена быть не должно — иначе телефоны с IPv6
 # уходят мимо игры (22.11 benobody.app и www смотрели на заглушку Timeweb)
 v6=""
-command -v dig >/dev/null && for h in benobody.app www.benobody.app api.benobody.app; do
+command -v dig >/dev/null && for h in benobody.app www.benobody.app api.benobody.app blitz.benobody.app; do
   # спрашиваем публичный резолвер: getent на сервере без IPv6 записи AAAA может не запрашивать
   a=$(dig +short +time=3 +tries=2 AAAA "$h" @8.8.8.8 2>/dev/null | grep ':' | tr '\n' ' ')
   [ -n "$a" ] && v6="$v6 $h→$a"
@@ -98,7 +99,8 @@ disk=$(df --output=pcent / | tail -1 | tr -dc 0-9)
 
 # наблюдение: метрики собираются со всех источников (Европа — через туннель), Grafana жива
 if [ -x /usr/local/bin/victoria-metrics ]; then
-  down=$(curl -s -m 5 'http://127.0.0.1:8428/api/v1/query?query=up==0' | jq -r '[.data.result[] | .metric.job + "/" + .metric.server] | join(", ")' 2>/dev/null)
+  # Блиц-клуб — своей проверкой ниже (его вход появляется с выкладкой Блиц-клуба, не тревожить до неё)
+  down=$(curl -s -m 5 --data-urlencode 'query=up{job!="blitz"}==0' 'http://127.0.0.1:8428/api/v1/query' | jq -r '[.data.result[] | .metric.job + "/" + .metric.server] | join(", ")' 2>/dev/null)
   [ -n "${down+x}" ] && curl -s -m 5 -o /dev/null http://127.0.0.1:8428/health && [ -z "$down" ]
   check metrics $? "сбор метрик${down:+ (не отвечает: $down)}"
   curl -s -m 5 -o /dev/null -f http://127.0.0.1:3001/api/health; check grafana $? "Grafana"
@@ -135,7 +137,85 @@ if [ -x /usr/local/bin/victoria-metrics ]; then
   if [ -n "$c" ]; then within "$c" 0.8; check clips_msk $? "место под клипы $GW занято на $(pct "$c")% из 5 ГБ — старые фильмы скоро начнут пропадать раньше двух суток"; fi
   f=$(vm "sum(increase(game_clips_s3_failed_total{server=\"$G\"}[1h]))" | awk '{print $NF}' | head -1)
   if [ -n "$f" ]; then within "$f" 5; check clips_s3 $? "клипы не уходят в S3: $(printf '%.0f' "$f") сбоев за час (лог: s3_put_failed)"; fi
+
+  # Блиц-клуб по метрикам (сервер — :28279 через туннель). Метрики хоть раз собирались за сутки, а сейчас нет —
+  # упал вход :8279 или туннель; до первой выкладки с метриками не тревожим
+  bu=$(vm 'max(up{job="blitz"})' | awk '{print $NF}' | head -1)
+  bever=$(vm 'max(max_over_time(up{job="blitz"}[1d]))' | awk '{print $NF}' | head -1)
+  if [ "$bever" = 1 ]; then [ "$bu" = 1 ]; check blitz_metrics $? "метрики Блиц-клуба не собираются (вход :8279 в Европе или туннель :28279)"; fi
+  # шаг столов: обычно доли миллисекунды, тик — 100 мс; дольше 50 мс все 5 минут — ходы игроков опаздывают
+  b=$(vm 'max(max_over_time(blitz_step_ms_max[5m]))' | awk '{print $NF}' | head -1)
+  if [ -n "$b" ]; then within "$b" 50; check blitz_step $? "партии Блиц-клуба тормозят: шаг столов $(printf '%.0f' "$b") мс (норма < 5)"; fi
+  # игроков у потолка (BLITZ_MAX_PLAYERS): выше 80% — скоро новые получат отказ
+  b=$(vm 'max(blitz_players_online / blitz_players_limit)' | awk '{print $NF}' | head -1)
+  if [ -n "$b" ]; then within "$b" 0.8; check blitz_players $? "Блиц-клуб: игроков $(pct "$b")% от лимита — скоро новых не пустит (BLITZ_MAX_PLAYERS в infra/blitz/site.sh)"; fi
+  # память: у экземпляра MemoryMax=256M (infra/blitz/site.sh) — выше 80% systemd скоро его убьёт
+  b=$(vm 'max(blitz_memory_rss_bytes) / (256 * 1024 * 1024)' | awk '{print $NF}' | head -1)
+  if [ -n "$b" ]; then within "$b" 0.8; check blitz_mem $? "Блиц-клуб: память сервера $(pct "$b")% от лимита 256 МБ"; fi
+  # ошибки JS с телефонов: больше 20 за 10 минут — выкладка что-то сломала (тексты — в Grafana, «Блиц-клуб»)
+  b=$(vm 'sum(increase(blitz_errors_total{source="web"}[10m]))' | awk '{print $NF}' | head -1)
+  if [ -n "$b" ]; then within "$b" 20; check blitz_web_errors $? "Блиц-клуб: ошибки на телефонах — $(printf '%.0f' "$b") за 10 минут (Grafana › Блиц-клуб)"; fi
 fi
+# ───────────── Блиц-клуб (docs/blitz.md › Наблюдение) ─────────────
+BZ=blitz.benobody.app
+http_ok "https://$BZ/"; check blitz_site $? "сайт Блиц-клуба $BZ"
+# сервер — через тот же адрес, что у игроков (Caddy → активный экземпляр blitz@blue|green)
+bh=""
+for _ in 1 2 3 4 5 6; do
+  bh=$(curl -s --connect-timeout 3 -m 8 "https://$BZ/health" || true)
+  echo "$bh" | jq -e '.ok == true' >/dev/null 2>&1 && break
+  bh=""; sleep 1
+done
+[ -n "$bh" ]; check blitz_server $? "сервер Блиц-клуба ($BZ/health)"
+# внутренний вход Блиц-клуба в Европе (:8279) через туннель (:28279): бот и ошибки. Пока он ни разу не ответил
+# (выкладка Блиц-клуба с ним ещё не прошла) — молчим, а дальше «нет ответа» — тоже тревога
+bs=$(curl -s -m 15 http://127.0.0.1:28279/tg/status || true)
+echo "$bs" | jq -e 'type == "object"' >/dev/null 2>&1 && touch "$STATE/blitz_inner_ok"
+if [ -e "$STATE/blitz_inner_ok" ] && ! echo "$bs" | jq -e '.bot == null' >/dev/null 2>&1; then
+  # бот не настроен (нет BLITZ_BOT_TOKEN) — .bot == null, не тревожим
+  echo "$bs" | jq -e '.webhook == true and ((.pending // 0) < 100)' >/dev/null 2>&1
+  check blitz_bot $? "бот Блиц-клуба: вебхук или очередь Telegram (ошибка: $(echo "$bs" | jq -r '.lastError // "нет ответа"' 2>/dev/null | cut -c1-200), в очереди: $(echo "$bs" | jq -r '.pending // "?"' 2>/dev/null))"
+fi
+# новые ошибки сервера и бота Блиц-клуба (apps/blitz-server/src/errors.ts) — сразу в чат, без «5 минут подряд».
+# Группа считается новой, если про неё молчали неделю: отметки «fp время» — в blitz_errors_seen.
+# Ошибки с телефонов (src web) — чужой текст: про них только тревога по частоте выше. Текст сервера и бота
+# тоже может нести чужое (ответ Telegram, ник) — без ссылок, доменов и @упоминаний; место в коде — из стека
+if [ -e "$STATE/blitz_inner_ok" ]; then
+  now=$(date +%s)
+  ej=$(curl -s -m 10 "http://127.0.0.1:28279/internal/errors?since=$(( (now - 600) * 1000 ))" || true)
+  if echo "$ej" | jq -e '.groups | type == "array"' >/dev/null 2>&1; then
+    seen="$STATE/blitz_errors_seen"
+    first=""; [ -e "$seen" ] || first=1
+    touch "$seen"
+    awk -v t=$((now - 7 * 86400)) '$2 > t' "$seen" > "$seen.tmp" && mv -f "$seen.tmp" "$seen"
+    GRAF=$(sed -n 's/^root_url *= *//p' /etc/massovka-grafana/grafana.ini 2>/dev/null | head -1)
+    n=0
+    while IFS= read -r r; do
+      [ -n "$r" ] || continue
+      fp=$(echo "$r" | jq -r .fp | tr -dc 0-9a-f)
+      [ -n "$fp" ] || continue
+      if grep -q "^$fp " "$seen"; then
+        # ещё случается — продлить отметку (неделя тишины считается от последнего случая)
+        sed -i "s/^$fp .*/$fp $now/" "$seen"
+        continue
+      fi
+      echo "$fp $now" >> "$seen"
+      # первый запуск: то, что было до сторожа, не шлём
+      [ -n "$first" ] && continue
+      n=$((n + 1))
+      [ "$n" -gt 5 ] && continue
+      send "$(echo "$r" | jq -r --arg g "$GRAF" '
+        def plain: gsub("(?i)[a-z][a-z0-9+.-]*://\\S*"; "…") | gsub("(?i)\\b(?:[a-z0-9-]+\\.)+[a-z]{2,}\\S*"; "…") | gsub("@[A-Za-z0-9_]+"; "@…");
+        "🐞 Блиц-клуб · " + ({server: "сервер", bot: "бот", crash: "сервер упал и поднялся"}[.src] // .src) + "\n"
+        + (.title | plain | .[0:300]) + "\n"
+        + (if (.where // "") != "" then "📍 " + (.where | gsub("@[A-Za-z0-9_]+"; "@…") | .[0:120]) + "\n" else "" end)
+        + "случаев: \(.n)" + (if (.v // "") != "" then " · версия " + (.v | .[0:7]) else "" end)
+        + (if $g != "" then "\n" + $g + "d/blitz/" else "" end)')"
+    done < <(echo "$ej" | jq -c '.groups[] | select(.src != "web")')
+    if [ "$n" -gt 5 ]; then send "🐞 Блиц-клуб: и ещё новых ошибок — $((n - 5)), журнал в Grafana: ${GRAF}d/blitz/"; fi
+  fi
+fi
+
 # копия восстанавливается (раз в неделю, observe.sh › backup-check): итог не старше 8 суток и «ok»
 if systemctl is-enabled -q massovka-backup-check.timer 2>/dev/null && [ -s /var/lib/postgresql/backup-check.status ]; then
   bc=$(cat /var/lib/postgresql/backup-check.status)

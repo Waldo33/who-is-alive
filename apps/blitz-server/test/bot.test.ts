@@ -237,4 +237,23 @@ describe('бот Блиц-клуба', () => {
     expect(create.get('sticker_type')).toBe('custom_emoji');
     expect(create.get('user_id')).toBe('777');
   });
+
+  it('сбои бота — в трекер ошибок (кроме «заблокировал бота»), счётчики для метрик', async () => {
+    const got: string[] = [];
+    let fail = 'Bad Request: message is too long';
+    const f = (async (url: string) => {
+      const method = String(url).split('/').pop()!;
+      if (method === 'sendMessage') return new Response(JSON.stringify({ ok: false, description: fail }));
+      if (method === 'getWebhookInfo') return new Response(JSON.stringify({ ok: true, result: { url: 'https://blitz.test/tg/hook', pending_update_count: 3 } }));
+      return new Response(JSON.stringify({ ok: true, result: { username: 'BlitzClubBot' } }));
+    }) as unknown as typeof fetch;
+    const bot = new BlitzBot({ token: TOKEN, site: 'https://blitz.test', store: new Store(null), fetch: f, log: () => undefined, onError: (_e, where) => got.push(where) });
+    await bot.onUpdate(msg('/help'));
+    expect(got).toEqual(['бот › ответ не ушёл']);
+    fail = 'Forbidden: bot was blocked by the user';
+    await bot.onUpdate({ ...msg('/play'), message: { ...msg('/play').message, chat: { id: 43, type: 'private' } } });
+    expect(got).toHaveLength(1);
+    expect(bot.stats).toMatchObject({ updates: 2, api_errors: 2 });
+    expect(await bot.status()).toMatchObject({ webhook: true, pending: 3 });
+  });
 });

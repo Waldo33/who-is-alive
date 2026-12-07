@@ -1,4 +1,5 @@
 import { App } from './app';
+import { watchErrors } from './errors';
 import { AVATAR, COVER_H, COVER_W, SPLASH, drawAvatar, drawCover, drawSplash, toSvg } from './botart';
 import { canvas } from './gfx';
 import { DICTS } from './locale';
@@ -15,6 +16,7 @@ import { bootTelegram, initData, tgLang } from './tg';
  * локально (localhost) — `?dev&name=Аня` входит без Telegram (сервер пускает так только без ключа бота).
  */
 async function main(): Promise<void> {
+  watchErrors();
   const root = document.getElementById('app')!;
   await Promise.race([document.fonts.load("8px 'Press Start 2P'", 'АБВЁ abc 123'), new Promise((r) => setTimeout(r, 1500))]);
   initFont();
