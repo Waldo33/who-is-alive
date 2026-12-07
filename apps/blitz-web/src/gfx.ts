@@ -7,7 +7,7 @@ import { PAL } from '@kto/assets';
  */
 export const W = 360;
 export const MIN_H = 520;
-export const MAX_H = 760;
+export const MAX_H = 900;
 
 export type Color = string;
 
@@ -41,7 +41,8 @@ export class Gfx {
     while (z > 1 && (availH * dpr) / z < MIN_H) z--;
     // CSS-пикселей на логический пиксель
     let s = z / dpr;
-    if (W * s < innerWidth * 0.75) s = Math.min(innerWidth / W, availH / MIN_H);
+    // на плотных экранах (2× и выше) дробный масштаб незаметен — растягиваем на всю ширину, как и узкие телефоны
+    if (dpr >= 2 || W * s < innerWidth * 0.75) s = Math.min(innerWidth / W, availH / MIN_H);
     this.zoom = z;
     this.h = Math.max(MIN_H, Math.min(MAX_H, Math.floor(availH / s)));
     this.c.width = W;

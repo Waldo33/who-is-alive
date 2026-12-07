@@ -1,8 +1,8 @@
 import { App } from './app';
-import { AVATAR, COVER_H, COVER_W, drawAvatar, drawCover } from './botart';
+import { AVATAR, COVER_H, COVER_W, SPLASH, drawAvatar, drawCover, drawSplash, toSvg } from './botart';
 import { canvas } from './gfx';
 import { DICTS } from './locale';
-import { BADGE, BADGE_IDS, STICKER, drawBadge, drawSticker } from './stickers';
+import { BADGE, BADGE_IDS, drawBadge, stickerImage } from './stickers';
 import { STICKERS } from '@kto/blitz-core';
 import { initFont } from './font';
 import { Gfx } from './gfx';
@@ -83,9 +83,7 @@ function renderArt(): void {
   const out: Record<string, string> = {};
   for (const lang of ['ru', 'en'] as const)
     for (const s of STICKERS) {
-      const { c, g } = canvas(STICKER, STICKER);
-      drawSticker(g, s.id, DICTS[lang]);
-      out[`${lang}/${s.id}`] = up(c, 4);
+      out[`${lang}/${s.id}`] = stickerImage(s.id, DICTS[lang]).toDataURL('image/png');
     }
   for (const id of BADGE_IDS) {
     const { c, g } = canvas(BADGE, BADGE);
@@ -100,6 +98,10 @@ function renderArt(): void {
     drawCover(cv.g, DICTS[lang].big.title, lang === 'ru' ? 'Шахматные задачи наперегонки' : 'Chess puzzles at speed');
     out[`bot/cover-${lang}`] = up(cv.c, 2);
   }
+  const sp = canvas(SPLASH, SPLASH);
+  drawSplash(sp.g);
+  out['bot/splash'] = up(sp.c, 8);
+  out['bot/splash-svg'] = 'data:image/svg+xml;base64,' + btoa(toSvg(sp.g, SPLASH, SPLASH));
   (window as unknown as { __art: Record<string, string> }).__art = out;
 }
 

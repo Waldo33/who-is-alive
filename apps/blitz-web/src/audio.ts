@@ -206,6 +206,20 @@ export class Audio {
     this.duck.gain.setTargetAtTime(1, t + sec, 0.2);
   }
 
+  /** Щелчок счётчика: шаг step — тон выше (набегающий рейтинг, прогресс). */
+  blip(step: number, vol = 0.05): void {
+    if (!this.enabled || !this.ctx || !this.out || this.ctx.state !== 'running') return;
+    const t = this.ctx.currentTime + 0.005;
+    this.tone(NOTE(72 + Math.min(24, step)), t, 0.05, 'square', vol, this.out);
+  }
+
+  /** Галочка задания: звон с октавой. */
+  ding(k = 0): void {
+    if (!this.enabled || !this.ctx || !this.out || this.ctx.state !== 'running') return;
+    const t = this.ctx.currentTime + 0.005;
+    [84 + k * 2, 91 + k * 2, 96 + k * 2].forEach((n, i) => this.tone(NOTE(n), t + i * 0.05, 0.2, 'sine', 0.08, this.out!));
+  }
+
   play(s: Sfx): void {
     if (!this.enabled || !this.ctx || !this.out || this.ctx.state !== 'running') return;
     const t = this.ctx.currentTime + 0.005;
@@ -236,16 +250,23 @@ export class Audio {
         for (let k = 0; k < 4; k++) this.tone(1800 + k * 300, t + k * 0.04, 0.12, 'sine', 0.05, o);
         break;
       case 'roundWin':
-        this.duckFor(0.7);
-        [72, 76, 79, 84].forEach((n, k) => this.tone(NOTE(n), t + k * 0.07, 0.25, 'square', 0.07, o));
+        // решено: удар баса, взлёт арпеджио, звон-россыпь сверху — коротко и сладко
+        this.duckFor(0.9);
+        this.tone(NOTE(48), t, 0.18, 'triangle', 0.3, o, 0.5);
+        [72, 76, 79, 84, 88].forEach((n, k) => this.tone(NOTE(n), t + k * 0.055, 0.22, 'square', 0.065, o));
+        [96, 100, 103, 108].forEach((n, k) => this.tone(NOTE(n), t + 0.3 + k * 0.045, 0.18, 'sine', 0.05, o));
         break;
       case 'roundLose':
         [67, 63].forEach((n, k) => this.tone(NOTE(n), t + k * 0.12, 0.2, 'triangle', 0.12, o));
         break;
       case 'bolt':
-        this.duckFor(0.5);
+        // «Молния»: разряд + победное арпеджио на кварту выше
+        this.duckFor(1);
         this.hiss(t, 0.25, 0.3, 4000, o);
         this.tone(2400, t, 0.2, 'sawtooth', 0.05, o, 0.2);
+        this.tone(NOTE(53), t + 0.05, 0.2, 'triangle', 0.3, o, 0.5);
+        [77, 81, 84, 89, 93].forEach((n, k) => this.tone(NOTE(n), t + 0.08 + k * 0.05, 0.22, 'square', 0.065, o));
+        [101, 105, 108, 113].forEach((n, k) => this.tone(NOTE(n), t + 0.36 + k * 0.04, 0.16, 'sine', 0.05, o));
         break;
       case 'tick':
         this.tone(1200, t, 0.03, 'square', 0.05, o);

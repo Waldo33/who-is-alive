@@ -47,3 +47,33 @@ export function drawCover(g: CanvasRenderingContext2D, title: string, sub: strin
   row.forEach(([t, s], i) => g.drawImage(pieceSprite(t, s, 2), 12 + i * 43, 82 + (t === 'k' ? -4 : 0)));
   drawMask(g, BOLT, 282, 62, BOLT_PAL, 3);
 }
+
+/** Значок заставки Mini App (Telegram: Configure Splash Screen) — король с молнией на прозрачном фоне. */
+export const SPLASH = 36;
+
+export function drawSplash(g: CanvasRenderingContext2D): void {
+  g.imageSmoothingEnabled = false;
+  g.drawImage(pieceSprite('k', 'w', 1), 3, 4);
+  drawMask(g, BOLT, 28, 1, BOLT_PAL, 1);
+}
+
+/** Пиксели холста → SVG из прямоугольников (полосы одного цвета по строкам), чёткие края при любом размере. */
+export function toSvg(g: CanvasRenderingContext2D, w: number, h: number): string {
+  const d = g.getImageData(0, 0, w, h).data;
+  const hex = (i: number) => '#' + [d[i], d[i + 1], d[i + 2]].map((v) => v.toString(16).padStart(2, '0')).join('');
+  const rects: string[] = [];
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; ) {
+      const i = (y * w + x) * 4;
+      if (d[i + 3] < 128) {
+        x++;
+        continue;
+      }
+      const col = hex(i);
+      let e = x + 1;
+      while (e < w && d[(y * w + e) * 4 + 3] >= 128 && hex((y * w + e) * 4) === col) e++;
+      rects.push(`<rect x="${x}" y="${y}" width="${e - x}" height="1" fill="${col}"/>`);
+      x = e;
+    }
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="512" height="512" shape-rendering="crispEdges">${rects.join('')}</svg>`;
+}

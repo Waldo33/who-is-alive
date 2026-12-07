@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BoardView } from '../src/board';
-import { PH, PIECE_ART, PW } from '../src/pieces';
+import { BH, BIG_ART, BW, PH, PIECE_ART, PW } from '../src/pieces';
+import { SQ } from '../src/art';
 
 const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
@@ -8,10 +9,10 @@ describe('доска', () => {
   it('клетка ↔ пиксели, своей стороной вниз', () => {
     const b = new BoardView();
     b.setPosition(START, 'w');
-    expect(b.sqXY('a1')).toEqual({ x: b.x, y: b.y + 7 * 40 });
-    expect(b.sqAt(b.x + 5, b.y + 7 * 40 + 5)).toBe('a1');
+    expect(b.sqXY('a1')).toEqual({ x: b.x, y: b.y + 7 * SQ });
+    expect(b.sqAt(b.x + 5, b.y + 7 * SQ + 5)).toBe('a1');
     b.setPosition(START, 'b');
-    expect(b.sqXY('a1')).toEqual({ x: b.x + 7 * 40, y: b.y });
+    expect(b.sqXY('a1')).toEqual({ x: b.x + 7 * SQ, y: b.y });
     for (const sq of ['a1', 'h8', 'e4', 'c6']) {
       const p = b.sqXY(sq);
       expect(b.sqAt(p.x + 20, p.y + 20)).toBe(sq);
@@ -73,6 +74,23 @@ describe('доска', () => {
       for (const r of rows) {
         expect(r).toHaveLength(PW);
         expect(r).toMatch(/^[.o+#-]+$/);
+      }
+    }
+  });
+
+  it('крупные фигуры: влезают в клетку с контуром, симметричные — зеркальны, только известные знаки', () => {
+    expect(BW).toBeLessThanOrEqual(SQ);
+    expect(BH).toBeLessThanOrEqual(SQ);
+    for (const [t, rows] of Object.entries(BIG_ART)) {
+      // строка контура сверху и снизу
+      expect(rows.length).toBeLessThanOrEqual(BH - 2);
+      for (const r of rows) {
+        expect(r).toHaveLength(BW);
+        expect(r).toMatch(/^[.#=xe]+$/);
+        // по краям — место для контура
+        expect(r[0]).toBe('.');
+        expect(r[BW - 1]).toBe('.');
+        if (t !== 'n' && t !== 'b') expect(r).toBe([...r].reverse().join(''));
       }
     }
   });
