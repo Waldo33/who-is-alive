@@ -23,7 +23,7 @@ export type Trim = 'brass' | 'chips' | 'shells' | 'neon' | 'garland' | 'twigs' |
 /** Что летает над фоном экрана. */
 export type Air = 'none' | 'snow' | 'stars' | 'fireflies' | 'bubbles';
 /** Что живёт над доской в партии (редко и мелко — читать позицию не мешает). */
-export type Play = 'none' | 'coins' | 'glints' | 'scan' | 'snow' | 'fireflies' | 'motes' | 'steam';
+export type Play = 'none' | 'coins' | 'glints' | 'snow' | 'fireflies' | 'motes' | 'steam';
 
 /** Приправа музыки: свой «инструмент» темы поверх аккордов. */
 export type Spice = 'brush' | 'chips' | 'surf' | 'gate' | 'bells' | 'crickets' | 'wind' | 'sonar' | 'sizzle';
@@ -260,7 +260,7 @@ export const BOARD_THEMES: readonly BoardTheme[] = [
     bg: PAL.ink,
     bgCell: PAL.plum,
     air: 'stars',
-    play: 'scan',
+    play: 'none',
     shine: true,
     dust: PAL.magenta,
     music: {

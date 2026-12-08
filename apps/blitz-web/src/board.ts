@@ -447,15 +447,6 @@ export class BoardView {
         }
         break;
       }
-      case 'scan': {
-        // неоновая развёртка: тонкая полоса медленно идёт сверху вниз, как на экране старого монитора
-        const y = Math.floor(now / 22) % (N + 120);
-        if (y < N) {
-          for (let x = 0; x < N; x += 2) gx.box(X + x, Y + y, 1, 1, (x >> 1) % 3 ? PAL.orchid : PAL.magenta);
-          for (let x = 1; x < N; x += 4) gx.box(X + x, Y + y - 2, 1, 1, PAL.grape);
-        }
-        break;
-      }
       case 'motes':
         // лунная пыль: медленно всплывает и дрейфует
         for (let i = 0; i < 14; i++) {
