@@ -149,12 +149,45 @@ if [ -x /usr/local/bin/victoria-metrics ]; then
   # игроков у потолка (BLITZ_MAX_PLAYERS): выше 80% — скоро новые получат отказ
   b=$(vm 'max(blitz_players_online / blitz_players_limit)' | awk '{print $NF}' | head -1)
   if [ -n "$b" ]; then within "$b" 0.8; check blitz_players $? "Блиц-клуб: игроков $(pct "$b")% от лимита — скоро новых не пустит (BLITZ_MAX_PLAYERS в infra/blitz/site.sh)"; fi
-  # память: у экземпляра MemoryMax=256M (infra/blitz/site.sh) — выше 80% systemd скоро его убьёт
-  b=$(vm 'max(blitz_memory_rss_bytes) / (256 * 1024 * 1024)' | awk '{print $NF}' | head -1)
-  if [ -n "$b" ]; then within "$b" 0.8; check blitz_mem $? "Блиц-клуб: память сервера $(pct "$b")% от лимита 256 МБ"; fi
+  # память: у экземпляра MemoryMax (infra/blitz/site.sh, сейчас 512M; сервер отдаёт его метрикой
+  # blitz_memory_limit_bytes, у старой версии её нет — тогда 512) — выше 80% systemd скоро его убьёт
+  b=$(vm 'max(blitz_memory_rss_bytes) / (max(blitz_memory_limit_bytes > 0) or vector(536870912))' | awk '{print $NF}' | head -1)
+  if [ -n "$b" ]; then within "$b" 0.8; check blitz_mem $? "Блиц-клуб: память сервера $(pct "$b")% от лимита (MemoryMax в infra/blitz/site.sh)"; fi
   # ошибки JS с телефонов: больше 20 за 10 минут — выкладка что-то сломала (тексты — в Grafana, «Блиц-клуб»)
   b=$(vm 'sum(increase(blitz_errors_total{source="web"}[10m]))' | awk '{print $NF}' | head -1)
   if [ -n "$b" ]; then within "$b" 20; check blitz_web_errors $? "Блиц-клуб: ошибки на телефонах — $(printf '%.0f' "$b") за 10 минут (Grafana › Блиц-клуб)"; fi
+  # отказы на входе (потолок игроков или адрес): больше 20 за 10 минут — люди пришли и не попали в игру
+  b=$(vm 'sum(increase(blitz_ws_rejected_total[10m]))' | awk '{print $NF}' | head -1)
+  if [ -n "$b" ]; then within "$b" 20; check blitz_rejected $? "Блиц-клуб не пускает игроков: отказов $(printf '%.0f' "$b") за 10 минут (потолок BLITZ_MAX_PLAYERS в infra/blitz/site.sh)"; fi
+  # учёт игроков — один JSON в памяти (apps/blitz-server/src/store.ts): замер 07.12 — 20 тыс. игроков ≈ 7,5 МБ
+  # файла и +65 МБ памяти, запись 85 мс; к ~100 тыс. упрётся в MemoryMax 512M. Выше 20 тыс. — пора в Postgres
+  b=$(vm 'max(blitz_players_registered)' | awk '{print $NF}' | head -1)
+  if [ -n "$b" ]; then within "$b" 20000; check blitz_store $? "Блиц-клуб: в учёте $(printf '%.0f' "$b") игроков — пора переносить учёт из JSON в Postgres (docs/blitz.md › Взлёт)"; fi
+
+  # «Блиц-клуб растёт» — не сбой, а сигнал плана на взлёт (docs/blitz.md › Взлёт): новых игроков за сутки
+  # перешло порог 100, 300, 1000 или 3000 — одно сообщение на каждый новый порог. Отметка «порог время» —
+  # в blitz_growth; сутки ниже прошлого порога — она опускается, и новый рост снова пришлёт сообщение
+  b=$(vm 'max(blitz_players_new_24h)' | awk '{print $NF}' | head -1)
+  if [ -n "$b" ]; then
+    b=${b%.*}
+    lvl=0
+    for p in 100 300 1000 3000; do [ "$b" -ge $p ] && lvl=$p; done
+    { read -r was at < "$STATE/blitz_growth"; } 2>/dev/null || { was=0; at=0; }
+    now=$(date +%s)
+    if [ "$lvl" -gt "${was:-0}" ]; then
+      on=$(vm 'max(blitz_players_online)' | awk '{print $NF}' | head -1)
+      lim=$(vm 'max(blitz_players_limit)' | awk '{print $NF}' | head -1)
+      reg=$(vm 'max(blitz_players_registered)' | awk '{print $NF}' | head -1)
+      gr=$(sed -n 's/^root_url *= *//p' /etc/massovka-grafana/grafana.ini 2>/dev/null | head -1)
+      send "🚀 Блиц-клуб растёт: новых игроков за сутки — $b (порог $lvl)
+онлайн сейчас: ${on%.*} из ${lim%.*}, всего в учёте: ${reg%.*}
+план на взлёт: https://github.com/Waldo33/who-is-alive/blob/main/docs/blitz.md#взлёт${gr:+
+панель: ${gr}d/blitz/}"
+      echo "$lvl $now" > "$STATE/blitz_growth"
+    elif [ "$lvl" -lt "${was:-0}" ] && [ $((now - ${at:-0})) -gt 86400 ]; then
+      echo "$lvl $now" > "$STATE/blitz_growth"
+    fi
+  fi
 fi
 # ───────────── Блиц-клуб (docs/blitz.md › Наблюдение) ─────────────
 BZ=blitz.benobody.app
