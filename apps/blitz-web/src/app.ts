@@ -954,52 +954,36 @@ export class App {
     }
     const bw = W - 40;
     const tall = h >= 620 ? 8 : 0;
-    this.ui.button(gx, 'play', 20, y, bw, 48 + tall, this.t.big.play, () => this.send({ t: 'play' }), 'main');
+    // три кнопки с подписями — посередине свободного места над нижним рядом
+    const block = 52 + 44 * 2 + tall * 3 + 3 * 18 + 2 * 14;
+    y = Math.max(y + 4, Math.round(y + (h - 48 - y - block) / 2));
+    const hint = (s: string, at: number) => text(g, s, W / 2, at, { color: PAL.mist, align: 'center' });
+    // меню — три дела: вызов (главная кнопка), игра с друзьями, задачник дня; партий с ботами из меню нет
+    this.ui.button(gx, 'challenge', 20, y, bw, 52 + tall, this.t.big.challenge, () => this.send({ t: 'challenge' }), 'main');
     // блик по главной кнопке раз в 3 секунды
     const sh = (now % 3000) / 600;
-    if (sh < 1 && this.ui.pressed !== 'play') {
+    if (sh < 1 && this.ui.pressed !== 'challenge') {
       const sx = 20 + Math.round(sh * (bw + 40)) - 20;
       for (let i = 0; i < 6; i++) {
         const bx = sx + i * 2 - (i >> 1);
-        if (bx > 22 && bx < 20 + bw - 4) gx.box(bx, y + 4, 2, 40 + tall - 6, i % 3 === 0 ? PAL.white : PAL.yellow);
+        if (bx > 22 && bx < 20 + bw - 4) gx.box(bx, y + 4, 2, 44 + tall - 6, i % 3 === 0 ? PAL.white : PAL.yellow);
       }
     }
-    y += 56 + tall;
-    this.ui.button(gx, 'friends', 20, y, bw, 36 + tall, this.t.big.friends, () => this.send({ t: 'create' }));
-    y += 42 + tall;
+    hint(this.t.menuHint.challenge, y + 56 + tall);
+    y += 52 + tall + 18 + 14;
+    this.ui.button(gx, 'friends', 20, y, bw, 44 + tall, this.t.big.friends, () => this.send({ t: 'create' }), 'second');
+    hint(this.t.menuHint.friends, y + 48 + tall);
+    y += 44 + tall + 18 + 14;
     const daily = me?.daily;
     // пройден — кнопка открывает таблицу дня (место среди всех и среди друзей)
-    this.ui.button(gx, 'daily', 20, y, bw, 36 + tall, daily ? this.t.big.table : this.t.big.daily, () => (daily ? this.openBoard() : this.send({ t: 'daily' })), daily ? 'ghost' : 'second');
+    this.ui.button(gx, 'daily', 20, y, bw, 44 + tall, daily ? this.t.big.table : this.t.big.daily, () => (daily ? this.openBoard() : this.send({ t: 'daily' })), daily ? 'ghost' : 'second');
     if (daily)
-      text(g, this.t.dailyDone(daily.place, daily.of), W / 2, y + 38 + tall, {
+      text(g, this.t.dailyDone(daily.place, daily.of), W / 2, y + 48 + tall, {
         color: PAL.green,
         align: 'center',
       });
-    y += 42 + tall + (daily ? 10 : 0);
-    this.ui.button(gx, 'challenge', 20, y, bw, 36 + tall, this.t.big.challenge, () => this.send({ t: 'challenge' }));
-    y += 46 + tall;
-    // план на день
-    if (me) {
-      const ph = 16 + me.plan.length * 22;
-      gx.panel(12, y, W - 24, ph, PAL.night, me.planDone ? PAL.green : PAL.dusk);
-      text(g, me.planDone ? this.t.planDone : this.t.planTitle, 22, y + 6, { color: me.planDone ? PAL.green : PAL.amber });
-      if (!me.planDone) text(g, this.t.taskTap, W - 22, y + 6, { color: PAL.slate, align: 'right' });
-      me.plan.forEach((p, i) => {
-        const ty = y + 20 + i * 22;
-        const done = p.n >= p.goal;
-        // вся строка — кнопка: карточка «как выполнить» с кнопкой, ведущей прямо к делу
-        this.ui.add({ id: `task${i}`, x: 12, y: ty - 3, w: W - 24, h: 20, on: () => (this.taskCard = p.id) });
-        text(g, done ? '+' : '-', 22, ty + 2, { color: done ? PAL.green : PAL.slate });
-        text(g, this.t.task[p.id] ?? p.id, 34, ty + 2, { color: done ? PAL.green : PAL.white });
-        if (!done && p.goal <= 1) text(g, '>', W - 22, ty + 2, { color: PAL.amber, align: 'right' });
-        if (p.goal > 1) {
-          gx.box(34, ty + 13, 200, 3, PAL.ink);
-          gx.box(34, ty + 13, Math.round((200 * Math.min(p.n, p.goal)) / p.goal), 3, done ? PAL.green : PAL.amber);
-          text(g, `${Math.min(p.n, p.goal)}/${p.goal}`, W - 22, ty + 2, { color: PAL.slate, align: 'right' });
-        }
-      });
-      y += ph + 10;
-    }
+    else hint(this.t.menuHint.daily, y + 48 + tall);
+    y += 44 + tall + 18;
     // нижний ряд
     const by = Math.max(y, h - 40);
     const third = Math.floor((W - 40) / 3);
