@@ -116,7 +116,8 @@ export type ServerMsg =
   /** code — свой новый вызов; vs и vsCode — ответ на чужой (код — чтобы поделиться ответом). */
   | { t: 'runDone'; kind: 'daily' | 'challenge'; ms: number; wrongs: number; place: number; of: number; code?: string; vs?: { nick: string; ms: number }; vsCode?: string; pmGain?: number }
   /** Таблица Задачника дня: весь клуб (лучшие и ты) и друзья (соперники по партиям и вызовам). */
-  | { t: 'board'; of: number; top: BoardRow[]; friends: BoardRow[] }
+  /** todo — друзья, ещё не прошедшие задачник сегодня (имена, у старого сервера нет). */
+  | { t: 'board'; of: number; top: BoardRow[]; friends: BoardRow[]; todo?: string[] }
   | { t: 'move'; url?: string }
   | { t: 'pong'; n: number }
   | { t: 'error'; error: string }

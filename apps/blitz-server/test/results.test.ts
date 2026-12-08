@@ -75,6 +75,9 @@ describe('таблица Задачника дня', () => {
       { place: 1, nick: 'Игрок2', ms: 12_000 },
       { place: 2, nick: 'Аня', ms: 23_000, me: true },
     ]);
+    // друг, который сегодня ещё не решал, — в списке «ждём» по имени, без id
+    expect(b.todo).toEqual(['Нет']);
+    expect(JSON.stringify(b)).not.toContain('p20');
     expect(JSON.stringify(b)).not.toContain('p13');
     // в десятке — своя строка не дублируется
     expect(dailyBoard(newPlayer('p1', 'Вера', 'ru', T0), store, T0).top).toHaveLength(BOARD_TOP);
