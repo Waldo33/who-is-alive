@@ -91,15 +91,20 @@ export function tr(v, lang) {
 }
 
 /**
- * Вписать источник w×h в коробку bw×bh. Пиксельный арт — только целое увеличение (правило «Пиксели»),
- * если хоть ×1 влезает; иначе (и для fit: 'smooth') — плавно, с сохранением пропорций.
+ * Вписать источник w×h в коробку bw×bh.
+ * pixel — только целое увеличение (правило «Пиксели»), если хоть ×1 влезает; иначе — плавно.
+ * fill — на всю коробку: сначала целое увеличение «с запасом» без сглаживания, потом аккуратно ужать
+ *        (pre — во сколько раз увеличить сначала): пиксели остаются чёткими, а места не теряем (×2.4 вместо ×2).
+ * smooth — плавно, с сохранением пропорций.
  */
 export function fit(w, h, bw, bh, mode = 'pixel') {
-  if (mode === 'pixel') {
-    const k = Math.floor(Math.min(bw / w, bh / h));
-    if (k >= 1) return { w: w * k, h: h * k, k, flags: 'neighbor' };
-  }
-  const k = Math.min(bw / w, bh / h);
   const even = (x) => Math.max(2, Math.round(x / 2) * 2);
+  const k = Math.min(bw / w, bh / h);
+  if (mode === 'pixel') {
+    const n = Math.floor(k);
+    if (n >= 1) return { w: w * n, h: h * n, k: n, flags: 'neighbor' };
+  }
+  if (mode === 'fill' && !Number.isInteger(k)) return { w: even(w * k), h: even(h * k), k, flags: 'lanczos', pre: Math.ceil(k) };
+  if (mode === 'fill') return { w: w * k, h: h * k, k, flags: 'neighbor' };
   return { w: even(w * k), h: even(h * k), k, flags: 'lanczos' };
 }
