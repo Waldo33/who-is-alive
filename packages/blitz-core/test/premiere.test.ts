@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { PmState } from '../src/premiere';
 import { PM_ENTRY, PM_FRIEND, PM_FRIEND_ACTS, PM_FRIEND_MAX, newPm, pmApply, pmDay, pmFriend, pmFriendReady, pmPhase, pmView } from '../src/premiere';
 
 /** Полдень по Москве в этот день декабря. */
@@ -50,7 +51,7 @@ describe('«Новогодний розыгрыш» Блиц-клуба', () => 
   });
 
   it('друг: засчитывается после 3 дел в сезоне, один раз, не больше 10 друзей', () => {
-    let f = { ...newPm(), refBy: '42' };
+    let f: PmState = { ...newPm(), refBy: '42' };
     for (let i = 0; i < PM_FRIEND_ACTS - 1; i++) f = pmApply(f, { act: true }, dec(10) + i).s;
     expect(pmFriendReady(f)).toBe(false);
     f = pmApply(f, { act: true }, dec(11)).s;
