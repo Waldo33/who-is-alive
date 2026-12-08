@@ -74,8 +74,8 @@ describe('задания дня', () => {
   });
   it('матч и Задачник закрывают план; награда — один раз', () => {
     // день, где оба задания решаются одним матчем
-    const d = [...Array(400).keys()].find((x) => planFor(x).slice(1).every((id) => ['fast5', 'streak3', 'clean', 'wins10'].includes(id)))!;
-    const m = sum({ won: true, wins: 10, fastest: 2000, bestStreak: 4 });
+    const d = [...Array(400).keys()].find((x) => planFor(x).slice(1).every((id) => ['fast5', 'friend', 'friendWin'].includes(id)))!;
+    const m = sum({ won: true, wins: 10, fastest: 2000, bestStreak: 4, humans: 2 });
     const a = planMatch(undefined, d, m);
     expect(a.finished.length).toBe(2);
     expect(a.complete).toBe(false);

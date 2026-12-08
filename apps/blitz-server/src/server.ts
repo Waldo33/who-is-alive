@@ -20,7 +20,7 @@ import { applyEvent, applyMatch, dailyBoard, profileOf } from './results';
 import { Room, Rooms } from './room';
 import type { Conn } from './room';
 import { Run, challengeSet } from './runs';
-import type { Store } from './store';
+import type { PlayerRec, Store } from './store';
 
 /**
  * Игровой сервер «Блиц-клуба» — отдельная служба (как Хрюна), с Массовкой не делит ничего, кроме машины.
@@ -566,6 +566,17 @@ export function makeServer(o: ServerOpts): BlitzServer {
     if (rec) c.send({ t: 'me', p: profileOf(rec, store, now()), bot: o.bot?.username || undefined, emoji: o.bot?.emoji, pack: rec.pack?.length && o.bot ? o.bot.packName(uid) : undefined });
   };
 
+  /** Задания дня по забегу: без ошибок (Задачник), быстрее 60 с (вызов), задача быстрее 5 с. true — выданы стикеры. */
+  const runEvents = (rec: PlayerRec, run: Run, t: number): boolean => {
+    const ids: string[] = [];
+    if (run.kind === 'daily' && run.wrongs === 0) ids.push('dailyClean');
+    if (run.kind === 'challenge' && run.total <= 60_000) ids.push('challenge60');
+    if (run.times.some((x) => x > 0 && x <= 5000)) ids.push('fast5');
+    let got = false;
+    for (const id of ids) got = applyEvent(rec, id, t).stickers.length > 0 || got;
+    return got;
+  };
+
   /** Забег кончился: записать и ответить. */
   const runDone = (c: Conn, uid: string, run: Run) => {
     runs.delete(uid);
@@ -578,7 +589,7 @@ export function makeServer(o: ServerOpts): BlitzServer {
       rec.daily = { day, ms: run.total, wrongs: run.wrongs };
       store.addDaily(day, uid, { ms: run.total, wrongs: run.wrongs, nick: rec.nick });
       const ev = applyEvent(rec, 'daily', t);
-      if (ev.stickers.length) o.bot?.stickers(uid);
+      if (runEvents(rec, run, t) || ev.stickers.length) o.bot?.stickers(uid);
       const rows = store.dailyRows(day);
       c.send({ t: 'runDone', kind: 'daily', ms: run.total, wrongs: run.wrongs, place: rows.findIndex((r) => r.id === uid) + 1, of: rows.length });
       c.send({ t: 'board', ...dailyBoard(rec, store, t) });
@@ -588,7 +599,7 @@ export function makeServer(o: ServerOpts): BlitzServer {
       for (let k = 0; k < 6; k++) code += CH_ABC[randomInt(CH_ABC.length)];
       store.addChallenge({ code, owner: uid, nick: rec.nick, ids: run.puzzles.map((p) => p.id), times: run.times, ms: run.total, wrongs: run.wrongs, at: t, tries: {} });
       const ev = applyEvent(rec, 'challenge', t);
-      if (ev.stickers.length) o.bot?.stickers(uid);
+      if (runEvents(rec, run, t) || ev.stickers.length) o.bot?.stickers(uid);
       c.send({ t: 'runDone', kind: 'challenge', ms: run.total, wrongs: run.wrongs, place: 1, of: 1, code });
     } else {
       const ch = store.challenge(run.code, t);
@@ -606,7 +617,8 @@ export function makeServer(o: ServerOpts): BlitzServer {
         mark(rec, { id: ch.owner, nick: ch.nick }, iWon, !iWon);
         if (owner) mark(owner, { id: uid, nick: rec.nick }, !iWon, iWon);
         const ev = applyEvent(rec, 'challenge', t);
-        if (ev.stickers.length) o.bot?.stickers(uid);
+        const won = iWon && applyEvent(rec, 'challengeWin', t).stickers.length > 0;
+        if (runEvents(rec, run, t) || won || ev.stickers.length) o.bot?.stickers(uid);
         store.save();
         o.bot?.challengeDone(ch.owner, rec.nick, run.total, ch.ms);
         const all = [ch.ms, ...Object.values(ch.tries)].sort((a, b) => a - b);

@@ -60,7 +60,7 @@ export function applyMatch(rec: PlayerRec, m: MatchSummary, now: number, rivals:
 }
 
 /** Событие вне матча (Задачник, принятый вызов): серия и задания дня; новые стикеры. */
-export function applyEvent(rec: PlayerRec, id: 'daily' | 'challenge', now: number): { pr: PlanResult; stickers: string[] } {
+export function applyEvent(rec: PlayerRec, id: string, now: number): { pr: PlanResult; stickers: string[] } {
   const day = dayOf(now);
   const sr = id === 'daily' ? markDay(rec.streak, day) : null;
   if (sr) rec.streak = sr.s;
