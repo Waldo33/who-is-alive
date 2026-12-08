@@ -6,6 +6,7 @@ import { boardTheme } from './boards';
 import type { BoardTheme } from './boards';
 import type { Side } from './art';
 import { text } from './font';
+import { canvas } from './gfx';
 import type { Gfx } from './gfx';
 import { fx } from './fx';
 import { BH, BIG_ART, BW } from './pieces';
@@ -70,6 +71,8 @@ export class BoardView {
   targets: string[] = [];
   hint: string | null = null;
   fog = false;
+  /** Без «воздуха» темы и волны блеска (повтор партии — src/replay.ts: двигаются только фигуры). */
+  calm = false;
   mode: BoardMode = 'off';
   frozenUntil = 0;
   /** Клетка, которая трясётся (ошибка), и когда. */
@@ -82,6 +85,8 @@ export class BoardView {
   private fogAt = 0;
   private fogBuf: { c: HTMLCanvasElement; g: CanvasRenderingContext2D; img: ImageData } | null = null;
   private anims: Anim[] = [];
+  /** Отложенные эффекты по времени доски (а не по таймеру — ролик дня рисует кадры в своём времени). */
+  private later: { at: number; fn: (t: number) => void }[] = [];
   private drag: { sq: string; x: number; y: number; moved: boolean } | null = null;
   onMove: (uci: string) => void = () => undefined;
   onFind: (sq: string) => void = () => undefined;
@@ -99,6 +104,7 @@ export class BoardView {
     this.targets = [];
     this.hint = null;
     this.anims = [];
+    this.later = [];
     this.last = null;
     this.mated = null;
   }
@@ -167,7 +173,7 @@ export class BoardView {
       // взятая фигура разлетается осколками — в момент, когда на неё опускается берущая
       const at = this.sqXY(to);
       const spr = bigPiece(victim.type as PieceType, victim.color as Side);
-      setTimeout(() => fx.shatter(spr, at.x + Math.floor((SQ - BW) / 2), at.y + SQ - BH - 1, performance.now()), Math.max(0, dur - 40));
+      this.later.push({ at: now + Math.max(0, dur - 40), fn: (t) => fx.shatter(spr, at.x + Math.floor((SQ - BW) / 2), at.y + SQ - BH - 1, t) });
     }
     this.last = { from, to };
     this.sel = null;
@@ -243,6 +249,11 @@ export class BoardView {
 
   draw(gx: Gfx, now: number): void {
     const g = gx.g;
+    if (this.later.length) {
+      const due = this.later.filter((l) => now >= l.at);
+      this.later = this.later.filter((l) => now < l.at);
+      for (const l of due) l.fn(l.at);
+    }
     const th = boardTheme();
     this.drawFrame(gx, th, now);
     g.drawImage(boardSprite(th), this.x, this.y);
@@ -282,7 +293,7 @@ export class BoardView {
         this.shadow(gx, x + dx, y, drop < -8);
         // выбранная фигура приподнята и покачивается
         const lift = this.sel === cell.square ? 3 + Math.round(Math.sin(now / 120)) : 0;
-        const shine = th.shine && drop === 0 ? this.shineAt(x, y, now) : 0;
+        const shine = th.shine && !this.calm && drop === 0 ? this.shineAt(x, y, now) : 0;
         g.drawImage(shine ? bigPiece(cell.type as PieceType, cell.color as Side, 1, th, true) : spr, px, py - lift + drop);
         // на гребне волны — искра у макушки фигуры
         if (shine === 2) shineSpark.push([px + 10, py + BH - BIG_ART[cell.type as PieceType].length + 2]);
@@ -292,7 +303,7 @@ export class BoardView {
       gx.box(sx - 2, sy, 5, 1, PAL.white);
       gx.box(sx, sy, 1, 1, PAL.yellow);
     }
-    if (!this.fog) this.drawPlay(gx, th, now);
+    if (!this.fog && !this.calm) this.drawPlay(gx, th, now);
     // точки возможных ходов
     for (const sq of this.targets) {
       const { x, y } = this.sqXY(sq);
@@ -601,10 +612,7 @@ export class BoardView {
    */
   private drawFog(gx: Gfx, now: number): void {
     if (!this.fogBuf) {
-      const c = document.createElement('canvas');
-      c.width = FOG_N;
-      c.height = FOG_N;
-      const g = c.getContext('2d')!;
+      const { c, g } = canvas(FOG_N, FOG_N);
       this.fogBuf = { c, g, img: g.createImageData(FOG_N, FOG_N) };
     }
     const { c, g, img } = this.fogBuf;
@@ -667,10 +675,7 @@ export class BoardView {
 
   private iceSheet(): HTMLCanvasElement {
     if (this.iceBuf) return this.iceBuf;
-    const c = document.createElement('canvas');
-    c.width = BOARD_PX;
-    c.height = BOARD_PX;
-    const g = c.getContext('2d')!;
+    const { c, g } = canvas(BOARD_PX, BOARD_PX);
     // растр Байера 4×4 клетками по 2 пикселя: голубая корка ~1/4, редкие белые блики косыми полосами
     for (let j = 0; j < BOARD_PX / 2; j++)
       for (let i = 0; i < BOARD_PX / 2; i++) {

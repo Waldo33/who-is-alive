@@ -7,6 +7,10 @@ import { signInitData } from '../src/auth';
 import { makeServer } from '../src/server';
 import type { BlitzServer } from '../src/server';
 import { Store } from '../src/store';
+import { Replays } from '../src/replays';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { bank } from './helpers';
 
 const TOKEN = '123456:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
@@ -483,5 +487,58 @@ describe('картинка результата (POST /v1/card)', () => {
     // без бота — 200 и id null (делиться старым путём), одиннадцатый — 429
     expect(codes.slice(0, 9).every((c) => c === 200)).toBe(true);
     expect(codes[9]).toBe(429);
+  });
+});
+
+describe('«Видео партии»', () => {
+  it('делиться — только своим готовым роликом; файл — по строгому адресу; без монтажной — «нет»', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'blitz-srv-replays-'));
+    try {
+      const replays = new Replays(dir, 'http://127.0.0.1:1', Date.now, async () => ({ ok: true, ms: 1 }));
+      const asked: string[] = [];
+      const bot = {
+        username: 'blitz_test_bot',
+        emoji: {},
+        packName: () => 'x',
+        verify: () => false,
+        onUpdate: async () => undefined,
+        stickers: () => undefined,
+        challengeDone: () => undefined,
+        prepareVideo: async (uid: string, id: string) => (asked.push(`${uid}:${id}`), 'VID1'),
+      };
+      srv = makeServer({ bank: bank(), store: new Store(null), token: TOKEN, bot, replays });
+      await new Promise<void>((r) => srv!.http.listen(0, '127.0.0.1', r));
+      const port = (srv.http.address() as AddressInfo).port;
+      const meta = { owner: '1', nick: 'Аня', place: 1, score: '7:5', fastest: 900, lang: 'ru' as const };
+      const id = replays.request(meta, {} as never);
+      await replays.done(id);
+      writeFileSync(join(dir, `${id}.mp4`), 'video');
+      const a = await client(port);
+      const b = await client(port);
+      a.send({ t: 'hello', init: init(1, 'Аня') });
+      b.send({ t: 'hello', init: init(2, 'Боря') });
+      await a.wait('me');
+      await b.wait('me');
+      b.send({ t: 'share', q: `v_${id}` });
+      expect((await b.wait('prepared')).id).toBeNull();
+      a.send({ t: 'share', q: 'v_AAAAAAAAAAAAAAAA' });
+      expect((await a.wait('prepared')).id).toBeNull();
+      a.send({ t: 'share', q: `v_${id}` });
+      expect((await a.wait('prepared')).id).toBe('VID1');
+      expect(asked).toEqual([`1:${id}`]);
+      a.send({ t: 'share', q: 'v_../../etc/pass' });
+      expect((await a.wait('error')).error).toBe('bad_msg');
+      expect(await http(port, 'GET', `/replay/${id}.mp4`)).toMatchObject({ code: 200, body: 'video' });
+      expect((await http(port, 'GET', `/replay/${id}.jpg`)).code).toBe(404);
+      expect((await http(port, 'GET', `/replay/${id}.json`)).code).toBe(404);
+      expect((await http(port, 'GET', '/replay/..%2F..%2Fetc%2Fpasswd.mp4')).code).toBe(404);
+      // не за столом — ролика нет
+      a.send({ t: 'replay', board: 'club' });
+      expect((await a.wait('replay')).state).toBe('none');
+      a.send({ t: 'replay', board: '<x>' });
+      expect((await a.wait('error')).error).toBe('bad_msg');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

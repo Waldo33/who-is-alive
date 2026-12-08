@@ -21,6 +21,7 @@ import type { PieceType } from './pieces';
 import { STICKER, drawBadge, drawSticker } from './stickers';
 import { backButton, canShareCard, inTelegram, guardClose, haptic, openLink, setStatus, share, shareCard, sourceTag, startParam } from './tg';
 import { UI } from './ui';
+import { closeReplay, openReplay } from './replay-view';
 
 /** Галочка и прочерк заданий 6×5. */
 const CHECK_MARK = ['.....o', '....o#', 'o..o#o', '#oo#o.', '.##o..'];
@@ -112,6 +113,8 @@ export class App {
   private boardWanted = false;
   banner: Banner | null = null;
   toast: { text: string; until: number } | null = null;
+  /** «Видео партии» последней партии: монтирует сервер, кнопка — на итогах. */
+  replay: { state: 'none' | 'making' | 'ready' | 'failed'; id?: string } | null = null;
   /** Шторка-клетки при смене экрана: когда началась. */
   private wipeAt = 0;
   /** Когда и кто сел за стол в лобби (въезд строки). */
@@ -175,6 +178,8 @@ export class App {
   }
 
   back(): void {
+    closeReplay();
+    this.replay = null;
     // уйти со стола; сервер в ответ пришлёт свежий профиль (рейтинг, стикеры, план)
     if (['match', 'lobby', 'run', 'result', 'runDone'].includes(this.screen)) this.send({ t: 'leave' });
     this.match = null;
@@ -226,6 +231,8 @@ export class App {
         return;
       }
       case 'start':
+        this.replay = null;
+        closeReplay();
         this.match = {
           slot: m.slot,
           players: m.players,
@@ -404,6 +411,9 @@ export class App {
       case 'end': {
         if (this.match) this.match.openAt = 0;
         this.result = { winner: m.winner, rows: m.rows, mine: m.mine, at: now };
+        // «Видео партии»: сервер монтирует, пока разворачиваются итоги (нет взятых раундов — ответит none)
+        this.replay = null;
+        if (m.mine) this.send({ t: 'replay', board: boardTheme().id });
         const won = this.match && m.winner === this.match.slot;
         audio().play(won ? 'matchWin' : 'matchLose');
         haptic(won ? 'success' : 'warning');
@@ -457,11 +467,19 @@ export class App {
           this.go('board');
         }
         return;
+      case 'replay':
+        this.replay = { state: m.state, id: m.id };
+        return;
       case 'prepared': {
         const sh = this.sharing;
         if (!sh || sh.q !== m.q) return;
         this.sharing = null;
         if (m.id && shareCard(m.id)) return;
+        // видео не вышло отправить (старый Telegram, нет бота) — ссылка на клуб с меткой «из видео»
+        if (sh.q.startsWith('v_')) {
+          if (!share('s_replay', this.bot, sh.text)) this.say(sh.plain);
+          return;
+        }
         if (!share(sh.q, this.bot, sh.text)) this.say(sh.plain);
         return;
       }
@@ -1497,7 +1515,39 @@ export class App {
     }
     const by = Math.max(y + 6, gx.h - 104);
     this.ui.button(gx, 'again', 16, by, W - 32, 48, this.t.big.again, () => this.send({ t: 'again' }), 'main');
-    this.ui.button(gx, 'menu', 16, by + 56, W - 32, 40, this.t.big.menu, () => this.back());
+    // «Видео партии» — рядом с «В меню», пока монтируется — неактивна с надписью «Монтаж…»
+    const rp = this.replay;
+    if (rp && (rp.state === 'making' || rp.state === 'ready')) {
+      const hw = Math.floor((W - 40) / 2);
+      this.ui.button(gx, 'menu', 16, by + 56, hw, 40, this.t.big.menu, () => this.back());
+      const ready = rp.state === 'ready' && !!rp.id;
+      this.ui.button(gx, 'video', W - 16 - hw, by + 56, hw, 40, ready ? this.t.replay.button : this.t.replay.making, () => this.showReplay(), ready ? 'main' : 'second', 2, !ready);
+    } else this.ui.button(gx, 'menu', 16, by + 56, W - 32, 40, this.t.big.menu, () => this.back());
+  }
+
+  /** Открыть «Видео партии»: окно с роликом и кнопками; музыка игры молчит, пока окно открыто. */
+  private showReplay(): void {
+    const id = this.replay?.id;
+    if (!id) return;
+    audio().music(null);
+    openReplay({
+      id,
+      t: this.t,
+      onSend: () => {
+        const q = `v_${id}`;
+        const textS = this.t.replay.storyText;
+        if (!canShareCard()) {
+          if (!share('s_replay', this.bot, textS)) this.say(textS);
+          return;
+        }
+        this.sharing = { q, text: textS, plain: textS };
+        this.send({ t: 'share', q });
+      },
+      onClose: () => {
+        backButton(() => this.back());
+        audio().music('menu');
+      },
+    });
   }
 
   private drawRun(now: number): void {

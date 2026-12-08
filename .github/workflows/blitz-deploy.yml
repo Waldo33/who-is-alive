@@ -68,6 +68,20 @@ jobs:
           tar -czf /tmp/blitz-stickers.tar.gz -C apps/blitz-server/stickers .
           ls -la apps/blitz-web/dist /tmp/blitz-web.tar.gz
 
+      - name: Монтажная «Видео партии»
+        # отдельная служба blitz-replay: кадры — @napi-rs/canvas, звук — node-web-audio-api (готовые сборки
+        # под linux-x64, версии — из package.json сервера), склейка — ffmpeg на машине
+        working-directory: apps/blitz-server/dist
+        run: |
+          pnpm --filter @kto/blitz-server build:replay
+          v() { node -p "require('../package.json').dependencies['$1']"; }
+          printf '{"name":"blitz-replay-natives","private":true}' > package.json
+          npm install --no-save --no-package-lock --omit=dev "@napi-rs/canvas@$(v @napi-rs/canvas)" "node-web-audio-api@$(v node-web-audio-api)"
+          rm package.json
+          node --input-type=module -e "await import('@napi-rs/canvas'); await import('node-web-audio-api'); console.log('нативные модули грузятся')"
+          tar -czf /tmp/blitz-replay.tar.gz node_modules fonts blitz-replay.mjs blitz-replay.mjs.map
+          ls -la /tmp/blitz-replay.tar.gz
+
       - name: Дождаться зелёного CI
         if: ${{ !inputs.skip_ci }}
         env:
@@ -94,6 +108,7 @@ jobs:
           scp $SSH_OPTS -q /tmp/blitz-web.tar.gz root@$IP:/tmp/deploy-blitz/web.tar.gz
           scp $SSH_OPTS -q apps/blitz-server/dist/blitz-server.mjs packages/blitz-core/data/bank.json root@$IP:/tmp/deploy-blitz/
           scp $SSH_OPTS -q /tmp/blitz-stickers.tar.gz root@$IP:/tmp/deploy-blitz/stickers.tar.gz
+          scp $SSH_OPTS -q /tmp/blitz-replay.tar.gz root@$IP:/tmp/deploy-blitz/replay.tar.gz
           scp $SSH_OPTS -q infra/blitz/site.sh infra/blitz/caddy-site.sh infra/game/caddy.sh root@$IP:/tmp/deploy-blitz/
           # ключ Telegram-бота Блиц-клуба — файлом по SSH (не в командной строке и не в логах); нет секрета — сервер без бота
           if [ -n "$BOT_TOKEN" ]; then

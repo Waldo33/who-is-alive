@@ -32,6 +32,8 @@ interface TgWebApp {
   setBottomBarColor?(c: string): void;
   openTelegramLink(url: string): void;
   shareMessage?(id: string, cb?: (sent: boolean) => void): void;
+  shareToStory?(url: string, params?: { text?: string }): void;
+  downloadFile?(params: { url: string; file_name: string }, cb?: (ok: boolean) => void): void;
   setEmojiStatus?(id: string, params: Record<string, unknown>, cb?: (ok: boolean) => void): void;
   HapticFeedback?: { impactOccurred(s: string): void; notificationOccurred(s: string): void };
   BackButton?: { show(): void; hide(): void; onClick(cb: () => void): void; offClick(cb: () => void): void };
@@ -140,6 +142,36 @@ export function canShareCard(): boolean {
 export function shareCard(id: string): boolean {
   try {
     app!.shareMessage!(id);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Можно ли выложить в сторис (Bot API 7.8). */
+export function canStory(): boolean {
+  return !!app?.shareToStory && app.isVersionAtLeast('7.8');
+}
+
+/** Сторис с видео или картинкой по ссылке (https), подпись — до 200 знаков (кнопка-ссылка в сторис — только Premium). */
+export function shareStory(url: string, text: string): boolean {
+  try {
+    app!.shareToStory!(url, { text: text.slice(0, 200) });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Можно ли сохранить файл на телефон (Bot API 8.0). */
+export function canDownload(): boolean {
+  return !!app?.downloadFile && app.isVersionAtLeast('8.0');
+}
+
+/** Сохранить файл на телефон: Telegram спрашивает сам и качает по ссылке. */
+export function downloadFile(url: string, name: string): boolean {
+  try {
+    app!.downloadFile!({ url, file_name: name });
     return true;
   } catch {
     return false;

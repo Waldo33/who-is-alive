@@ -19,11 +19,29 @@ export class Gfx {
   /** Положение и масштаб canvas в CSS-пикселях — для перевода касаний. */
   private rect = { x: 0, y: 0, s: 1 };
 
-  constructor(root: HTMLElement) {
+  /**
+   * `fixedH` — холст W×fixedH без подгонки под окно (ролики: src/replay.ts); `fixedW` — другая ширина.
+   * `root` = null — холст без страницы (видео партии на сервере, фабрика — setCanvasFactory).
+   */
+  constructor(root: HTMLElement | null, fixedH?: number, fixedW = W) {
+    if (!root) {
+      const { c, g } = canvas(fixedW, fixedH ?? 640);
+      this.c = c;
+      this.g = g;
+      this.h = c.height;
+      return;
+    }
     this.c = document.createElement('canvas');
     this.c.style.cssText = 'position:absolute;image-rendering:pixelated;image-rendering:crisp-edges;touch-action:none';
     root.appendChild(this.c);
     this.g = this.c.getContext('2d', { alpha: false })!;
+    if (fixedH) {
+      this.h = fixedH;
+      this.c.width = fixedW;
+      this.c.height = fixedH;
+      this.g.imageSmoothingEnabled = false;
+      return;
+    }
     this.fit();
     addEventListener('resize', () => this.fit());
   }
@@ -109,9 +127,16 @@ function safe(side: 'top' | 'bottom'): number {
   return parseFloat(getComputedStyle(probe)[side === 'top' ? 'paddingTop' : 'paddingBottom']) || 0;
 }
 
+let factory: ((w: number, h: number) => HTMLCanvasElement) | null = null;
+
+/** Откуда брать холсты вне страницы: сервер монтирует видео партии на @napi-rs/canvas (apps/blitz-server › replay-worker.ts). */
+export function setCanvasFactory(f: (w: number, h: number) => HTMLCanvasElement): void {
+  factory = f;
+}
+
 /** Холст в памяти без сглаживания. */
 export function canvas(w: number, h: number): { c: HTMLCanvasElement; g: CanvasRenderingContext2D } {
-  const c = document.createElement('canvas');
+  const c = factory ? factory(w, h) : document.createElement('canvas');
   c.width = w;
   c.height = h;
   const g = c.getContext('2d')!;

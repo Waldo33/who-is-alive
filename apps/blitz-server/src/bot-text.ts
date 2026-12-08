@@ -23,6 +23,8 @@ interface BotText {
   /** Подпись к картинке Задачника дня. */
   dailyCard: (nick: string, ms: string, place: number, of: number) => string;
   solve: string;
+  /** Подпись к «Видео партии»: место за столом, счёт, самый быстрый ход. */
+  replayCard: (nick: string, place: number, score: string, ms: string) => string;
   remind: (days: number) => string;
   stickers: (n: number) => string;
   addPack: string;
@@ -57,6 +59,7 @@ export const BOT_TEXT: Record<BotLang, BotText> = {
     challengeCard: (nick, ms, owner, ownerMs) => `Вызов от <b>${owner}</b>: ${ownerMs}. Ответ — <b>${nick}</b>: ${ms}. Сможешь быстрее обоих?`,
     dailyCard: (nick, ms, place, of) => `Задачник дня. <b>${nick}</b>: ${ms}, место ${place} из ${of}. Побьёшь?`,
     solve: 'Решить задачник',
+    replayCard: (nick, place, score, ms) => `${place === 1 ? 'Победа' : `${place} место`} в Блиц-клубе — <b>${nick}</b>, ${score}. Самый быстрый ход — ${ms}. Обгонишь?`,
     challengeDone: (nick, ms, mine, won) => (won ? `Вызов принят — <b>${nick}</b>: ${ms} против твоих ${mine}. Твоё время устояло!` : `Вызов принят — <b>${nick}</b>: ${ms} против твоих ${mine}. Быстрее тебя! Реванш?`),
     remind: (days) => `Серия — <b>${days} дн.</b> подряд. Сегодня ещё ни одной партии: Задачник дня займёт пару минут.`,
     stickers: (n) => (n === 1 ? 'В твоём стикерпаке новый стикер.' : `В твоём стикерпаке новые стикеры: ${n}.`),
@@ -90,6 +93,7 @@ export const BOT_TEXT: Record<BotLang, BotText> = {
     challengeCard: (nick, ms, owner, ownerMs) => `Challenge from <b>${owner}</b>: ${ownerMs}. Answer from <b>${nick}</b>: ${ms}. Can you beat them both?`,
     dailyCard: (nick, ms, place, of) => `Daily puzzles. <b>${nick}</b>: ${ms}, place ${place} of ${of}. Can you beat it?`,
     solve: 'Solve today',
+    replayCard: (nick, place, score, ms) => `${place === 1 ? 'Victory' : `Place ${place}`} in Blitz Club for <b>${nick}</b>, ${score}. Fastest move: ${ms}. Can you beat it?`,
     challengeDone: (nick, ms, mine, won) => (won ? `<b>${nick}</b> took your challenge: ${ms} vs your ${mine}. Your time stands!` : `<b>${nick}</b> took your challenge and was faster: ${ms} vs your ${mine}. Rematch?`),
     remind: (days) => `Your streak is <b>${days} days</b>. No games today yet: the daily puzzles take a couple of minutes.`,
     stickers: (n) => (n === 1 ? 'A new sticker is in your pack.' : `New stickers in your pack: ${n}.`),

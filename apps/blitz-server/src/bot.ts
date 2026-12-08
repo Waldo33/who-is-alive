@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { BADGES, STICKER_ART, dayOf, packOrder, stickerDef, streakAtRisk } from '@kto/blitz-core';
 import { BOT_TEXT, fmtMs } from './bot-text';
 import type { BotLang } from './bot-text';
+import type { ReplayMeta } from './replays';
 import type { BotLike } from './server';
 import type { Store } from './store';
 
@@ -368,6 +369,36 @@ export class BlitzBot implements BotLike {
     const r = await this.api<{ id: string }>('savePreparedInlineMessage', {
       user_id: Number(uid),
       result: { type: 'photo', id: query, photo_url: photo, thumbnail_url: photo, caption, parse_mode: 'HTML', reply_markup: { inline_keyboard: [[button]] } },
+      allow_user_chats: true,
+      allow_group_chats: true,
+      allow_channel_chats: true,
+    });
+    return r.id;
+  }
+
+  /**
+   * «Видео партии» в чат: готовое сообщение с видео (InlineQueryResultVideo) для WebApp.shareMessage. Видео и
+   * обложку Telegram забирает по ссылке с нашего сервера; подпись и цифры — из meta сервера; кнопка — в игру
+   * с меткой replay (воронка).
+   */
+  async prepareVideo(uid: string, id: string, meta: ReplayMeta): Promise<string | null> {
+    if (meta.owner !== uid) return null;
+    const lang = meta.lang;
+    const t = BOT_TEXT[lang];
+    const video = `${this.o.site}/replay/${id}.mp4`;
+    const r = await this.api<{ id: string }>('savePreparedInlineMessage', {
+      user_id: Number(uid),
+      result: {
+        type: 'video',
+        id: `v_${id}`,
+        video_url: video,
+        mime_type: 'video/mp4',
+        thumbnail_url: `${this.o.site}/replay/${id}.jpg`,
+        title: t.name,
+        caption: t.replayCard(esc(meta.nick), meta.place, meta.score, fmtMs(meta.fastest, lang)),
+        parse_mode: 'HTML',
+        reply_markup: { inline_keyboard: [[{ text: t.play, url: this.link('s_replay') }]] },
+      },
       allow_user_chats: true,
       allow_group_chats: true,
       allow_channel_chats: true,

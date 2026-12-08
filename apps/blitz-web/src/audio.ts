@@ -43,7 +43,9 @@ const MENU_MELODY = [
 const LEAD_VOL: Record<OscillatorType, number> = { square: 0.018, sawtooth: 0.014, triangle: 0.04, sine: 0.045, custom: 0.02 };
 
 export class Audio {
-  private ctx: AudioContext | null = null;
+  private ctx: BaseAudioContext | null = null;
+  /** Запись без живого вывода (ролики, `record`): звуки — по времени, а не «сейчас». */
+  private offline = false;
   private out: GainNode | null = null;
   private musicBus: GainNode | null = null;
   private duck: GainNode | null = null;
@@ -58,47 +60,93 @@ export class Audio {
   musicOn = (stored(MUSIC_KEY) ?? stored(KEY)) !== 'off';
 
   constructor() {
+    // монтаж видео партии на сервере (Node): ни окна, ни страницы — только запись (record)
+    if (typeof document === 'undefined') return;
     const unlock = () => this.unlock();
     addEventListener('touchend', unlock, { passive: true });
     addEventListener('click', unlock);
     document.addEventListener('visibilitychange', () => {
       if (!this.ctx) return;
-      if (document.hidden) void this.ctx.suspend().catch(() => undefined);
-      else void this.ctx.resume().catch(() => undefined);
+      if (this.offline) return;
+      const ctx = this.ctx as AudioContext;
+      if (document.hidden) void ctx.suspend().catch(() => undefined);
+      else void ctx.resume().catch(() => undefined);
     });
   }
 
   private unlock(): void {
+    if (this.offline) return;
     if (!this.ctx) {
       const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!AC) return;
       const ctx = new AC();
-      this.ctx = ctx;
-      const comp = ctx.createDynamicsCompressor();
-      comp.threshold.value = -14;
-      comp.ratio.value = 4;
-      comp.connect(ctx.destination);
-      this.out = ctx.createGain();
-      this.out.gain.value = 0.9;
-      this.out.connect(comp);
-      this.duck = ctx.createGain();
-      this.duck.connect(comp);
-      this.musicBus = ctx.createGain();
-      this.musicBus.gain.value = this.musicOn ? 0.55 : 0;
-      this.musicBus.connect(this.duck);
-      const len = ctx.sampleRate;
-      this.noise = ctx.createBuffer(1, len, ctx.sampleRate);
-      const d = this.noise.getChannelData(0);
-      let s = 1;
-      for (let i = 0; i < len; i++) d[i] = ((s = (s * 16807) % 2147483647) / 2147483647) * 2 - 1;
+      this.wire(ctx);
       // iOS: пустой звук в жесте открывает вывод
       const b = ctx.createBufferSource();
       b.buffer = ctx.createBuffer(1, 1, 22050);
       b.connect(ctx.destination);
       b.start();
     }
-    if (this.ctx.state !== 'running') void this.ctx.resume().catch(() => undefined);
+    if (this.ctx && this.ctx.state !== 'running') void (this.ctx as AudioContext).resume().catch(() => undefined);
     if (this.song && !this.timer) this.startLoop();
+  }
+
+  /** Цепочка: эффекты и музыка → компрессор → выход. */
+  private wire(ctx: BaseAudioContext): void {
+    this.ctx = ctx;
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -14;
+    comp.ratio.value = 4;
+    comp.connect(ctx.destination);
+    this.out = ctx.createGain();
+    this.out.gain.value = 0.9;
+    this.out.connect(comp);
+    this.duck = ctx.createGain();
+    this.duck.connect(comp);
+    this.musicBus = ctx.createGain();
+    this.musicBus.gain.value = this.musicOn ? 0.55 : 0;
+    this.musicBus.connect(this.duck);
+    const len = ctx.sampleRate;
+    this.noise = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = this.noise.getChannelData(0);
+    let s = 1;
+    for (let i = 0; i < len; i++) d[i] = ((s = (s * 16807) % 2147483647) / 2147483647) * 2 - 1;
+  }
+
+  /**
+   * Запись звука в OfflineAudioContext (ролик дня — src/short.ts): тот же синтез и та же цепочка, звуки —
+   * `play(s, at)` по секундам ролика, музыка — `score`. Живой вывод этим экземпляром больше не пользуется.
+   */
+  record(ctx: OfflineAudioContext): void {
+    this.offline = true;
+    this.enabled = true;
+    this.musicOn = true;
+    this.wire(ctx);
+  }
+
+  /**
+   * Музыка в записи: песня `song` с `from` до `to` (с), напряжение — по времени. Можно частями (окно за окном:
+   * node-web-audio-api обходит все запланированные ноты на каждом шаге — всё сразу растёт квадратично):
+   * `step` — с какого шага продолжать, ответ — откуда продолжать следующее окно.
+   */
+  score(song: Exclude<Song, null>, from: number, to: number, tension: (t: number) => number = () => 0, step = 0): { t: number; step: number } {
+    if (!this.offline || !this.ctx) return { t: to, step };
+    this.song = song;
+    const st = boardTheme().music;
+    const menu = song === 'menu';
+    let t = from;
+    while (t < to) {
+      this.tension = tension(t);
+      const bpm = menu ? st.bpm : st.matchBpm + Math.round(this.tension * 40);
+      const dur = 60 / bpm / 4;
+      if (menu) this.menuStep(st, step, t, dur);
+      else this.matchStep(st, step, t, dur);
+      this.spice(st, menu, step, t, dur);
+      step++;
+      t += menu ? dur * (step % 2 === 1 ? st.swing : 2 - st.swing) : dur;
+    }
+    this.song = null;
+    return { t, step };
   }
 
   setSound(on: boolean): void {
@@ -261,12 +309,21 @@ export class Audio {
   }
 
   /** Важный звук — музыка на полсекунды тише. */
-  private duckFor(sec: number): void {
+  private duckFor(sec: number, t = this.ctx?.currentTime ?? 0): void {
     if (!this.ctx || !this.duck) return;
-    const t = this.ctx.currentTime;
-    this.duck.gain.cancelScheduledValues(t);
-    this.duck.gain.setTargetAtTime(0.35, t, 0.02);
-    this.duck.gain.setTargetAtTime(1, t + sec, 0.2);
+    const g = this.duck.gain;
+    g.cancelScheduledValues(t);
+    if (this.offline) {
+      // запись (видео партии на сервере): node-web-audio-api на setTargetAtTime после отмены разгоняет усиление
+      // до бесконечности — там только линейные отрезки
+      g.setValueAtTime(1, t);
+      g.linearRampToValueAtTime(0.35, t + 0.05);
+      g.setValueAtTime(0.35, t + sec);
+      g.linearRampToValueAtTime(1, t + sec + 0.5);
+      return;
+    }
+    g.setTargetAtTime(0.35, t, 0.02);
+    g.setTargetAtTime(1, t + sec, 0.2);
   }
 
   /** Щелчок счётчика: шаг step — тон выше (набегающий рейтинг, прогресс). */
@@ -283,9 +340,10 @@ export class Audio {
     [84 + k * 2, 91 + k * 2, 96 + k * 2].forEach((n, i) => this.tone(NOTE(n), t + i * 0.05, 0.2, 'sine', 0.08, this.out!));
   }
 
-  play(s: Sfx): void {
-    if (!this.enabled || !this.ctx || !this.out || this.ctx.state !== 'running') return;
-    const t = this.ctx.currentTime + 0.005;
+  /** Звук; `at` — время контекста (запись ролика), без него — сейчас. */
+  play(s: Sfx, at?: number): void {
+    if (!this.enabled || !this.ctx || !this.out || (!this.offline && this.ctx.state !== 'running')) return;
+    const t = at ?? this.ctx.currentTime + 0.005;
     const o = this.out;
     switch (s) {
       case 'tap':
@@ -305,7 +363,7 @@ export class Audio {
         this.tone(160, t, 0.1, 'triangle', 0.3, o, 0.5);
         break;
       case 'wrong':
-        this.duckFor(0.4);
+        this.duckFor(0.4, t);
         this.tone(140, t, 0.25, 'sawtooth', 0.12, o, 0.7);
         this.tone(147, t, 0.25, 'square', 0.08, o, 0.7);
         break;
@@ -328,7 +386,7 @@ export class Audio {
         break;
       case 'roundWin':
         // решено: удар баса, взлёт арпеджио, звон-россыпь сверху — коротко и сладко
-        this.duckFor(0.9);
+        this.duckFor(0.9, t);
         this.tone(NOTE(48), t, 0.18, 'triangle', 0.3, o, 0.5);
         [72, 76, 79, 84, 88].forEach((n, k) => this.tone(NOTE(n), t + k * 0.055, 0.22, 'square', 0.065, o));
         [96, 100, 103, 108].forEach((n, k) => this.tone(NOTE(n), t + 0.3 + k * 0.045, 0.18, 'sine', 0.05, o));
@@ -338,7 +396,7 @@ export class Audio {
         break;
       case 'bolt':
         // «Молния»: разряд + победное арпеджио на кварту выше
-        this.duckFor(1);
+        this.duckFor(1, t);
         this.hiss(t, 0.25, 0.3, 4000, o);
         this.tone(2400, t, 0.2, 'sawtooth', 0.05, o, 0.2);
         this.tone(NOTE(53), t + 0.05, 0.2, 'triangle', 0.3, o, 0.5);
@@ -349,16 +407,16 @@ export class Audio {
         this.tone(1200, t, 0.03, 'square', 0.05, o);
         break;
       case 'special':
-        this.duckFor(0.8);
+        this.duckFor(0.8, t);
         [60, 67, 72, 79].forEach((n, k) => this.tone(NOTE(n), t + k * 0.05, 0.4, 'triangle', 0.09, o));
         this.hiss(t, 0.4, 0.08, 6000, o);
         break;
       case 'matchWin':
-        this.duckFor(1.6);
+        this.duckFor(1.6, t);
         [[72, 76, 79], [74, 77, 81], [76, 79, 84]].forEach((c, k) => c.forEach((n) => this.tone(NOTE(n), t + k * 0.18, 0.5, 'square', 0.05, o)));
         break;
       case 'matchLose':
-        this.duckFor(1);
+        this.duckFor(1, t);
         [[64, 67, 71], [62, 65, 69], [60, 64, 67]].forEach((c, k) => c.forEach((n) => this.tone(NOTE(n), t + k * 0.22, 0.45, 'triangle', 0.07, o)));
         break;
       case 'sticker':
@@ -366,7 +424,7 @@ export class Audio {
         break;
       case 'mate':
         // мат: глухой удар по столу и падение короля — до салюта
-        this.duckFor(0.6);
+        this.duckFor(0.6, t);
         this.tone(NOTE(36), t, 0.35, 'sine', 0.45, o, 0.3);
         this.tone(NOTE(43), t, 0.2, 'triangle', 0.25, o, 0.4);
         this.hiss(t, 0.08, 0.4, 1200, o);

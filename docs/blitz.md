@@ -93,6 +93,39 @@
 собранных паках (`replaceStickerInSet` на тех же местах; стикер узнаётся по эмодзи, старые — `bot.ts › EMOJI_V1`). Статусы — эмодзи-статус Telegram (Premium), набор
 `blitz_badges_by_<бот>` бот собирает сам, если задан `BLITZ_BADGES_OWNER`.
 
+## Видео партии (с 08.12.2026, как «Фильм матча» в Массовке)
+
+После партии на итогах — кнопка «Видео» (пока ролик монтируется — «Монтаж…»). Ролик 720×1280, 24 к/с, со
+звуком, длина идёт за партией (обычно 12–22 с, под TikTok/Shorts — без растягивания): крючок (самый быстрый
+ход), три лучших момента игрока (`blitz-core › replay.ts › pickMoments`: ход по доске, таймер, счёт), итог с
+рейтингом, призыв «Играй в Telegram». Окно ролика (`apps/blitz-web/src/replay-view.ts`): «Отправить в чат»
+(готовое сообщение с видео от бота, кнопка «Играть» ведёт с меткой `s_replay`), «В историю» (Telegram 7.8+),
+«Сохранить» (8.0+).
+
+Как устроено:
+- телефон шлёт `{t:'replay', board}` (только тема доски); данные — из матча на сервере (`room.ts › replayData`:
+  победы героя за партию, счёт, рейтинг). Один ролик на игрока за партию, не больше 12 в час (`REPLAYS_PER_HOUR`);
+- сервер (`apps/blitz-server/src/replays.ts`) кладёт `<id>.json` (чей ролик и подпись — считает сервер) и просит
+  монтажную `POST /render`; ответ телефону — `{t:'replay', state, id}`;
+- монтажная — служба `blitz-replay` (127.0.0.1:8293, `src/replay-worker.ts`, сборка `build:replay`): по одному
+  ролику, очередь до 20, старше 90 с — отказ. Кадры рисует тот же код клиента (`apps/blitz-web/src/replay.ts`) на
+  `@napi-rs/canvas`, звук — тот же синтез в `node-web-audio-api`, склейка — ffmpeg (`replay-render.ts`). Ролик —
+  ~5 с процессора, ~1,5 МБ, громкость ~−15 LUFS. Лимиты: `Nice=15`, `CPUQuota=60%`, `MemoryMax=320M`;
+- файлы — `/var/lib/blitz/replays` (общие у синего и зелёного), живут 2 суток, не больше 2000; отдаются по
+  `/replay/<id>.mp4|.jpg` с Range (iPhone и Telegram просят кусками). Делиться (`share v_<id>`) — только своим
+  готовым роликом;
+- выкладка: `blitz-deploy` собирает монтажную с нативными модулями, `site.sh` до переключения собирает пробный
+  ролик (`--selftest`); не собрался или нет ffmpeg — предупреждение, сервер без `BLITZ_REPLAY`, кнопки «Видео» нет;
+- метрики: `blitz_replays_total{state=asked|made|failed|shared}`, `blitz_replay_last_ms`; журнал монтажной —
+  `replay_made` / `replay_failed`;
+- прототип и проверка глазами: `node apps/blitz-web/scripts/replay.mjs --seed 3 --out /tmp/r` (кадры и ролик из
+  симуляции), пробный ролик монтажной — `node apps/blitz-server/dist/blitz-replay.mjs --selftest`.
+
+Грабли: в `node-web-audio-api` нельзя `suspend()`/`resume()` офлайн-контекста (паника) — весь звук планируется
+сразу; `setTargetAtTime` после `cancelScheduledValues` там раздувает громкость — приглушение только линейными
+спусками; Skia рисует Press Start 2P на 1 px выше браузера — `font.ts` меряет верх по «H»; у ffmpeg `alimiter`
+по умолчанию сам нормализует громкость — `level=disabled`.
+
 ## Выкладка
 
 `.github/workflows/blitz-deploy.yml` на push в `main` (пути `apps/blitz-*`, `packages/blitz-core`, `infra/blitz`):
@@ -152,6 +185,7 @@
 | ВК | `…?startapp=s_vk` |
 | Telegram-канал | `…?startapp=s_tg` |
 | Массовка | `…?startapp=s_massovka` |
+| Видео партии (сами игроки) | кнопка «Играть» под роликом — `s_replay` |
 | Сайт с меткой | `https://blitz.benobody.app/?src=shorts` (кнопка «Открыть в Telegram» несёт метку; без метки — `site`) |
 
 Короткие метки тоже понимаем: `yt` = shorts, `tt` = tiktok, `ig` = insta, `th` = threads, `mv` = massovka.
