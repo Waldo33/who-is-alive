@@ -1,6 +1,21 @@
 import { Rng, Solve, viewOf } from '@kto/blitz-core';
 import type { Bank, Puzzle, ServerMsg } from '@kto/blitz-core';
 
+/** Забег целиком — для передачи соседнему экземпляру при выкладке (задачи — по id банка). */
+export interface RunSnap {
+  kind: RunKind;
+  ids: string[];
+  i: number;
+  total: number;
+  wrongs: number;
+  times: number[];
+  cur: number;
+  /** Сколько мс уже идёт текущая задача. */
+  elapsed: number;
+  ghost?: number[];
+  code?: string;
+}
+
 /**
  * Одиночные забеги по пяти задачам: «Задачник дня» (одни задачи у всех на сутки, одна попытка)
  * и «Вызов» (свои пять задач со своим временем — друг проходит их же против «призрака»).
@@ -33,6 +48,31 @@ export class Run {
   ) {
     this.solve = new Solve(puzzles[0]);
     this.shownAt = now;
+  }
+
+  snap(now: number): RunSnap {
+    return { kind: this.kind, ids: this.puzzles.map((p) => p.id), i: this.i, total: this.total, wrongs: this.wrongs, times: [...this.times], cur: this.cur, elapsed: Math.max(0, now - this.shownAt), ghost: this.ghost, code: this.code };
+  }
+
+  /** Забег от соседа. null — снимок кривой или задач нет в этом банке. */
+  static fromSnap(x: unknown, bank: Bank, now: number): Run | null {
+    const s = x as RunSnap;
+    const num = (v: unknown, max: number) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= max;
+    const nums = (a: unknown, n: number) => Array.isArray(a) && a.length <= n && a.every((v) => num(v, 1e8));
+    if (!s || (s.kind !== 'daily' && s.kind !== 'challenge') || !Array.isArray(s.ids) || s.ids.length !== RUN_LEN) return null;
+    if (!num(s.i, RUN_LEN - 1) || !num(s.total, 1e8) || !num(s.wrongs, 1000) || !num(s.cur, 1e8) || !num(s.elapsed, 1e8) || !nums(s.times, RUN_LEN) || s.times.length !== s.i) return null;
+    if (s.ghost !== undefined && !nums(s.ghost, RUN_LEN)) return null;
+    if (s.code !== undefined && (typeof s.code !== 'string' || !/^[A-Za-z0-9]{6}$/.test(s.code))) return null;
+    const ps = s.ids.map((id) => (typeof id === 'string' ? bank.get(id) : undefined));
+    if (ps.some((p) => !p)) return null;
+    const r = new Run(s.kind, ps as Puzzle[], now - s.elapsed, s.ghost, s.code);
+    r.i = s.i;
+    r.total = s.total;
+    r.wrongs = s.wrongs;
+    r.times = [...s.times];
+    r.cur = s.cur;
+    r.solve = new Solve(r.puzzles[r.i]);
+    return r;
   }
 
   get done(): boolean {
