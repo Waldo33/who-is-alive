@@ -1,20 +1,23 @@
 import { App } from './app';
 import { watchErrors } from './errors';
 import { AVATAR, COVER_H, COVER_W, OG_H, OG_W, SPLASH, drawAvatar, drawCover, drawSplash, toSvg } from './botart';
+import { drawResultCard } from './card';
 import { canvas } from './gfx';
 import { DICTS } from './locale';
 import { BADGE, BADGE_IDS, drawBadge, stickerImage } from './stickers';
 import { STICKERS } from '@kto/blitz-core';
 import type { Puzzle } from '@kto/blitz-core';
-import { FPS, Short, wavBase64 } from './short';
+import { FPS, Short } from './short';
 import { Warm } from './warm';
 import { Yt } from './yt';
 import type { YtTopic } from './yt';
 import { initFont } from './font';
 import { Gfx } from './gfx';
 import { pickLang } from './locale';
+import { REPLAY_FPS, Replay, wavBase64 } from './replay';
+import type { ReplayIn } from './replay';
 import { Net, wsUrl } from './net';
-import { bootTelegram, initData, tgLang } from './tg';
+import { bootTelegram, initData, sourceTag, tgLang } from './tg';
 
 /**
  * Вход «Блиц-клуба»: шрифт → Telegram → экран → связь. Вне Telegram — экран «Открыть в Telegram»;
@@ -27,6 +30,8 @@ async function main(): Promise<void> {
   initFont();
   if (new URLSearchParams(location.search).has('art')) return renderArt();
   if (new URLSearchParams(location.search).has('short')) return renderShort(root);
+  if (new URLSearchParams(location.search).has('cards')) return renderCards();
+  if (new URLSearchParams(location.search).has('replay')) return renderReplay(root);
   const tg = await bootTelegram();
   const q = new URLSearchParams(location.search);
   const local = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
@@ -42,7 +47,7 @@ async function main(): Promise<void> {
       devId = String(Math.floor(Math.random() * 1e9));
     }
   }
-  const net = new Net(wsUrl(), () => ({ t: 'hello', init: dev ? `dev:${devId}:${q.get('name') ?? 'Dev'}` : initData(), lang }));
+  const net = new Net(wsUrl(), () => ({ t: 'hello', init: dev ? `dev:${devId}:${q.get('name') ?? 'Dev'}` : initData(), lang, src: sourceTag() }));
   const app = new App(gx, net, lang);
   (window as unknown as { __blitz: App }).__blitz = app;
   if (tg || dev) net.connect();
@@ -76,6 +81,18 @@ async function main(): Promise<void> {
   requestAnimationFrame(loop);
   // пинг раз в 10 с — держать соединение (сервер сам меряет круг своим ping)
   setInterval(() => net.send({ t: 'ping', n: Date.now() % 1e9 }), 10_000);
+}
+
+/** `?cards` — проверить глазами картинки результата (вызов, ответ, задачник) на двух языках: window.__cards. */
+function renderCards(): void {
+  const out: Record<string, string> = {};
+  for (const lang of ['ru', 'en'] as const) {
+    const t = DICTS[lang];
+    out[`${lang}-challenge`] = drawResultCard({ t: 'runDone', kind: 'challenge', ms: 42_130, wrongs: 1, place: 1, of: 1, code: 'AbC123' }, 'Аня', t, 'BlitzClubBot').toDataURL('image/png');
+    out[`${lang}-answer`] = drawResultCard({ t: 'runDone', kind: 'challenge', ms: 31_200, wrongs: 0, place: 1, of: 2, vs: { nick: 'Аня', ms: 42_130 }, vsCode: 'AbC123' }, 'Гроссмейстер', t, 'BlitzClubBot').toDataURL('image/png');
+    out[`${lang}-daily`] = drawResultCard({ t: 'runDone', kind: 'daily', ms: 58_400, wrongs: 2, place: 3, of: 57 }, 'Женя', t, 'BlitzClubBot').toDataURL('image/png');
+  }
+  (window as unknown as { __cards: Record<string, string> }).__cards = out;
 }
 
 /**
@@ -153,3 +170,24 @@ interface ShortIn {
 }
 
 void main();
+
+/**
+ * `?replay` — повтор партии (прототип, scripts/replay.mjs): данные партии скрипт кладёт в window.__replayIn,
+ * страница отдаёт window.__replay — кадры по одному (PNG 360×640) и звук (WAV).
+ */
+function renderReplay(root: HTMLElement): void {
+  const w = window as unknown as { __replayIn: ReplayIn; __replay: unknown };
+  const inp = w.__replayIn;
+  const s = new Replay(root, inp);
+  w.__replay = {
+    frames: s.frames,
+    fps: REPLAY_FPS,
+    w: s.gx.c.width,
+    h: s.gx.c.height,
+    frame: (i: number) => {
+      s.frame(i);
+      return s.gx.c.toDataURL('image/png');
+    },
+    wav: async () => wavBase64(await s.sound()),
+  };
+}

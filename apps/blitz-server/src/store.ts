@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { START_RATING, newStreak } from '@kto/blitz-core';
 import type { Plan, Streak } from '@kto/blitz-core';
+import type { Funnel } from './funnel';
 
 /**
  * Учёт игроков «Блиц-клуба»: один JSON-файл в STATE_DIRECTORY (systemd), запись — атомарно и не чаще
@@ -42,7 +43,11 @@ export interface PlayerRec {
   pack?: string[];
   /** Название пака в Telegram, с которым он сейчас (сменился формат или ник — переименовать). */
   packTitle?: string;
+  /** Версия рисунков в паке (blitz-core › STICKER_ART); нет — первая. Отстала — бот перерисует пак. */
+  packArt?: number;
   created: number;
+  /** Воронка новичка (funnel.ts): откуда пришёл и докуда дошёл. Нет — игрок пришёл до замера (07.12.2026). */
+  fun?: Funnel;
 }
 
 export interface ChallengeRec {

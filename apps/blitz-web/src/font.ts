@@ -18,15 +18,25 @@ const sheets = new Map<string, HTMLCanvasElement>();
 /** Растеризовать шрифт (после document.fonts.load). */
 export function initFont(family = "'Press Start 2P'"): void {
   const chars = [...FONT_CHARS];
-  const { c, g } = canvas(chars.length * 8, 8);
+  // с запасом по высоте: Skia на сервере (видео партии) ставит глифы на пиксель выше браузера — рисуем с отступом
+  // и берём 8 строк от верха буквы «H» (в шрифте она с самой верхней строки)
+  const H = 14;
+  const PAD = 3;
+  const { c, g } = canvas(chars.length * 8, H);
   g.font = `8px ${family}`;
   g.textBaseline = 'top';
   g.fillStyle = '#fff';
-  chars.forEach((ch, i) => g.fillText(ch, i * 8, 0));
-  const d = g.getImageData(0, 0, c.width, 8).data;
+  chars.forEach((ch, i) => g.fillText(ch, i * 8, PAD));
+  const d = g.getImageData(0, 0, c.width, H).data;
+  const hx = chars.indexOf('H') * 8;
+  let top = PAD;
+  find: for (let y = 0; y < H; y++) for (let x = 0; x < 8; x++) if (d[(y * c.width + hx + x) * 4 + 3] > 110) {
+    top = Math.min(y, H - 8);
+    break find;
+  }
   masks = chars.map((_, i) => {
     const m = new Uint8Array(64);
-    for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) m[y * 8 + x] = d[(y * c.width + i * 8 + x) * 4 + 3] > 110 ? 1 : 0;
+    for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) m[y * 8 + x] = d[((y + top) * c.width + i * 8 + x) * 4 + 3] > 110 ? 1 : 0;
     return m;
   });
   sheets.clear();

@@ -171,4 +171,44 @@ describe('стол', () => {
     rs.tick(10 * 60_000);
     expect(rs.rooms.size).toBe(0);
   });
+
+  it('«Видео партии»: только после конца партии, только своим взятым раундам, до трёх ходов; у ИИ — нет', () => {
+    const r = new Room('ABCD', hooks());
+    r.solo = true;
+    const c = fakeConn();
+    r.seats.push({ uid: 'a', nick: 'Аня', ai: false, rating: 700, games: 0, conn: c, reactAt: 0 });
+    r.start(c, true, 0, true);
+    let t = 0;
+    let checked = false;
+    while (r.phase === 'match' && t < 30 * 60_000) {
+      r.tick((t += 250));
+      const rd = r.match?.round;
+      const lane = rd?.lanes.get(0);
+      if (rd && lane?.shown && !rd.over && !lane.out && t - rd.at > 1500) {
+        // человек решает свою задачу: ходы решения (ответы соперника делает сервер)
+        const pz = rd.puzzles[lane.idx];
+        for (const mv of pz.moves.filter((_, i) => i % 2 === 1)) r.move(c, mv, t);
+      }
+      if (!checked && (r.wins.get(0)?.length ?? 0) > 0) {
+        // посреди партии ролика нет: решения ещё идущих раундов не должны утечь
+        expect(r.replayData(0)).toBeNull();
+        checked = true;
+      }
+    }
+    expect(r.phase).toBe('done');
+    const d = r.replayData(0)!;
+    expect(d.hero).toBe(0);
+    expect(d.moments.length).toBeGreaterThan(0);
+    expect(d.moments.length).toBeLessThanOrEqual(3);
+    expect(d.moments.map((m) => m.n)).toEqual([...d.moments.map((m) => m.n)].sort((a, b) => a - b));
+    expect(Math.min(...d.moments.map((m) => m.ms))).toBe(d.moments[d.hook].ms);
+    // счёт до раунда — меньше итогового, герой — первым в составе
+    for (const m of d.moments) expect(m.before[0]).toBeLessThan(d.scores[0]);
+    expect(d.players[0].nick).toBe('Аня');
+    expect(r.replayData(1)).toBeNull();
+    // новый матч — старые взятые раунды забыты
+    r.again(c, t);
+    expect(r.wins.size).toBe(0);
+    expect(r.replayData(0)).toBeNull();
+  });
 });

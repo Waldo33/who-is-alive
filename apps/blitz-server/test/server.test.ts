@@ -7,6 +7,10 @@ import { signInitData } from '../src/auth';
 import { makeServer } from '../src/server';
 import type { BlitzServer } from '../src/server';
 import { Store } from '../src/store';
+import { Replays } from '../src/replays';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { bank } from './helpers';
 
 const TOKEN = '123456:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
@@ -248,6 +252,7 @@ describe('сервер Блиц-клуба', () => {
     }
     const done = await c.wait('runDone');
     expect(done).toMatchObject({ kind: 'daily', wrongs: 0, place: 1, of: 1 });
+    expect(await c.wait('board')).toMatchObject({ of: 1, top: [{ place: 1, nick: 'Вера', me: true }], friends: [{ place: 1, me: true }] });
     expect(store.player('3')!.streak.days).toBe(1);
     c.send({ t: 'daily' });
     expect((await c.wait('error')).error).toBe('daily_done');
@@ -281,6 +286,7 @@ describe('сервер Блиц-клуба', () => {
     }
     const theirs = await b.wait('runDone');
     expect(theirs.vs).toMatchObject({ nick: 'Аня' });
+    expect(theirs.vsCode).toBe(mine.code);
     expect(store.player('2')!.rivals['1']).toBeTruthy();
     expect(store.player('1')!.rivals['2']).toBeTruthy();
   });
@@ -325,7 +331,8 @@ describe('сервер Блиц-клуба', () => {
     // POST /internal/* — по-прежнему только напрямую, без Caddy
     expect((await http(port, 'POST', '/internal/reload', { 'X-Forwarded-For': '127.0.0.1' }, '{}')).code).toBe(404);
     const c = await client(port);
-    c.send({ t: 'hello', init: init(42, 'Аня') });
+    // id длинный и редкий: короткое «42» встречалось внутри байтов памяти (blitz_memory_rss_bytes 104292352)
+    c.send({ t: 'hello', init: init(918273645, 'Аня') });
     await c.wait('me');
     const m = (await http(port, 'GET', '/metrics')).body;
     expect(m).toMatch(/^blitz_players_online 1$/m);
@@ -334,7 +341,37 @@ describe('сервер Блиц-клуба', () => {
     expect(m).toMatch(/^blitz_players_new_24h 1$/m);
     expect(m).toMatch(/^blitz_errors_total\{source="server"\} 0$/m);
     // имён и id игроков в метриках нет
-    expect(m).not.toMatch(/42|Аня/);
+    expect(m).not.toMatch(/918273645|Аня/);
+    c.ws.close();
+  });
+
+  it('воронка: метка из ссылки (подписана Telegram) или из hello, первая партия — в метриках по источнику', async () => {
+    const { port, store } = await up();
+    const a = await client(port);
+    a.send({ t: 'hello', init: signInitData({ auth_date: String(Math.floor(Date.now() / 1000)), user: JSON.stringify({ id: 51, first_name: 'Аня' }), start_param: 's_shorts' }, TOKEN) });
+    await a.wait('me');
+    expect(store.player('51')?.fun).toEqual({ src: 'shorts' });
+    a.send({ t: 'play' });
+    await a.wait('start');
+    expect(store.player('51')?.fun?.start).toBeGreaterThan(0);
+    // кнопка бота: метка в hello; чужая метка — отказ сообщения целиком
+    const b = await client(port);
+    b.send({ t: 'hello', init: init(52, 'Боря'), src: 'Bad label!' });
+    expect((await b.wait('error')).error).toBe('bad_msg');
+    b.send({ t: 'hello', init: init(52, 'Боря'), src: 'tiktok' });
+    await b.wait('me');
+    expect(store.player('52')?.fun?.src).toBe('tiktok');
+    // старый игрок заходит снова — источник не меняется
+    const c = await client(port);
+    c.send({ t: 'hello', init: init(52, 'Боря'), src: 'threads' });
+    await c.wait('me');
+    expect(store.player('52')?.fun?.src).toBe('tiktok');
+    const m = (await http(port, 'GET', '/metrics')).body;
+    expect(m).toMatch(/^blitz_new_players_total\{src="shorts"\} 1$/m);
+    expect(m).toMatch(/^blitz_funnel_players\{src="shorts",stage="started",window="7d"\} 1$/m);
+    expect(m).toMatch(/^blitz_funnel_players\{src="tiktok",stage="opened",window="1d"\} 1$/m);
+    expect(m).toMatch(/^blitz_funnel_players\{src="tiktok",stage="started",window="1d"\} 0$/m);
+    a.ws.close();
     c.ws.close();
   });
 
@@ -380,5 +417,128 @@ describe('сервер Блиц-клуба', () => {
     const cs = await Promise.all(Array.from({ length: 8 }, () => client(port, { 'X-Forwarded-For': '9.9.9.9' })));
     await expect(client(port, { 'X-Forwarded-For': '9.9.9.9' })).rejects.toThrow();
     for (const c of cs) c.ws.close();
+  });
+});
+
+describe('картинка результата (POST /v1/card)', () => {
+  const jpeg = (n = 2000): Blob => {
+    const b = Buffer.alloc(n, 7);
+    b.set([0xff, 0xd8, 0xff], 0);
+    b.set([0xff, 0xd9], n - 2);
+    return new Blob([new Uint8Array(b)]);
+  };
+
+  it('только своё: чужой вызов и непройденный задачник — 403, без входа — 401; своё — фото у бота, картинка по ссылке', async () => {
+    const asked: [string, string, string][] = [];
+    const store = new Store(null);
+    const bot = {
+      username: 'blitz_test_bot',
+      emoji: {},
+      packName: () => 'x',
+      verify: () => false,
+      onUpdate: async () => undefined,
+      stickers: () => undefined,
+      challengeDone: () => undefined,
+      preparePhoto: async (uid: string, q: string, _l: string, card: string) => (asked.push([uid, q, card]), 'PHOTO1'),
+    };
+    srv = makeServer({ bank: bank(), store, token: TOKEN, bot });
+    await new Promise<void>((r) => srv!.http.listen(0, '127.0.0.1', r));
+    const port = (srv.http.address() as AddressInfo).port;
+    const a = await client(port);
+    a.send({ t: 'hello', init: init(1, 'Аня') });
+    await a.wait('me');
+    const b = await client(port);
+    b.send({ t: 'hello', init: init(2, 'Боря') });
+    await b.wait('me');
+    store.addChallenge({ code: 'AbC123', owner: '1', nick: 'Аня', ids: [], times: [], ms: 40_000, wrongs: 0, at: Date.now(), tries: {} });
+    const post = (q: string, who: string | null, body: Blob = jpeg()) =>
+      fetch(`http://127.0.0.1:${port}/v1/card?q=${q}`, { method: 'POST', headers: who ? { 'x-init': who } : {}, body });
+    expect((await post('c_AbC123', null)).status).toBe(401);
+    expect((await post('c_AbC123', init(1, 'Аня').replace(/hash=\w+/, 'hash=00'))).status).toBe(401);
+    // чужой вызов, который ещё не принят, и задачник, который не пройден
+    expect((await post('c_AbC123', init(2, 'Боря'))).status).toBe(403);
+    expect((await post('d', init(1, 'Аня'))).status).toBe(403);
+    expect((await post('r_ABCD', init(1, 'Аня'))).status).toBe(403);
+    // не JPEG — отказ
+    expect((await post('c_AbC123', init(1, 'Аня'), new Blob(["<svg/>".repeat(50)]))).status).toBe(400);
+    const ok = await post('c_AbC123', init(1, 'Аня'));
+    expect(await ok.json()).toEqual({ id: 'PHOTO1' });
+    // принявший вызов тоже может поделиться своим ответом
+    store.challenge('AbC123', Date.now())!.tries['2'] = 30_000;
+    expect(await (await post('c_AbC123', init(2, 'Боря'))).json()).toEqual({ id: 'PHOTO1' });
+    expect(asked.map((x) => x.slice(0, 2))).toEqual([['1', 'c_AbC123'], ['2', 'c_AbC123']]);
+    const img = await fetch(`http://127.0.0.1:${port}/card/${asked[0][2]}.jpg`);
+    expect(img.headers.get('content-type')).toBe('image/jpeg');
+    expect(Buffer.from(await img.arrayBuffer()).equals(Buffer.from(await jpeg().arrayBuffer()))).toBe(true);
+    expect((await fetch(`http://127.0.0.1:${port}/card/AAAAAAAAAAAAAAAA.jpg`)).status).toBe(404);
+    expect((await fetch(`http://127.0.0.1:${port}/card/..%2Fblitz.json`)).status).toBe(404);
+  });
+
+  it('больше 600 КБ — отказ; больше 10 в минуту с адреса — 429', async () => {
+    const { port, store } = await up();
+    const a = await client(port);
+    a.send({ t: 'hello', init: init(1, 'Аня') });
+    await a.wait('me');
+    store.addChallenge({ code: 'AbC123', owner: '1', nick: 'Аня', ids: [], times: [], ms: 40_000, wrongs: 0, at: Date.now(), tries: {} });
+    const big = await fetch(`http://127.0.0.1:${port}/v1/card?q=c_AbC123`, { method: 'POST', headers: { 'x-init': init(1, 'Аня') }, body: jpeg(700 * 1024) });
+    expect(big.status).toBe(413);
+    const codes: number[] = [];
+    for (let i = 0; i < 10; i++) codes.push((await fetch(`http://127.0.0.1:${port}/v1/card?q=c_AbC123`, { method: 'POST', headers: { 'x-init': init(1, 'Аня') }, body: jpeg() })).status);
+    // без бота — 200 и id null (делиться старым путём), одиннадцатый — 429
+    expect(codes.slice(0, 9).every((c) => c === 200)).toBe(true);
+    expect(codes[9]).toBe(429);
+  });
+});
+
+describe('«Видео партии»', () => {
+  it('делиться — только своим готовым роликом; файл — по строгому адресу; без монтажной — «нет»', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'blitz-srv-replays-'));
+    try {
+      const replays = new Replays(dir, 'http://127.0.0.1:1', Date.now, async () => ({ ok: true, ms: 1 }));
+      const asked: string[] = [];
+      const bot = {
+        username: 'blitz_test_bot',
+        emoji: {},
+        packName: () => 'x',
+        verify: () => false,
+        onUpdate: async () => undefined,
+        stickers: () => undefined,
+        challengeDone: () => undefined,
+        prepareVideo: async (uid: string, id: string) => (asked.push(`${uid}:${id}`), 'VID1'),
+      };
+      srv = makeServer({ bank: bank(), store: new Store(null), token: TOKEN, bot, replays });
+      await new Promise<void>((r) => srv!.http.listen(0, '127.0.0.1', r));
+      const port = (srv.http.address() as AddressInfo).port;
+      const meta = { owner: '1', nick: 'Аня', place: 1, score: '7:5', fastest: 900, lang: 'ru' as const };
+      const id = replays.request(meta, {} as never);
+      await replays.done(id);
+      writeFileSync(join(dir, `${id}.mp4`), 'video');
+      const a = await client(port);
+      const b = await client(port);
+      a.send({ t: 'hello', init: init(1, 'Аня') });
+      b.send({ t: 'hello', init: init(2, 'Боря') });
+      await a.wait('me');
+      await b.wait('me');
+      b.send({ t: 'share', q: `v_${id}` });
+      expect((await b.wait('prepared')).id).toBeNull();
+      a.send({ t: 'share', q: 'v_AAAAAAAAAAAAAAAA' });
+      expect((await a.wait('prepared')).id).toBeNull();
+      a.send({ t: 'share', q: `v_${id}` });
+      expect((await a.wait('prepared')).id).toBe('VID1');
+      expect(asked).toEqual([`1:${id}`]);
+      a.send({ t: 'share', q: 'v_../../etc/pass' });
+      expect((await a.wait('error')).error).toBe('bad_msg');
+      expect(await http(port, 'GET', `/replay/${id}.mp4`)).toMatchObject({ code: 200, body: 'video' });
+      expect((await http(port, 'GET', `/replay/${id}.jpg`)).code).toBe(404);
+      expect((await http(port, 'GET', `/replay/${id}.json`)).code).toBe(404);
+      expect((await http(port, 'GET', '/replay/..%2F..%2Fetc%2Fpasswd.mp4')).code).toBe(404);
+      // не за столом — ролика нет
+      a.send({ t: 'replay', board: 'club' });
+      expect((await a.wait('replay')).state).toBe('none');
+      a.send({ t: 'replay', board: '<x>' });
+      expect((await a.wait('error')).error).toBe('bad_msg');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

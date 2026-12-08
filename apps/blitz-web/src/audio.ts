@@ -3,9 +3,13 @@
  * разблокировка по touchend/click (iOS), после возврата из фона — resume. Цепочка: эффекты и музыка →
  * компрессор → выход; музыка приглушается под важным звуком.
  * Музыка — шаговый секвенсор: в меню — клубный лаунж (джазовые септаккорды, мягкий бас),
- * в партии — напряжённый пульс, к концу раунда быстрее.
+ * в партии — напряжённый пульс, к концу раунда быстрее. Тема доски (boards.ts) чуть меняет музыку:
+ * аккорды, тональность, темп, свинг, тембры и свою «приправу» (фишки казино, бубенцы, сверчки, сонар…).
  */
-export type Sfx = 'tap' | 'move' | 'capture' | 'wrong' | 'freeze' | 'roundWin' | 'roundLose' | 'bolt' | 'tick' | 'special' | 'matchWin' | 'matchLose' | 'reply' | 'sticker' | 'mate' | 'deal' | 'rival' | 'heart' | 'whoosh' | 'join' | 'fog';
+import { boardTheme } from './boards';
+import type { MusicStyle } from './boards';
+
+export type Sfx = 'tap' | 'move' | 'capture' | 'wrong' | 'freeze' | 'roundWin' | 'roundLose' | 'bolt' | 'tick' | 'special' | 'matchWin' | 'matchLose' | 'reply' | 'sticker' | 'mate' | 'deal' | 'rival' | 'heart' | 'whoosh' | 'join' | 'fog' | 'check' | 'shatter' | 'chip';
 
 const KEY = 'blitz:sound';
 const MUSIC_KEY = 'blitz:music';
@@ -29,20 +33,14 @@ const NOTE = (n: number) => 440 * 2 ** ((n - 69) / 12);
 
 export type Song = 'menu' | 'match' | null;
 
-/** Аккорды меню: Cmaj7 – Am7 – Dm7 – G7 (MIDI). */
-const MENU_CHORDS = [
-  [48, 55, 59, 64],
-  [45, 52, 55, 60],
-  [50, 57, 60, 65],
-  [43, 53, 59, 62],
-];
 /** Мелодия меню (по шестнадцатым, -1 — пауза), 4 такта по 16 шагов. */
 const MENU_MELODY = [
   76, -1, -1, 79, -1, 76, -1, 74, -1, -1, 72, -1, -1, -1, -1, -1, 72, -1, -1, 76, -1, 72, -1, 69, -1, -1, 67, -1, -1, -1, -1, -1, 74, -1, -1, 77, -1, 74, -1, 72,
   -1, -1, 69, -1, 72, -1, -1, -1, 71, -1, 74, -1, 77, -1, 76, -1, 74, -1, 71, -1, 67, -1, -1, -1,
 ];
-/** Партия: Am – F – Dm – E, бас на восьмых, «часы» на шестнадцатых. */
-const MATCH_ROOTS = [45, 41, 38, 40];
+
+/** Громкость мелодии по тембру: пила и квадрат ярче синуса — их тише. */
+const LEAD_VOL: Record<OscillatorType, number> = { square: 0.018, sawtooth: 0.014, triangle: 0.04, sine: 0.045, custom: 0.02 };
 
 export class Audio {
   private ctx: BaseAudioContext | null = null;
@@ -62,6 +60,8 @@ export class Audio {
   musicOn = (stored(MUSIC_KEY) ?? stored(KEY)) !== 'off';
 
   constructor() {
+    // монтаж видео партии на сервере (Node): ни окна, ни страницы — только запись (record)
+    if (typeof document === 'undefined') return;
     const unlock = () => this.unlock();
     addEventListener('touchend', unlock, { passive: true });
     addEventListener('click', unlock);
@@ -124,20 +124,29 @@ export class Audio {
     this.wire(ctx);
   }
 
-  /** Музыка в записи: песня `song` с `from` до `to` (с), напряжение — по времени. */
-  score(song: Exclude<Song, null>, from: number, to: number, tension: (t: number) => number = () => 0): void {
-    if (!this.offline || !this.ctx) return;
+  /**
+   * Музыка в записи: песня `song` с `from` до `to` (с), напряжение — по времени. Можно частями (окно за окном:
+   * node-web-audio-api обходит все запланированные ноты на каждом шаге — всё сразу растёт квадратично):
+   * `step` — с какого шага продолжать, ответ — откуда продолжать следующее окно.
+   */
+  score(song: Exclude<Song, null>, from: number, to: number, tension: (t: number) => number = () => 0, step = 0): { t: number; step: number } {
+    if (!this.offline || !this.ctx) return { t: to, step };
     this.song = song;
-    let step = 0;
-    for (let t = from; t < to; ) {
+    const st = boardTheme().music;
+    const menu = song === 'menu';
+    let t = from;
+    while (t < to) {
       this.tension = tension(t);
-      const bpm = song === 'menu' ? 92 : 116 + Math.round(this.tension * 40);
+      const bpm = menu ? st.bpm : st.matchBpm + Math.round(this.tension * 40);
       const dur = 60 / bpm / 4;
-      (song === 'menu' ? this.menuStep : this.matchStep).call(this, step, t, dur);
+      if (menu) this.menuStep(st, step, t, dur);
+      else this.matchStep(st, step, t, dur);
+      this.spice(st, menu, step, t, dur);
       step++;
-      t += song === 'menu' && step % 2 === 1 ? dur * 1.2 : song === 'menu' ? dur * 0.8 : dur;
+      t += menu ? dur * (step % 2 === 1 ? st.swing : 2 - st.swing) : dur;
     }
     this.song = null;
+    return { t, step };
   }
 
   setSound(on: boolean): void {
@@ -170,35 +179,95 @@ export class Audio {
     const ctx = this.ctx;
     if (!ctx || !this.song) return;
     while (this.nextAt < ctx.currentTime + 0.15) {
-      const bpm = this.song === 'menu' ? 92 : 116 + Math.round(this.tension * 40);
+      const st = boardTheme().music;
+      const menu = this.song === 'menu';
+      const bpm = menu ? st.bpm : st.matchBpm + Math.round(this.tension * 40);
       const dur = 60 / bpm / 4;
-      if (this.musicOn) (this.song === 'menu' ? this.menuStep : this.matchStep).call(this, this.step, this.nextAt, dur);
+      if (this.musicOn) {
+        if (menu) this.menuStep(st, this.step, this.nextAt, dur);
+        else this.matchStep(st, this.step, this.nextAt, dur);
+        this.spice(st, menu, this.step, this.nextAt, dur);
+      }
       this.step++;
-      this.nextAt += this.song === 'menu' && this.step % 2 === 1 ? dur * 1.2 : this.song === 'menu' ? dur * 0.8 : dur;
+      // свинг: нечётная шестнадцатая длиннее, чётная короче (в сумме — ровно)
+      this.nextAt += menu ? dur * (this.step % 2 === 1 ? st.swing : 2 - st.swing) : dur;
     }
   }
 
-  private menuStep(i: number, t: number, d: number): void {
+  private menuStep(st: MusicStyle, i: number, t: number, d: number): void {
     const bar = Math.floor(i / 16) % 4;
     const s = i % 16;
-    const ch = MENU_CHORDS[bar];
-    if (s === 0 || s === 10) for (const n of ch.slice(1)) this.tone(NOTE(n), t, d * 5, 'triangle', 0.035, this.musicBus!);
-    if (s % 4 === 0) this.tone(NOTE(ch[0] - 12 + (s === 8 ? 7 : 0)), t, d * 3, 'sine', 0.16, this.musicBus!);
+    const ch = st.chords[bar];
+    const bus = this.musicBus!;
+    if (s === 0 || s === 10) for (const n of ch.slice(1)) this.tone(NOTE(n), t, d * 5, st.pad, st.pad === 'triangle' || st.pad === 'sine' ? 0.035 : 0.014, bus);
+    if (s % 4 === 0) this.tone(NOTE(ch[0] - 12 + (s === 8 ? 7 : 0)), t, d * 3, 'sine', 0.16, bus);
     const m = MENU_MELODY[(i % 64) % MENU_MELODY.length];
-    if (m > 0) this.tone(NOTE(m), t, d * 2.5, 'square', 0.018, this.musicBus!);
-    // щётка по тарелке
-    if (s % 4 === 2) this.hiss(t, 0.05, 0.02, 7000, this.musicBus!);
+    // мелодия одна на все темы — сдвигом тональности и тембром она звучит по-своему
+    if (m > 0) this.tone(NOTE(m + st.shift), t, d * 2.5, st.lead, LEAD_VOL[st.lead], bus);
   }
 
-  private matchStep(i: number, t: number, d: number): void {
+  private matchStep(st: MusicStyle, i: number, t: number, d: number): void {
     const bar = Math.floor(i / 16) % 4;
     const s = i % 16;
-    const root = MATCH_ROOTS[bar];
-    if (s % 2 === 0) this.tone(NOTE(root - 12 + (s % 8 === 6 ? 12 : 0)), t, d * 1.6, 'square', 0.05, this.musicBus!);
+    const root = st.roots[bar];
+    const bus = this.musicBus!;
+    if (s % 2 === 0) this.tone(NOTE(root - 12 + (s % 8 === 6 ? 12 : 0)), t, d * 1.6, st.bass, st.bass === 'sine' ? 0.12 : st.bass === 'triangle' ? 0.09 : 0.05, bus);
     if (s % 4 === 0) this.kick(t);
     // «часы»: тик-так, к концу раунда громче
-    this.hiss(t, 0.02, 0.01 + this.tension * 0.03, s % 2 ? 9000 : 5000, this.musicBus!);
-    if (s === 0 || s === 8) for (const k of [0, 3, 7]) this.tone(NOTE(root + 12 + k + (bar === 3 && k === 3 ? 1 : 0)), t, d * 6, 'triangle', 0.025, this.musicBus!);
+    this.hiss(t, 0.02, 0.01 + this.tension * 0.03, s % 2 ? 9000 : 5000, bus);
+    if (s === 0 || s === 8)
+      for (const k of [0, st.minor[bar] ? 3 : 4, 7]) this.tone(NOTE(root + 12 + k + (bar === 3 && k === 3 ? 1 : 0)), t, d * 6, 'triangle', 0.025, bus);
+  }
+
+  /** «Приправа» темы — свой инструмент поверх аккордов (в партии — реже и тише). */
+  private spice(st: MusicStyle, menu: boolean, i: number, t: number, d: number): void {
+    const s = i % 16;
+    const bus = this.musicBus!;
+    const q = menu ? 1 : 0.6;
+    switch (st.spice) {
+      case 'brush':
+        // щётка по тарелке (в партии её заменяют «часы»)
+        if (menu && s % 4 === 2) this.hiss(t, 0.05, 0.02, 7000, bus);
+        break;
+      case 'chips':
+        // фишки: щелчок на слабую долю и звон монеты раз в такт
+        if (s % 4 === 2) this.hiss(t, 0.02, 0.03 * q, 6000, bus);
+        if (menu && s === 14) [96, 100].forEach((n, k) => this.tone(NOTE(n), t + k * 0.04, 0.12, 'sine', 0.02, bus));
+        break;
+      case 'surf':
+        // прибой: мягкая волна шума раз в два такта
+        if (s === 0 && Math.floor(i / 16) % 2 === 0) this.hiss(t, d * 14, 0.025 * q, 700, bus, 'lowpass');
+        if (menu && s % 4 === 2) this.hiss(t, 0.03, 0.015, 8000, bus);
+        break;
+      case 'gate':
+        // ночной «пульс»: синт на восьмых по верхней ноте аккорда
+        if (menu && s % 2 === 0) this.tone(NOTE(st.chords[Math.floor(i / 16) % 4][3]), t, d * 0.8, 'sawtooth', 0.008, bus);
+        if (s % 4 === 2) this.hiss(t, 0.03, 0.02 * q, 9000, bus);
+        break;
+      case 'bells':
+        // бубенцы на восьмых, звоночек на первую долю
+        if (s % 2 === 0) this.hiss(t, 0.04, (s % 4 === 0 ? 0.03 : 0.018) * q, 9000, bus);
+        if (menu && s === 0) this.tone(NOTE(st.chords[Math.floor(i / 16) % 4][3] + 24), t, 0.3, 'sine', 0.02, bus);
+        break;
+      case 'crickets':
+        // сверчки: быстрые высокие трели
+        if (s === 5 || s === 13) for (let k = 0; k < 3; k++) this.tone(4200 + k * 60, t + k * 0.035, 0.025, 'sine', 0.008 * q, bus);
+        break;
+      case 'wind':
+        // ветер: длинный низкий шум, и колокольчик раз в такт
+        if (s === 0 && Math.floor(i / 16) % 2 === 0) this.hiss(t, d * 24, 0.02 * q, 500, bus, 'lowpass');
+        if (menu && s === 6) this.tone(NOTE(st.chords[Math.floor(i / 16) % 4][2] + 24), t, 0.5, 'sine', 0.015, bus);
+        break;
+      case 'sonar':
+        // сонар: пинг раз в два такта, медленно затухает
+        if (s === 0 && Math.floor(i / 16) % 2 === 1) this.tone(NOTE(91), t, 0.9, 'sine', 0.02 * q, bus, 0.98);
+        break;
+      case 'sizzle':
+        // шкворчание: россыпь коротких щелчков шума
+        if (s % 2 === 1) this.hiss(t, 0.015, 0.012 * q, 5000, bus);
+        if (menu && s % 4 === 2) this.hiss(t, 0.05, 0.02, 7000, bus);
+        break;
+    }
   }
 
   private tone(f: number, t: number, dur: number, type: OscillatorType, vol: number, dest: AudioNode, slide = 0): void {
@@ -216,18 +285,23 @@ export class Audio {
     o.stop(t + dur + 0.02);
   }
 
-  private hiss(t: number, dur: number, vol: number, freq: number, dest: AudioNode): void {
+  private hiss(t: number, dur: number, vol: number, freq: number, dest: AudioNode, type: BiquadFilterType = 'highpass'): void {
     const ctx = this.ctx!;
     const s = ctx.createBufferSource();
     s.buffer = this.noise;
     const f = ctx.createBiquadFilter();
-    f.type = 'highpass';
+    f.type = type;
     f.frequency.value = freq;
     const g = ctx.createGain();
     g.gain.setValueAtTime(vol, t);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     s.connect(f).connect(g).connect(dest);
-    s.start(t, Math.random() * 0.5, dur + 0.02);
+    // длинный шум (прибой, ветер) — по кругу: буфер всего секунда
+    if (dur > 0.4) {
+      s.loop = true;
+      s.start(t, Math.random() * 0.5);
+      s.stop(t + dur + 0.02);
+    } else s.start(t, Math.random() * 0.5, dur + 0.02);
   }
 
   private kick(t: number): void {
@@ -237,9 +311,19 @@ export class Audio {
   /** Важный звук — музыка на полсекунды тише. */
   private duckFor(sec: number, t = this.ctx?.currentTime ?? 0): void {
     if (!this.ctx || !this.duck) return;
-    this.duck.gain.cancelScheduledValues(t);
-    this.duck.gain.setTargetAtTime(0.35, t, 0.02);
-    this.duck.gain.setTargetAtTime(1, t + sec, 0.2);
+    const g = this.duck.gain;
+    g.cancelScheduledValues(t);
+    if (this.offline) {
+      // запись (видео партии на сервере): node-web-audio-api на setTargetAtTime после отмены разгоняет усиление
+      // до бесконечности — там только линейные отрезки
+      g.setValueAtTime(1, t);
+      g.linearRampToValueAtTime(0.35, t + 0.05);
+      g.setValueAtTime(0.35, t + sec);
+      g.linearRampToValueAtTime(1, t + sec + 0.5);
+      return;
+    }
+    g.setTargetAtTime(0.35, t, 0.02);
+    g.setTargetAtTime(1, t + sec, 0.2);
   }
 
   /** Щелчок счётчика: шаг step — тон выше (набегающий рейтинг, прогресс). */
@@ -284,7 +368,21 @@ export class Audio {
         this.tone(147, t, 0.25, 'square', 0.08, o, 0.7);
         break;
       case 'freeze':
-        for (let k = 0; k < 4; k++) this.tone(1800 + k * 300, t + k * 0.04, 0.12, 'sine', 0.05, o);
+        // лёд намерзает: шорох и звенящий подъём
+        this.hiss(t, 0.35, 0.08, 5000, o);
+        for (let k = 0; k < 5; k++) this.tone(1600 + k * 320, t + k * 0.06, 0.14, 'sine', 0.05, o);
+        break;
+      case 'chip':
+        // удар по льду: короткий щелчок и звон
+        this.hiss(t, 0.05, 0.18, 3000, o);
+        this.tone(2400 + Math.random() * 600, t, 0.07, 'triangle', 0.06, o, 0.3);
+        break;
+      case 'shatter':
+        // лёд разлетается: хруст и россыпь звонких осколков вниз
+        this.duckFor(0.4);
+        this.hiss(t, 0.22, 0.35, 2500, o);
+        this.tone(220, t, 0.12, 'triangle', 0.18, o, 0.5);
+        [3400, 2900, 3100, 2500, 2700, 2200].forEach((f, k) => this.tone(f, t + 0.03 + k * 0.035, 0.09, 'sine', 0.05, o));
         break;
       case 'roundWin':
         // решено: удар баса, взлёт арпеджио, звон-россыпь сверху — коротко и сладко
@@ -355,6 +453,10 @@ export class Audio {
         this.tone(230, t, 0.06, 'triangle', 0.25, o, 0.6);
         this.hiss(t, 0.03, 0.2, 2600, o);
         [79, 84].forEach((n, k) => this.tone(NOTE(n), t + 0.08 + k * 0.07, 0.15, 'sine', 0.07, o));
+        break;
+      case 'check':
+        // шах: короткий тревожный «дзынь-дзынь»
+        [88, 88].forEach((n, k) => this.tone(NOTE(n), t + k * 0.09, 0.07, 'square', 0.06, o));
         break;
       case 'fog':
         this.hiss(t, 0.7, 0.12, 900, o);

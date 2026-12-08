@@ -128,20 +128,18 @@ export interface TaskDef {
   social?: boolean;
 }
 
+/**
+ * Задания — по трём делам меню: вызов, стол с друзьями, Задачник дня (партий с ботами в меню нет).
+ * Без `of` — событие вне матча, его засчитывает сервер (`planEvent`) по итогам забега.
+ */
 export const TASKS: readonly TaskDef[] = [
+  { id: 'challenge', goal: 1 },
+  { id: 'challenge60', goal: 1 },
+  { id: 'challengeWin', goal: 1, social: true },
+  { id: 'dailyClean', goal: 1 },
   { id: 'fast5', goal: 1, of: (m) => (m.fastest > 0 && m.fastest <= 5000 ? 1 : 0) },
-  { id: 'streak3', goal: 1, of: (m) => (m.bestStreak >= 3 ? 1 : 0) },
-  { id: 'fork2', goal: 2, of: (m) => m.themes.fork ?? 0 },
-  { id: 'pin2', goal: 2, of: (m) => m.themes.pin ?? 0 },
-  { id: 'mate2x3', goal: 3, of: (m) => m.themes.mateIn2 ?? 0 },
-  { id: 'clean', goal: 1, of: (m) => (m.wrongs === 0 && m.wins > 0 ? 1 : 0) },
-  { id: 'lightning', goal: 1, of: (m) => m.kinds.lightning ?? 0 },
-  { id: 'fog', goal: 1, of: (m) => m.kinds.fog ?? 0 },
-  { id: 'find', goal: 1, of: (m) => m.kinds.find ?? 0 },
-  { id: 'comeback', goal: 1, of: (m) => (m.comeback ? 1 : 0) },
-  { id: 'wins10', goal: 10, of: (m) => m.wins },
   { id: 'friend', goal: 1, of: (m) => (m.humans >= 2 ? 1 : 0), social: true },
-  { id: 'challenge', goal: 1, social: true },
+  { id: 'friendWin', goal: 1, of: (m) => (m.won && m.humans >= 2 ? 1 : 0), social: true },
 ];
 
 export const DAILY_TASK = 'daily';
@@ -199,7 +197,11 @@ export function planMatch(prev: Plan | undefined, day: number, m: MatchSummary):
   return close(plan, day, finished);
 }
 
-/** Событие вне матча: Задачник пройден (`daily`) или вызов принят (`challenge`). */
+/**
+ * Событие вне матча: Задачник пройден (`daily`), без ошибок (`dailyClean`), вызов брошен или принят
+ * (`challenge`), пройден быстрее 60 с (`challenge60`), чужой вызов побит (`challengeWin`), задача забега
+ * быстрее 5 с (`fast5`).
+ */
 export function planEvent(prev: Plan | undefined, day: number, id: string): PlanResult {
   const plan = planToday(prev, day);
   const finished: string[] = [];
