@@ -1638,7 +1638,13 @@ export class App {
       }, 'main');
       y += 52;
     }
-    this.ui.button(gx, 'menu', 16, Math.max(y + 12, gx.h - 60), W - 32, 44, this.t.big.menu, () => this.back());
+    const my = Math.max(y + 12, gx.h - 60);
+    if (r.kind === 'challenge') {
+      // вызов: сразу новый, без захода в меню; «В меню» — рядом
+      const half = Math.floor((W - 32 - 8) / 2);
+      this.ui.button(gx, 'runAgain', 16, my, half, 44, this.t.big.runAgain, () => this.send({ t: 'challenge' }), 'second');
+      this.ui.button(gx, 'menu', 16 + half + 8, my, half, 44, this.t.big.menu, () => this.back(), 'ghost');
+    } else this.ui.button(gx, 'menu', 16, my, W - 32, 44, this.t.big.menu, () => this.back());
   }
 
   /** Таблица дня: свежая — с сервера (место меняется, пока другие решают). */
