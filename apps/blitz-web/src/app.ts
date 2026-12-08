@@ -1762,7 +1762,8 @@ export class App {
     const tabs: ['all' | 'friends', string][] = [['all', this.t.boardAll], ['friends', this.t.boardFriends]];
     tabs.forEach(([id, label], i) => this.ui.button(gx, `tab${id}`, 20 + i * (half + 0), y, half - 4, 28, label, () => (this.boardTab = id), this.boardTab === id ? 'chipOn' : 'chip', 1));
     y += 40;
-    const lonely = this.boardTab === 'friends' && rows.length <= 1;
+    const todo = this.boardTab === 'friends' ? (b.todo ?? []) : [];
+    const lonely = this.boardTab === 'friends' && rows.length <= 1 && !todo.length;
     if (!rows.length || lonely) {
       const h = para(g, lonely ? this.t.boardNoFriends : this.t.boardEmpty, 30, y + 8, W - 60, { color: PAL.mist, scale: 2, lh: 20 });
       y += h + 24;
@@ -1783,6 +1784,14 @@ export class App {
         text(g, `${fmtS(r.ms)} ${this.t.s}`, W - 26, y + 7, { color: r.me ? PAL.amber : PAL.mist, align: 'right' });
         y += rowH;
       });
+    // друзья, что сегодня ещё не решали: без места и времени, тусклые
+    for (const nick of todo.slice(0, Math.max(0, 11 - rows.length))) {
+      gx.panel(16, y, W - 32, rowH - 4, PAL.night, PAL.ink);
+      text(g, '-', 40, y + 7, { color: PAL.slate, align: 'right' });
+      text(g, [...nick].slice(0, 22).join(''), 52, y + 7, { color: PAL.mist });
+      text(g, this.t.boardNotYet, W - 26, y + 7, { color: PAL.slate, align: 'right' });
+      y += rowH;
+    }
     const done = !!this.me?.daily;
     const by = Math.max(y + 12, gx.h - 60);
     if (done) this.ui.button(gx, 'menu', 16, by, W - 32, 44, this.t.big.menu, () => this.back());
