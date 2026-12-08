@@ -159,7 +159,19 @@ export class App {
       fx.shake(performance.now(), 2, 140);
     };
     net.onMsg = (m) => this.onMsg(m);
-    net.onState = (on) => (this.online = on);
+    net.onState = (on) => {
+      this.online = on;
+      // переподключились посреди забега: сервер сам присылает текущую задачу. Не прислал за 4 с —
+      // забег потерян (старый сервер), не висим на мёртвой доске: в меню, кнопка вернёт забег, если он жив
+      if (!on || this.screen !== 'run') return;
+      const at = performance.now();
+      setTimeout(() => {
+        if (this.screen !== 'run' || this.runMsgAt >= at) return;
+        this.run = null;
+        this.go('menu');
+        this.say(this.t.runLost, 3500);
+      }, 4000);
+    };
   }
 
   send(m: ClientMsgT): void {
@@ -187,6 +199,9 @@ export class App {
     this.clearSolution();
     this.go('menu');
   }
+
+  /** Последнее сообщение забега от сервера (проверка после переподключения). */
+  private runMsgAt = 0;
 
   private say(textS: string, ms = 2500): void {
     this.toast = { text: textS, until: performance.now() + ms };
@@ -432,6 +447,7 @@ export class App {
         this.match?.reacts.push({ slot: m.slot, r: m.r, at: now });
         return;
       case 'run': {
+        this.runMsgAt = now;
         const fresh = !this.run || this.run.i !== m.i || this.run.kind !== m.kind;
         this.run = {
           kind: m.kind,
@@ -453,6 +469,7 @@ export class App {
         return;
       }
       case 'runDone':
+        this.runMsgAt = now;
         this.runDone = m;
         this.run = null;
         audio().play(m.vs ? (m.ms < m.vs.ms ? 'matchWin' : 'matchLose') : 'matchWin');

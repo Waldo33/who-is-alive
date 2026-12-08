@@ -291,6 +291,45 @@ describe('сервер Блиц-клуба', () => {
     expect(store.player('1')!.rivals['2']).toBeTruthy();
   });
 
+  it('выкладка посреди вызова: забег переезжает к соседу — та же задача, время и решённые; мусор — 400', async () => {
+    const { port } = await up();
+    const old = srv!;
+    // сосед — новая версия на другом порту
+    const next = makeServer({ bank: bank(), store: new Store(null), token: TOKEN });
+    await new Promise<void>((r) => next.http.listen(0, '127.0.0.1', r));
+    const port2 = (next.http.address() as AddressInfo).port;
+    try {
+      const a = await client(port);
+      a.send({ t: 'hello', init: init(1, 'Аня') });
+      await a.wait('me');
+      a.send({ t: 'challenge' });
+      await a.wait('run');
+      const pz = old.runs.get('1')!.puzzles[0];
+      for (const mv of pz.moves.filter((_, k) => k % 2 === 1)) a.send({ t: 'move', uci: mv });
+      const second = await a.wait('run');
+      expect(second.i).toBe(1);
+      expect((await http(port, 'POST', '/internal/drain', {}, JSON.stringify({ to: `http://127.0.0.1:${port2}` }))).code).toBe(200);
+      await a.wait('move');
+      expect(old.runs.has('1')).toBe(false);
+      const b = await client(port2);
+      b.send({ t: 'hello', init: init(1, 'Аня') });
+      const back = await b.wait('run');
+      expect(back.i).toBe(1);
+      expect(back.ms).toBeGreaterThanOrEqual(second.ms);
+      // ходы принимает сосед: задача решается, дальше третья
+      const pz2 = next.runs.get('1')!.puzzles[1];
+      for (const mv of pz2.moves.filter((_, k) => k % 2 === 1)) b.send({ t: 'move', uci: mv });
+      expect((await b.wait('run')).i).toBe(2);
+      // кривой снимок или снаружи — не принимается
+      expect((await http(port2, 'POST', '/internal/run', {}, JSON.stringify({ uid: '9', run: { kind: 'challenge', ids: ['x'], i: 0 } }))).code).toBe(400);
+      expect((await http(port2, 'POST', '/internal/run', { 'X-Forwarded-For': '1.2.3.4' }, '{}')).code).toBe(404);
+      a.ws.close();
+      b.ws.close();
+    } finally {
+      await next.close();
+    }
+  });
+
   it('мусор и чужие поля отвергаются; поток сообщений закрывает соединение', async () => {
     const { port } = await up();
     const c = await client(port);

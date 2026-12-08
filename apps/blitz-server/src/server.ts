@@ -294,11 +294,26 @@ export function makeServer(o: ServerOpts): BlitzServer {
   const perIp = new Map<string, number>();
   let drainTimer: ReturnType<typeof setInterval> | null = null;
 
+  /** Забеги, переданные соседу (или передаются сейчас). */
+  const handing = new Set<string>();
   const drainStep = (until: number) => {
-    // лобби и забеги — к соседу (телефон переподключится и войдёт заново); матчи доигрываются
+    // лобби — к соседу (телефон переподключится и войдёт заново); матчи доигрываются
     for (const r of [...rooms.rooms.values()]) if (r.phase !== 'match') r.moveOut();
-    for (const c of users.values()) if (!roomOf.get(c) || roomOf.get(c)!.phase !== 'match') c.send({ t: 'move' });
-    const playing = [...rooms.rooms.values()].some((r) => r.phase === 'match');
+    for (const [uid, c] of users) if (roomOf.get(c)?.phase !== 'match' && !runs.has(uid)) c.send({ t: 'move' });
+    // забеги: сначала передать соседу (задача, время, штрафы), потом переподключить телефон;
+    // сосед не принял — доигрывает здесь, как матч
+    for (const [uid, run] of runs) {
+      if (handing.has(uid)) continue;
+      handing.add(uid);
+      void fetch(`${drainTo}/internal/run`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ uid, run: run.snap(Date.now()) }) })
+        .then((r) => {
+          if (!r.ok || runs.get(uid) !== run) return;
+          runs.delete(uid);
+          users.get(uid)?.send({ t: 'move' });
+        })
+        .catch(() => undefined);
+    }
+    const playing = [...rooms.rooms.values()].some((r) => r.phase === 'match') || [...runs.keys()].some((u) => users.has(u));
     if (!playing || Date.now() > until) {
       if (drainTimer) clearInterval(drainTimer);
       drainTimer = null;
@@ -442,6 +457,14 @@ export function makeServer(o: ServerOpts): BlitzServer {
               drainStep(until);
             }
             return send(200, { ok: true, playing: [...rooms.rooms.values()].filter((r) => r.phase === 'match').length });
+          }
+          if (url.pathname === '/internal/run') {
+            // забег от уходящего соседа: игрок переподключится сюда и продолжит с той же задачи
+            const a = j as { uid?: unknown; run?: unknown } | null;
+            const run = a && typeof a.uid === 'string' && a.uid.length <= 64 ? Run.fromSnap(a.run, bank, Date.now()) : null;
+            if (!a || !run) return send(400, { error: 'bad_msg' });
+            runs.set(a.uid as string, run);
+            return send(200, { ok: true });
           }
           if (url.pathname === '/internal/reload') {
             store.reload(new Set(users.keys()));
