@@ -13,11 +13,11 @@
   },
   "dependencies": {
     "@kto/hryuna-core": "workspace:*",
-    "ws": "8.23.0",
+    "ws": "8.23.1",
     "zod": "3.25.76"
   },
   "devDependencies": {
-    "@types/node": "22.20.5",
+    "@types/node": "22.20.7",
     "@types/ws": "8.18.2",
     "esbuild": "0.28.2",
     "tsx": "4.23.15",
