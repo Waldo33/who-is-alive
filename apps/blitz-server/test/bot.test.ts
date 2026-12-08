@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { BADGES, STICKERS } from '@kto/blitz-core';
+import { BADGES, STICKERS, STICKER_ART, packOrder } from '@kto/blitz-core';
 import { BlitzBot, botLang, esc } from '../src/bot';
 import { BOT_TEXT, fmtMs } from '../src/bot-text';
 import { Store } from '../src/store';
@@ -10,7 +10,7 @@ import { Store } from '../src/store';
 const TOKEN = '123456:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
 
 /** Telegram понарошку: запоминает вызовы. */
-function fakeTg(opts: { noSet?: boolean } = {}) {
+function fakeTg(opts: { noSet?: boolean; pack?: string[] } = {}) {
   const calls: { method: string; body: Record<string, unknown> | FormData }[] = [];
   const f = (async (url: string, init: { body: string | FormData }) => {
     const method = String(url).split('/').pop()!;
@@ -24,7 +24,9 @@ function fakeTg(opts: { noSet?: boolean } = {}) {
           ? { id: 'P1' }
           : method.startsWith('getMy')
             ? { name: '', description: '', short_description: '' }
-            : method === 'getStickerSet'
+            : method === 'getStickerSet' && opts.pack && String((body as Record<string, unknown>).name).startsWith('bc')
+              ? { stickers: opts.pack.map((emoji, i) => ({ file_id: `old${i}`, emoji })) }
+              : method === 'getStickerSet'
               ? { stickers: BADGES.map((b, i) => ({ file_id: `f${i}`, emoji: b.emoji, custom_emoji_id: `ce${i}` })) }
               : true;
     return new Response(JSON.stringify({ ok: true, result }));
@@ -229,7 +231,8 @@ describe('бот Блиц-клуба', () => {
     expect(await bot.syncPack('42')).toBe(2);
     const create = tg.calls.find((c) => c.method === 'createNewStickerSet' && (c.body as FormData).get('name') === 'bc42_by_BlitzClubBot')!.body as FormData;
     const list = JSON.parse(String(create.get('stickers'))) as { emoji_list: string[] }[];
-    expect(list.map((s) => s.emoji_list[0])).toEqual(['😱', '👑', '♟']);
+    expect(list.map((s) => s.emoji_list[0])).toEqual(['😱', '😴', '♟']);
+    expect(p.packArt).toBe(STICKER_ART);
     expect(p.pack).toEqual(['blunder', 'mate', 'lure']);
     p.stickers.push('bolt');
     expect(await bot.syncPack('42')).toBe(1);
@@ -238,6 +241,33 @@ describe('бот Блиц-клуба', () => {
     expect(await bot.syncPack('42')).toBe(0);
     // в названии — ссылка на бота
     expect(create.get('title')).toBe('Аня · Блиц-клуб @BlitzClubBot');
+  });
+
+  it('Стикеры 2.0: собранный пак перерисовывается на тех же местах, серии — по порядку', async () => {
+    // в Telegram пак лежит в порядке выдачи, эмодзи — старые (⚡️ — с невидимым селектором)
+    const tg = fakeTg({ pack: ['😱', '👑', '🔥', '⚡\uFE0F', '🔥', '♟'] });
+    const art = mkdtempSync(join(tmpdir(), 'blitz-art-'));
+    for (const s of STICKERS) writeFileSync(join(art, `${s.id}.png`), Buffer.from([137, 80, 78, 71]));
+    const store = new Store(null);
+    const p = store.touch('42', 'Аня', 'ru', 0);
+    p.stickers = ['blunder', 'mate', 'streak3', 'bolt', 'streak7', 'lure'];
+    p.pack = packOrder(new Set(p.stickers));
+    p.packTitle = 'Аня · Блиц-клуб @BlitzClubBot';
+    const bot = new BlitzBot({ token: TOKEN, site: 'https://blitz.example', store, fetch: tg.f, art });
+    await bot.setup();
+    await new Promise((r) => setTimeout(r, 20));
+    const rep = tg.calls.filter((c) => c.method === 'replaceStickerInSet').map((c) => c.body as FormData);
+    const got = Object.fromEntries(rep.map((f) => [f.get('old_sticker'), (JSON.parse(String(f.get('sticker'))) as { emoji_list: string[] }).emoji_list[0]]));
+    expect(got).toEqual({ old0: '😱', old1: '😴', old2: '🔥', old3: '😏', old4: '🔥', old5: '♟' });
+    // 🔥: streak3 — на первом огоньке, streak7 — на втором
+    expect(rep.find((f) => f.get('old_sticker') === 'old2')!.get('s')).toBeTruthy();
+    expect((rep.find((f) => f.get('old_sticker') === 'old2')!.get('s') as File).name).toBe('streak3.png');
+    expect((rep.find((f) => f.get('old_sticker') === 'old4')!.get('s') as File).name).toBe('streak7.png');
+    expect(p.packArt).toBe(STICKER_ART);
+    // второй раз не перерисовывает
+    const n = tg.calls.length;
+    expect(await bot.syncPack('42')).toBe(0);
+    expect(tg.calls.slice(n).some((c) => c.method === 'replaceStickerInSet')).toBe(false);
   });
 
   it('старый пак без ссылки на бота переименовывается при запуске', async () => {

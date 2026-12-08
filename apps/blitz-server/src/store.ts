@@ -43,6 +43,8 @@ export interface PlayerRec {
   pack?: string[];
   /** Название пака в Telegram, с которым он сейчас (сменился формат или ник — переименовать). */
   packTitle?: string;
+  /** Версия рисунков в паке (blitz-core › STICKER_ART); нет — первая. Отстала — бот перерисует пак. */
+  packArt?: number;
   created: number;
   /** Воронка новичка (funnel.ts): откуда пришёл и докуда дошёл. Нет — игрок пришёл до замера (07.12.2026). */
   fun?: Funnel;

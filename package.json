@@ -9,8 +9,10 @@
     "build": "pnpm -r build",
     "lint": "eslint .",
     "typecheck": "pnpm -r typecheck",
-    "test": "pnpm -r test",
-    "sim": "pnpm --filter @kto/game-core sim"
+    "test": "pnpm -r test && pnpm test:media",
+    "test:media": "node --test 'tools/media/test/*.test.mjs'",
+    "sim": "pnpm --filter @kto/game-core sim",
+    "media": "node tools/media/run.mjs"
   },
   "devDependencies": {
     "@eslint/js": "9.39.5",

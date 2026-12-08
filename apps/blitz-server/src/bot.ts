@@ -1,7 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { BADGES, dayOf, packOrder, stickerDef, streakAtRisk } from '@kto/blitz-core';
+import { BADGES, STICKER_ART, dayOf, packOrder, stickerDef, streakAtRisk } from '@kto/blitz-core';
 import { BOT_TEXT, fmtMs } from './bot-text';
 import type { BotLang } from './bot-text';
 import type { ReplayMeta } from './replays';
@@ -173,8 +173,10 @@ export class BlitzBot implements BotLike {
     }
     await soft('menu', () => this.api('setChatMenuButton', { menu_button: { type: 'web_app', text: BOT_TEXT.ru.menu, web_app: { url: this.url() } } }));
     await soft('статусы', () => this.setupEmoji());
-    // старые паки — с новым названием (ссылка на бота в заголовке)
-    if (this.o.art) for (const rec of Object.values(this.o.store.st.players)) if (rec.pack?.length && rec.packTitle !== this.packTitle(rec)) this.stickers(rec.id);
+    // старые паки — с новым названием (ссылка на бота в заголовке) и новыми рисунками (STICKER_ART)
+    if (this.o.art)
+      for (const rec of Object.values(this.o.store.st.players))
+        if (rec.pack?.length && (rec.packTitle !== this.packTitle(rec) || (rec.packArt ?? 1) < STICKER_ART)) this.stickers(rec.id);
   }
 
   /** Название пака: ник, клуб и @бот — по названию видно, где взять такой же. До 64 знаков. */
@@ -480,9 +482,10 @@ export class BlitzBot implements BotLike {
       rec.packTitle = title;
       this.o.store.save();
     }
-    if (!missing.length) return 0;
     const lang = botLang(rec.lang);
     const input = (id: string, k: string) => ({ sticker: `attach://${k}`, format: 'static', emoji_list: [stickerDef(id)?.emoji ?? '♟'] });
+    if (have.length && (rec.packArt ?? 1) < STICKER_ART) await this.redrawPack(uid, name, have, lang, input);
+    if (!missing.length) return 0;
     let added = 0;
     if (!have.length) {
       const form = new FormData();
@@ -498,6 +501,7 @@ export class BlitzBot implements BotLike {
       await this.api('createNewStickerSet', form);
       rec.pack = list;
       rec.packTitle = title;
+      rec.packArt = STICKER_ART;
       added = list.length - 1;
     } else {
       for (const id of missing) {
@@ -523,6 +527,46 @@ export class BlitzBot implements BotLike {
       await this.say(uid, t.stickers(added), [[{ text: t.addPack, url: `https://t.me/addstickers/${name}` }]]).catch(() => undefined);
     }
     return added;
+  }
+
+  /**
+   * Перерисовать собранный пак (выросла STICKER_ART): каждый стикер — replaceStickerInSet на том же месте.
+   * Стикер в паке узнаём по эмодзи — старому (EMOJI_V1) или новому: перерисовка могла оборваться на полпути.
+   * Серии (одинаковый 🔥) идут в паке по возрастанию — как в `have`.
+   */
+  private async redrawPack(uid: string, name: string, have: string[], lang: BotLang, input: (id: string, k: string) => object): Promise<void> {
+    const rec = this.o.store.player(uid)!;
+    const set = await this.api<{ stickers: { file_id: string; emoji?: string }[] }>('getStickerSet', { name });
+    const bare = (e?: string) => (e ?? '').replace(/\uFE0F/g, '');
+    const used = new Set<number>();
+    for (const id of have) {
+      const want = new Set([EMOJI_V1[id], stickerDef(id)?.emoji].map(bare));
+      const i = set.stickers.findIndex((s, j) => !used.has(j) && want.has(bare(s.emoji)));
+      const b = this.file(id, '', lang);
+      if (i < 0 || !b) continue;
+      used.add(i);
+      const form = new FormData();
+      form.append('s', b, `${id}.png`);
+      form.append('user_id', uid);
+      form.append('name', name);
+      form.append('old_sticker', set.stickers[i].file_id);
+      form.append('sticker', JSON.stringify(input(id, 's')));
+      await this.retry(() => this.api('replaceStickerInSet', form));
+    }
+    rec.packArt = STICKER_ART;
+    this.o.store.save();
+  }
+
+  /** Telegram попросил подождать (Too Many Requests: retry after N) — подождать и повторить один раз. */
+  private async retry<T>(f: () => Promise<T>): Promise<T> {
+    try {
+      return await f();
+    } catch (e) {
+      const s = /retry after (\d+)/i.exec(String((e as Error).message));
+      if (!s) throw e;
+      await new Promise((r) => setTimeout(r, Math.min(60, Number(s[1])) * 1000 + 200));
+      return f();
+    }
   }
 
   /**
@@ -566,6 +610,27 @@ export class BlitzBot implements BotLike {
     await read();
   }
 }
+
+/** Эмодзи стикеров первых рисунков (до «Стикеров 2.0», STICKER_ART = 1) — по ним бот узнаёт стикер в старом паке. */
+const EMOJI_V1: Record<string, string> = {
+  blunder: '😱',
+  mate: '👑',
+  planned: '😎',
+  knight: '🐴',
+  promo: '🎉',
+  passant: '🤯',
+  pigeon: '🐦',
+  flag: '⏰',
+  bolt: '⚡',
+  tilt: '🙃',
+  draw: '🤝',
+  streak3: '🔥',
+  streak7: '🔥',
+  streak14: '🔥',
+  streak30: '🔥',
+  plan: '✅',
+  lure: '♟',
+};
 
 export function botFromEnv(store: Store, onError?: (e: unknown, where: string) => void): BlitzBot | null {
   const token = process.env.BLITZ_BOT_TOKEN ?? '';
