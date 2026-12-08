@@ -73,7 +73,7 @@ export function part({ src, image, from = 0, to, dur, crop, box, W, H, bg, overl
   const aIdx = hasAudio ? '0:a' : `${n}:a`;
   if (!hasAudio) ins.push('-f', 'lavfi', '-t', String(len), '-i', 'anullsrc=r=48000:cl=stereo');
   const v = [
-    `[0:v]${crop ? `crop=${crop.join(':')},` : ''}setpts=(PTS-STARTPTS)/${speed},fps=${FPS},scale=${f.w}:${f.h}:flags=${f.flags},setsar=1`,
+    `[0:v]${crop ? `crop=${crop[2]}:${crop[3]}:${crop[0]}:${crop[1]},` : ''}setpts=(PTS-STARTPTS)/${speed},fps=${FPS},scale=${f.w}:${f.h}:flags=${f.flags},setsar=1`,
     `pad=${W}:${H}:${x}:${y}:color=${bg}[base]`,
   ].join(',');
   const fc = [v];

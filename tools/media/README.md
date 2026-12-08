@@ -93,7 +93,7 @@ export default {
 
 ```js
 { make: 'vertical', name: 'short', safe: 'both', bg: 'night', loudness: -14, cover: 2.5,
-  text: { size: 48, color: 'white', box: null },           // стиль надписей по умолчанию
+  text: { size: 48, color: 'white', box: 'ink', border: 'amber' },   // стиль надписей (это и есть умолчание)
   parts: [
     { clip: 'match', from: 0, to: 6, top: 'Крючок', bottom: { ru: '…', en: '…' }, cover: true },
     { clip: 'match', from: 6, to: 14, speed: 1.5, crop: [0, 40, 180, 240], box: [0, 300, 1080, 1300] },
@@ -106,7 +106,8 @@ export default {
 - пиксельный арт увеличивается **только целым множителем** без сглаживания (180×320 → ×6), если не влезает —
   плавно; `scale: 'smooth'` — всегда плавно; `crop` — кусок источника, `box` — куда положить в кадре;
 - надписи `top` / `middle` / `bottom` — пиксельным шрифтом игры (кегль кратен 8), внутри безопасной зоны,
-  с обводкой; `text: { box: 'ink' }` — на плашке; цвета — только имена из `PAL` (`ink`, `night`, `amber`…);
+  на плотной плашке `ink` с рамкой `amber` (поверх пёстрой игры иначе не читается); `text: { box: false }` —
+  без плашки, только обводка; `border: null` — без рамки; цвета — только имена из `PAL` (`ink`, `night`, `amber`…);
 - громкость: −14 LUFS (Shorts, TikTok, Reels), пик ≤ −1 dBTP; `loudness: false` — не трогать;
 - обложка `.jpg` — кадр `cover` (секунды) или середина части с `cover: true` / числом от её начала.
 

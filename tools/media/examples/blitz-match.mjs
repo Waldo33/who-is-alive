@@ -37,9 +37,11 @@ export default {
       make: 'vertical',
       name: 'short',
       safe: 'both',
+      // игра 360×640 на весь кадр не оставляет места для надписи вне безопасной зоны:
+      // берём из записи полосу с игроками, доской и подсказкой (crop) и кладём ниже (box) — сверху место для надписи
       parts: [
-        { clip: 'game', from: 0, to: 8, top: { ru: 'Мат в 1 ход.\nУспеешь первым?', en: 'Mate in 1.\nFind it first?' }, cover: 3 },
-        { clip: 'game', from: 8, to: 18, speed: 1.25 },
+        { clip: 'game', from: 0, to: 8, crop: [0, 55, 360, 480], box: [0, 420, 1080, 1440], top: { ru: 'Мат в 1. Успеешь?', en: 'Mate in 1. Fast?' }, cover: 3 },
+        { clip: 'game', from: 8, to: 18, speed: 1.25, crop: [0, 55, 360, 480], box: [0, 420, 1080, 1440], top: { ru: 'Кто первый — тот забрал', en: 'First one takes it' } },
         { card: { image: 'menu', title: { ru: 'Ищи в Telegram', en: 'Find in Telegram' }, sub: '@blitzclubchess_bot' }, dur: 3.5 },
       ],
     },
