@@ -955,7 +955,8 @@ export class App {
     const bw = W - 40;
     const tall = h >= 620 ? 8 : 0;
     // три кнопки с подписями — посередине свободного места над нижним рядом
-    const block = 52 + 44 * 2 + tall * 3 + 3 * 18 + 2 * 14;
+    const planH = me ? 16 + me.plan.length * 22 + 14 : 0;
+    const block = 52 + 44 * 2 + tall * 3 + 3 * 18 + 2 * 14 + planH;
     y = Math.max(y + 4, Math.round(y + (h - 48 - y - block) / 2));
     const hint = (s: string, at: number) => text(g, s, W / 2, at, { color: PAL.mist, align: 'center' });
     // меню — три дела: вызов (главная кнопка), игра с друзьями, задачник дня; партий с ботами из меню нет
@@ -983,7 +984,28 @@ export class App {
         align: 'center',
       });
     else hint(this.t.menuHint.daily, y + 48 + tall);
-    y += 44 + tall + 18;
+    y += 44 + tall + 18 + 14;
+    // план на день — задания по тем же трём делам; строка открывает карточку «как выполнить»
+    if (me) {
+      const ph = 16 + me.plan.length * 22;
+      gx.panel(12, y, W - 24, ph, PAL.night, me.planDone ? PAL.green : PAL.dusk);
+      text(g, me.planDone ? this.t.planDone : this.t.planTitle, 22, y + 6, { color: me.planDone ? PAL.green : PAL.amber });
+      if (!me.planDone) text(g, this.t.taskTap, W - 22, y + 6, { color: PAL.slate, align: 'right' });
+      me.plan.forEach((p, i) => {
+        const ty = y + 20 + i * 22;
+        const done = p.n >= p.goal;
+        this.ui.add({ id: `task${i}`, x: 12, y: ty - 3, w: W - 24, h: 20, on: () => (this.taskCard = p.id) });
+        text(g, done ? '+' : '-', 22, ty + 2, { color: done ? PAL.green : PAL.slate });
+        text(g, this.t.task[p.id] ?? p.id, 34, ty + 2, { color: done ? PAL.green : PAL.white });
+        if (!done && p.goal <= 1) text(g, '>', W - 22, ty + 2, { color: PAL.amber, align: 'right' });
+        if (p.goal > 1) {
+          gx.box(34, ty + 13, 200, 3, PAL.ink);
+          gx.box(34, ty + 13, Math.round((200 * Math.min(p.n, p.goal)) / p.goal), 3, done ? PAL.green : PAL.amber);
+          text(g, `${Math.min(p.n, p.goal)}/${p.goal}`, W - 22, ty + 2, { color: PAL.slate, align: 'right' });
+        }
+      });
+      y += ph + 10;
+    }
     // нижний ряд
     const by = Math.max(y, h - 40);
     const third = Math.floor((W - 40) / 3);
@@ -1038,11 +1060,11 @@ export class App {
     };
     const theme = TASK_THEME[id];
     const act: [string, () => void] =
-      id === 'daily'
+      id === 'daily' || id === 'dailyClean'
         ? [this.t.big.daily, () => go({ t: 'daily' })]
-        : id === 'challenge'
+        : id.startsWith('challenge') || id === 'fast5'
           ? [this.t.big.challenge, () => go({ t: 'challenge' })]
-          : id === 'friend'
+          : id.startsWith('friend')
             ? [this.t.big.friends, () => go({ t: 'create' })]
             : [theme ? `${this.t.big.play}: ${this.t.themes[theme].toUpperCase()}` : this.t.big.play, () => go(theme ? { t: 'play', theme } : { t: 'play' })];
     this.ui.button(gx, 'taskGo', 28, y + ph - 50, W - 56 - 98, 40, act[0], act[1], 'main', 1);
