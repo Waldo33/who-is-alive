@@ -7,3 +7,5 @@ coverage
 *.tsbuildinfo
 .live-e2e.mjs
 __pycache__/
+# состояние Блиц-сервера при локальном запуске (dev, съёмка tools/media)
+.state/
