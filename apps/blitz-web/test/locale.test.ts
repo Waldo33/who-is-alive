@@ -8,6 +8,12 @@ describe('тексты Блиц-клуба', () => {
     it(`${lang}: крупные строки влезают в экран (≤ 21 знака)`, () => {
       for (const [k, s] of Object.entries(d.big)) expect([...s].length, `${k}: ${s}`).toBeLessThanOrEqual(21);
       for (const s of Object.values(d.kind)) expect([...s].length).toBeLessThanOrEqual(21);
+      // видео партии: крупные строки ролика (×2…×3) и кнопки
+      const r = d.replay;
+      for (const s of [r.hookMate, r.hookMove, r.win, r.place(4)]) expect([...s].length, s).toBeLessThanOrEqual(15);
+      for (const s of [r.cta, r.send, r.story, r.save, r.close]) expect([...s].length, s).toBeLessThanOrEqual(21);
+      // кнопка на итогах — в полстроки рядом с «В меню» (×2: 156 точек — до 9 знаков)
+      for (const s of [r.button, r.making]) expect([...s].length, s).toBeLessThanOrEqual(9);
     });
     it(`${lang}: есть подписи всех стикеров, статусов, заданий и разрядов`, () => {
       for (const s of STICKERS) {

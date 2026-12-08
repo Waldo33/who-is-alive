@@ -137,7 +137,7 @@ void main();
 function renderReplay(root: HTMLElement): void {
   const w = window as unknown as { __replayIn: ReplayIn; __replay: unknown };
   const inp = w.__replayIn;
-  const s = new Replay(root, inp, DICTS[inp.lang]);
+  const s = new Replay(root, inp);
   w.__replay = {
     frames: s.frames,
     fps: REPLAY_FPS,

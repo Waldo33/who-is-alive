@@ -1,7 +1,7 @@
 /* global window, Buffer */
 // Повтор партии (прототип): партия против клубных ботов считается в blitz-core (BlitzMatch, все места — ИИ,
 // герой — место 0), моменты героя выбираются здесь, кадры рисует src/replay.ts в Chromium, склейка — ffmpeg.
-//   node scripts/replay.mjs --seed 7 --theme club --lang ru --out папка
+//   node scripts/replay.mjs --seed 11 --theme club --lang ru --out папка
 // Нужен собранный dist/blitz.html (scripts/build.mjs --single) — скрипт собирает его сам.
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -90,6 +90,7 @@ const inp = {
 };
 console.log(`моменты: ${moments.map((w) => `р${w.n} ${w.kind} ${w.ms} мс ${w.bonus.join('+')}`).join('; ')}`);
 
+if (arg('json', '')) writeFileSync(arg('json'), JSON.stringify(inp));
 if (process.argv.includes('--dry')) process.exit(0);
 execFileSync(process.execPath, ['scripts/build.mjs', '--single'], { cwd: root, stdio: 'inherit' });
 const browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {});

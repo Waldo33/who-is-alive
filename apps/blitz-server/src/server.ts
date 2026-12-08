@@ -6,6 +6,8 @@ import type { RawData, WebSocket } from 'ws';
 import { dailySet, dayOf } from '@kto/blitz-core';
 import type { Bank, MatchSummary, MyResult, ServerMsg } from '@kto/blitz-core';
 import { CARD_ID, CARD_MAX_BYTES, Cards, isJpeg } from './cards';
+import { REPLAY_ID, Replays, metaOf, sendFile } from './replays';
+import type { ReplayMeta } from './replays';
 import { cleanNick, devUser, tgNick, rudeNick, verifyInitData } from './auth';
 import { funnelMetrics, markBack, sourceOf } from './funnel';
 
@@ -37,6 +39,8 @@ const MSG_PER_SEC = 20;
 const SHARE_PER_MIN = 10;
 /** Картинок результата с одного адреса в минуту (POST /v1/card — до 600 КБ каждая). */
 const CARDS_PER_MIN = 10;
+/** «Видео партии» — не больше стольких роликов на игрока в час. */
+const REPLAYS_PER_HOUR = 12;
 /** Отчётов об ошибках с одного адреса в минуту (POST /v1/errors — без входа, кто угодно). */
 const ERRORS_PER_MIN = 10;
 /** Сколько ждать, пока доиграются матчи (матч — до ~10 минут). */
@@ -57,6 +61,8 @@ export interface BotLike {
   prepare?(uid: string, query: string, lang: 'ru' | 'en'): Promise<string | null>;
   /** Готовое сообщение с картинкой результата (карточка из cards.ts). */
   preparePhoto?(uid: string, query: string, lang: 'ru' | 'en', card: string): Promise<string | null>;
+  /** Готовое сообщение с «Видео партии» (replays.ts): подпись — из meta сервера. */
+  prepareVideo?(uid: string, id: string, meta: ReplayMeta): Promise<string | null>;
   /** Вебхук на месте и очередь Telegram — сторожу (GET /tg/status). */
   status?(): Promise<Record<string, unknown>>;
   /** Счётчики для /metrics. */
@@ -73,6 +79,8 @@ export interface Stats {
   challengesNew: number;
   challengesReplies: number;
   rejected: number;
+  /** Готовых сообщений с «Видео партии» (кнопка «Отправить»). */
+  replaysShared: number;
   /** Новые игроки по источнику (воронка, funnel.ts). */
   newBySrc: Record<string, number>;
 }
@@ -102,6 +110,8 @@ export interface ServerOpts {
   errors?: ErrorBook;
   /** Картинки результата для Telegram; нет — в памяти. */
   cards?: Cards;
+  /** «Видео партии»; нет — роликов нет. */
+  replays?: Replays;
 }
 
 /** Внутренние маршруты — только изнутри машины и не через Caddy (он ставит X-Forwarded-For). */
@@ -181,7 +191,8 @@ export function makeServer(o: ServerOpts): BlitzServer {
   let drainTo = '';
   const errors = o.errors ?? new ErrorBook(VERSION, now);
   const cards = o.cards ?? new Cards(null, now);
-  const stats: Stats = { logins: 0, matchesPeople: 0, matchesAi: 0, matchSeats: 0, daily: 0, challengesNew: 0, challengesReplies: 0, rejected: 0, newBySrc: {} };
+  const replays = o.replays ?? new Replays(null, null, now);
+  const stats: Stats = { logins: 0, matchesPeople: 0, matchesAi: 0, matchSeats: 0, daily: 0, challengesNew: 0, challengesReplies: 0, rejected: 0, replaysShared: 0, newBySrc: {} };
   /** Ошибка сервера: в трекер и в журнал (первый случай группы и дальше каждый сотый — без потока строк). */
   const fail = (what: string, e: unknown) => {
     const g = errors.capture('server', e);
@@ -329,6 +340,14 @@ export function makeServer(o: ServerOpts): BlitzServer {
       );
       return;
     }
+    // «Видео партии» и обложка — Telegram и телефон берут по ссылке (адрес случайный, живёт 2 суток; Range — для iPhone)
+    const replayPath = /^\/replay\/([A-Za-z0-9_-]{16})\.(mp4|jpg)$/.exec(url.pathname);
+    if ((req.method === 'GET' || req.method === 'HEAD') && replayPath && REPLAY_ID.test(replayPath[1])) {
+      const ext = replayPath[2] as 'mp4' | 'jpg';
+      const f = replays.file(replayPath[1], ext);
+      if (!f) return send(404, { error: 'not_found' });
+      return sendFile(req, res, f, ext === 'mp4' ? 'video/mp4' : 'image/jpeg');
+    }
     // картинка результата — Telegram забирает её по ссылке из сообщения (адрес случайный, живёт 2 суток)
     const cardPath = /^\/card\/([A-Za-z0-9_-]{16})\.jpg$/.exec(url.pathname);
     if (req.method === 'GET' && cardPath && CARD_ID.test(cardPath[1])) {
@@ -450,6 +469,18 @@ export function makeServer(o: ServerOpts): BlitzServer {
   };
   const errRate = perMinute(ERRORS_PER_MIN);
   const cardRate = perMinute(CARDS_PER_MIN);
+  /** Роликов на игрока в час (монтаж — секунды процессора). */
+  const replayHits = new Map<string, number[]>();
+  const replayRate = {
+    hit(uid: string, t: number): boolean {
+      const a = (replayHits.get(uid) ?? []).filter((x) => t - x < 3600_000);
+      if (a.length >= REPLAYS_PER_HOUR) return false;
+      a.push(t);
+      replayHits.set(uid, a);
+      if (replayHits.size > 10_000) replayHits.clear();
+      return true;
+    },
+  };
 
   /** Метрики в формате Prometheus: сейчас (онлайн, столы), с запуска (счётчики), по учёту (игроки за день). */
   const metrics = (): string => {
@@ -493,6 +524,11 @@ export function makeServer(o: ServerOpts): BlitzServer {
       `blitz_challenges_total{kind="new"} ${stats.challengesNew}`,
       `blitz_challenges_total{kind="reply"} ${stats.challengesReplies}`,
       `blitz_ws_rejected_total ${stats.rejected}`,
+      `blitz_replays_total{state="asked"} ${replays.stats.asked}`,
+      `blitz_replays_total{state="made"} ${replays.stats.made}`,
+      `blitz_replays_total{state="failed"} ${replays.stats.failed}`,
+      `blitz_replays_total{state="shared"} ${stats.replaysShared}`,
+      `blitz_replay_last_ms ${replays.stats.lastMs}`,
       ...Object.entries(stats.newBySrc).map(([k, v]) => `blitz_new_players_total{src="${k}"} ${v}`),
       ...funnelMetrics(Object.values(store.st.players), t),
       ...Object.entries(errors.total).map(([k, v]) => `blitz_errors_total{source="${k}"} ${v}`),
@@ -672,6 +708,19 @@ export function makeServer(o: ServerOpts): BlitzServer {
       if (self.draining && ['play', 'create', 'join', 'daily', 'challenge'].includes(m.t)) return conn.send({ t: 'move' });
       switch (m.t) {
         case 'share': {
+          if (m.q.startsWith('v_')) {
+            // «Видео партии» — только своё; подпись и цифры — из meta сервера
+            const id = m.q.slice(2);
+            const meta = replays.meta(id);
+            const bot = o.bot;
+            if (!meta || meta.owner !== uid || replays.state(id) !== 'ready' || !bot?.prepareVideo || !shareRate.hit(uid, t)) return conn.send({ t: 'prepared', q: m.q, id: null });
+            stats.replaysShared++;
+            void bot.prepareVideo(uid, id, meta).then(
+              (pid) => conn.send({ t: 'prepared', q: m.q, id: pid }),
+              () => conn.send({ t: 'prepared', q: m.q, id: null }),
+            );
+            return;
+          }
           // карточка — только своего стола или своего вызова; ответ — id готового сообщения или пусто (запасной путь)
           const mine = m.q.startsWith('r_') ? room?.code === m.q.slice(2) : store.challenge(m.q.slice(2), t)?.owner === uid;
           const bot = o.bot;
@@ -680,6 +729,32 @@ export function makeServer(o: ServerOpts): BlitzServer {
             (id) => conn.send({ t: 'prepared', q: m.q, id }),
             () => conn.send({ t: 'prepared', q: m.q, id: null }),
           );
+          return;
+        }
+        case 'replay': {
+          // «Видео партии»: только своя последняя партия этого стола, данные — из матча на сервере, один ролик
+          // на игрока за партию; тема доски — с телефона (незнакомую монтажная заменит клубной)
+          const r = room;
+          const slot = r ? r.slotOf(conn) : -1;
+          if (!r || slot < 0 || !replays.on) return conn.send({ t: 'replay', state: 'none' });
+          const watch = (id: string) =>
+            void replays.done(id).then((st) => {
+              const c = users.get(uid);
+              if (st !== 'making') c?.send({ t: 'replay', state: st, id });
+            });
+          const have = r.replays.get(slot);
+          if (have) {
+            const st = replays.state(have);
+            conn.send({ t: 'replay', state: st, id: have });
+            if (st === 'making') watch(have);
+            return;
+          }
+          const data = r.replayData(slot);
+          if (!data || !replayRate.hit(uid, t)) return conn.send({ t: 'replay', state: 'none' });
+          const id = replays.request(metaOf(uid, data, lang), { ...data, lang, bot: o.bot?.username ?? '', theme: m.board });
+          r.replays.set(slot, id);
+          conn.send({ t: 'replay', state: 'making', id });
+          watch(id);
           return;
         }
         case 'nick': {

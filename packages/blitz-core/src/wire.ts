@@ -115,6 +115,11 @@ export type ServerMsg =
   | { t: 'move'; url?: string }
   | { t: 'pong'; n: number }
   | { t: 'error'; error: string }
+  /**
+   * «Видео партии» (просьба — ClientMsg `replay`): none — ролика не будет (нет взятых раундов, монтажная выключена),
+   * making — монтируется, ready — готов (`/replay/<id>.mp4`, обложка — `.jpg`), failed — не вышел.
+   */
+  | { t: 'replay'; state: 'none' | 'making' | 'ready' | 'failed'; id?: string }
   /** Готовое сообщение для shareMessage; null — делиться старым путём. */
   | { t: 'prepared'; q: string; id: string | null };
 
@@ -140,8 +145,10 @@ export type ClientMsgT =
   | { t: 'ping'; n: number }
   /** Сменить ник; пустой — вернуть имя из Telegram. */
   | { t: 'nick'; nick: string }
-  /** Подготовить карточку для WebApp.shareMessage: «r_КОД» — свой стол, «c_КОД» — свой вызов. */
-  | { t: 'share'; q: string };
+  /** Подготовить карточку для WebApp.shareMessage: «r_КОД» — свой стол, «c_КОД» — свой вызов, «v_id» — своё видео партии. */
+  | { t: 'share'; q: string }
+  /** «Видео партии» своей последней партии; board — тема доски телефона (boards.ts). */
+  | { t: 'replay'; board: string };
 
 /** Реакции между раундами (без свободного чата — модерация не нужна). */
 export const REACTIONS = 6;

@@ -60,6 +60,8 @@ export class Audio {
   musicOn = (stored(MUSIC_KEY) ?? stored(KEY)) !== 'off';
 
   constructor() {
+    // монтаж видео партии на сервере (Node): ни окна, ни страницы — только запись (record)
+    if (typeof document === 'undefined') return;
     const unlock = () => this.unlock();
     addEventListener('touchend', unlock, { passive: true });
     addEventListener('click', unlock);
@@ -122,14 +124,18 @@ export class Audio {
     this.wire(ctx);
   }
 
-  /** Музыка в записи: песня `song` с `from` до `to` (с), напряжение — по времени. */
-  score(song: Exclude<Song, null>, from: number, to: number, tension: (t: number) => number = () => 0): void {
-    if (!this.offline || !this.ctx) return;
+  /**
+   * Музыка в записи: песня `song` с `from` до `to` (с), напряжение — по времени. Можно частями (окно за окном:
+   * node-web-audio-api обходит все запланированные ноты на каждом шаге — всё сразу растёт квадратично):
+   * `step` — с какого шага продолжать, ответ — откуда продолжать следующее окно.
+   */
+  score(song: Exclude<Song, null>, from: number, to: number, tension: (t: number) => number = () => 0, step = 0): { t: number; step: number } {
+    if (!this.offline || !this.ctx) return { t: to, step };
     this.song = song;
     const st = boardTheme().music;
     const menu = song === 'menu';
-    let step = 0;
-    for (let t = from; t < to; ) {
+    let t = from;
+    while (t < to) {
       this.tension = tension(t);
       const bpm = menu ? st.bpm : st.matchBpm + Math.round(this.tension * 40);
       const dur = 60 / bpm / 4;
@@ -140,6 +146,7 @@ export class Audio {
       t += menu ? dur * (step % 2 === 1 ? st.swing : 2 - st.swing) : dur;
     }
     this.song = null;
+    return { t, step };
   }
 
   setSound(on: boolean): void {
@@ -304,9 +311,19 @@ export class Audio {
   /** Важный звук — музыка на полсекунды тише. */
   private duckFor(sec: number, t = this.ctx?.currentTime ?? 0): void {
     if (!this.ctx || !this.duck) return;
-    this.duck.gain.cancelScheduledValues(t);
-    this.duck.gain.setTargetAtTime(0.35, t, 0.02);
-    this.duck.gain.setTargetAtTime(1, t + sec, 0.2);
+    const g = this.duck.gain;
+    g.cancelScheduledValues(t);
+    if (this.offline) {
+      // запись (видео партии на сервере): node-web-audio-api на setTargetAtTime после отмены разгоняет усиление
+      // до бесконечности — там только линейные отрезки
+      g.setValueAtTime(1, t);
+      g.linearRampToValueAtTime(0.35, t + 0.05);
+      g.setValueAtTime(0.35, t + sec);
+      g.linearRampToValueAtTime(1, t + sec + 0.5);
+      return;
+    }
+    g.setTargetAtTime(0.35, t, 0.02);
+    g.setTargetAtTime(1, t + sec, 0.2);
   }
 
   /** Щелчок счётчика: шаг step — тон выше (набегающий рейтинг, прогресс). */

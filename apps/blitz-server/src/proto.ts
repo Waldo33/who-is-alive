@@ -25,6 +25,9 @@ export const ClientMsg = z.discriminatedUnion('t', [
   z.object({ t: z.literal('challenge'), code: z.string().regex(/^[A-Za-z0-9]{6}$/).optional() }),
   z.object({ t: z.literal('ping'), n: z.number().int().min(0).max(1e9) }),
   z.object({ t: z.literal('nick'), nick: z.string().max(64) }),
-  z.object({ t: z.literal('share'), q: z.string().regex(/^(r_[A-Z]{4}|c_[A-Za-z0-9]{6})$/) }),
+  // v_<id> — «Видео партии» (только своё — проверяет сервер)
+  z.object({ t: z.literal('share'), q: z.string().regex(/^(r_[A-Z]{4}|c_[A-Za-z0-9]{6}|v_[A-Za-z0-9_-]{16})$/) }),
+  // «Видео партии» своей последней партии: тема доски телефона (незнакомая — клубная), остальное знает сервер
+  z.object({ t: z.literal('replay'), board: z.string().regex(/^[a-z]{2,12}$/) }),
 ]);
 export type ClientMsg = z.infer<typeof ClientMsg>;

@@ -11,7 +11,7 @@ import type { PlayerRec } from './store';
  * Метка — только из списка ниже: в метриках у неё своя строка, и перебором меток их не размножить.
  * Наружу (/metrics) — только числа по источникам, без id и имён.
  */
-export const SOURCES = ['shorts', 'youtube', 'tiktok', 'threads', 'reels', 'insta', 'vk', 'tg', 'massovka', 'site', 'bot', 'invite', 'challenge', 'direct', 'other'] as const;
+export const SOURCES = ['shorts', 'youtube', 'tiktok', 'threads', 'reels', 'insta', 'vk', 'tg', 'massovka', 'replay', 'site', 'bot', 'invite', 'challenge', 'direct', 'other'] as const;
 export type Source = (typeof SOURCES)[number];
 
 const KNOWN = new Set<string>(SOURCES);

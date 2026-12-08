@@ -185,6 +185,20 @@ describe('бот Блиц-клуба', () => {
     expect(await bot.preparePhoto('3', 'c_AbC123', 'ru', 'abcdefghijklmnop')).toBeNull();
   });
 
+  it('видео партии: ролик и обложка по ссылке сайта, подпись из учёта сервера с экранированным ником, чужое — null', async () => {
+    const tg = fakeTg();
+    const bot = new BlitzBot({ token: TOKEN, site: 'https://blitz.example', store: new Store(null), fetch: tg.f });
+    await bot.setup();
+    const meta = { owner: '2', nick: '<Боря>', place: 1, score: '7:5', fastest: 900, lang: 'en' as const };
+    expect(await bot.prepareVideo('1', 'abcdefghijklmnop', meta)).toBeNull();
+    expect(await bot.prepareVideo('2', 'abcdefghijklmnop', meta)).toBe('P1');
+    type Res = { result: Record<string, unknown> & { caption: string; reply_markup: { inline_keyboard: { url: string }[][] } } };
+    const r = (tg.calls.at(-1)!.body as Res).result;
+    expect(r).toMatchObject({ type: 'video', mime_type: 'video/mp4', video_url: 'https://blitz.example/replay/abcdefghijklmnop.mp4', thumbnail_url: 'https://blitz.example/replay/abcdefghijklmnop.jpg' });
+    expect(r.caption).toBe(BOT_TEXT.en.replayCard('&lt;Боря&gt;', 1, '7:5', fmtMs(900, 'en')));
+    expect(r.reply_markup.inline_keyboard[0][0].url).toBe('https://t.me/BlitzClubBot?startapp=s_replay');
+  });
+
   it('напоминание о серии — вечером, раз в день, только тем, кто разрешил', async () => {
     const tg = fakeTg();
     const store = new Store(null);

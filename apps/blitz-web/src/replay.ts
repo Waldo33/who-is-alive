@@ -2,92 +2,37 @@ import { Chess } from 'chess.js';
 import type { Square } from 'chess.js';
 import { PAL, PLAYER_COLORS } from '@kto/assets';
 import { RANKS, rankOf, viewOf } from '@kto/blitz-core';
-import type { Puzzle, PuzzleView, RoundKind } from '@kto/blitz-core';
+import type { PuzzleView, ReplayData, ReplayWin } from '@kto/blitz-core';
 import { rankIcon } from './art';
 import { audio } from './audio';
 import type { Sfx } from './audio';
 import { BOARD_PX, BoardView } from './board';
-import { boardTheme, setBoardTheme } from './boards';
+import { BOARD_THEMES, boardTheme, setBoardTheme } from './boards';
 import type { BoardId } from './boards';
 import { text } from './font';
 import { fx } from './fx';
 import { Gfx, W } from './gfx';
+import { DICTS } from './locale';
 import type { Dict, Lang } from './locale';
 
 /**
- * Повтор партии (прототип): ролик 360×640 (×3 = 1080×1920) из настоящей партии — крючок «Найдёшь мат?»,
- * три хода героя с бегущим временем, итог стола, призыв. Без частиц, салюта, тряски и вспышек: движутся только
- * фигуры и цифры. Кадры — по своему времени (не по часам страницы). Собирает видео `scripts/replay.mjs`.
+ * «Видео партии»: ролик 360×640 (на выходе — целое увеличение) из настоящей партии — крючок «Найдёшь мат?»,
+ * до трёх ходов героя с бегущим временем, итог стола, призыв. Без частиц, салюта, тряски и вспышек: движутся
+ * только фигуры и цифры. Кадры — по своему времени (не по часам страницы), страница не нужна: монтирует
+ * сервер (apps/blitz-server › replay-worker.ts, холсты — setCanvasFactory), прототип — scripts/replay.mjs.
+ * Длина — от партии: 1 ход ≈ 13 с, 3 хода ≈ 21 с.
  */
 export const REPLAY_H = 640;
-export const REPLAY_FPS = 30;
+export const REPLAY_FPS = 24;
 
-export interface ReplayMoment {
-  n: number;
-  kind: RoundKind;
-  /** Задачи раунда (у «Молнии» — три, показываем последнюю). */
-  puzzles: Puzzle[];
-  /** Время героя, мс от показа доски. */
-  ms: number;
-  bonus: string[];
-  /** Счёт до раунда. */
-  before: number[];
-}
-
-export interface ReplayIn {
+/** Что монтировать: данные партии (сервер), язык, тема доски игрока, имя бота для призыва. */
+export interface ReplayIn extends ReplayData {
   lang: Lang;
   bot: string;
   theme: BoardId;
-  hero: number;
-  players: { nick: string; rating: number }[];
-  target: number;
-  scores: number[];
-  winner: number;
-  rating0: number;
-  rating: number;
-  moments: ReplayMoment[];
-  /** Какой из моментов — крючок (самый быстрый). */
-  hook: number;
 }
 
-const TXT = {
-  ru: {
-    club: 'БЛИЦ-КЛУБ',
-    hookMate: 'НАЙДЁШЬ МАТ?',
-    hookMove: 'НАЙДЁШЬ ХОД?',
-    moveW: 'Ход белых',
-    moveB: 'Ход чёрных',
-    mateIn: (n: number) => `мат в ${n}`,
-    winIn: (n: number) => `выигрыш в ${n}`,
-    round: 'РАУНД',
-    s: 'с',
-    third: '3-й мат подряд',
-    win: 'ПОБЕДА',
-    place: (k: number) => `${k} МЕСТО`,
-    rating: 'Рейтинг',
-    cta: 'ОБГОНИ МЕНЯ',
-    sub: 'Шахматные задачи наперегонки',
-    tg: 'в Telegram',
-  },
-  en: {
-    club: 'BLITZ CLUB',
-    hookMate: 'FIND THE MATE?',
-    hookMove: 'FIND THE MOVE?',
-    moveW: 'White to move',
-    moveB: 'Black to move',
-    mateIn: (n: number) => `mate in ${n}`,
-    winIn: (n: number) => `win in ${n}`,
-    round: 'ROUND',
-    s: 's',
-    third: '3rd mate in a row',
-    win: 'VICTORY',
-    place: (k: number) => `${k}${k === 2 ? 'ND' : k === 3 ? 'RD' : 'TH'} PLACE`,
-    rating: 'Rating',
-    cta: 'BEAT MY TIME',
-    sub: 'Chess puzzles, first one wins',
-    tg: 'in Telegram',
-  },
-};
+export const isBoardId = (s: string): s is BoardId => BOARD_THEMES.some((t) => t.id === s);
 
 /** Тайминги, мс. */
 const HOOK = 3000;
@@ -102,13 +47,13 @@ const CTA = 3000;
 const BOARD_Y = 196;
 const TOP = 30;
 
-const fmt = (ms: number, lang: Lang) => {
+const fmt = (ms: number, lang: Lang): string => {
   const s = (ms / 1000).toFixed(1);
   return lang === 'ru' ? s.replace('.', ',') : s;
 };
 
 interface Seg {
-  m: ReplayMoment;
+  m: ReplayWin;
   view: PuzzleView;
   /** Ходы героя и ответы (без хода соперника в начале). */
   moves: string[];
@@ -130,22 +75,26 @@ export class Replay {
   readonly gx: Gfx;
   readonly frames: number;
   readonly end: number;
+  /** Кадр для обложки: крючок уже на доске. */
+  readonly cover = Math.round(1.5 * REPLAY_FPS);
   private board = new BoardView();
   private segs: Seg[] = [];
   private cues: Cue[] = [];
-  private t: (typeof TXT)['ru'];
+  private t: Dict['replay'];
+  private d: Dict;
   private hookView: PuzzleView;
   private resultAt: number;
   private ctaAt: number;
 
   constructor(
-    root: HTMLElement,
+    root: HTMLElement | null,
     readonly r: ReplayIn,
-    readonly d: Dict,
   ) {
     setBoardTheme(r.theme);
+    fx.clear();
     this.gx = new Gfx(root, REPLAY_H);
-    this.t = TXT[r.lang];
+    this.d = DICTS[r.lang];
+    this.t = this.d.replay;
     const b = this.board;
     b.x = Math.floor((W - BOARD_PX) / 2);
     b.y = BOARD_Y;
@@ -254,13 +203,13 @@ export class Replay {
     const t = this.t;
     const seg = this.segs.find((s) => now >= s.at && now < s.end);
     this.strip(TOP - 6, 150);
-    text(g, t.club, W / 2, TOP, { color: PAL.amber, align: 'center' });
+    text(g, this.d.big.title, W / 2, TOP, { color: PAL.amber, align: 'center' });
     if (!seg) {
       // крючок
       const v = this.hookView;
       text(g, v.mate ? t.hookMate : t.hookMove, W / 2, TOP + 26, { scale: 3, color: PAL.white, align: 'center' });
-      const goal = v.mate ? t.mateIn(v.n) : t.winIn(v.n);
-      text(g, `${v.color === 'w' ? t.moveW : t.moveB} · ${goal}`, W / 2, TOP + 64, { scale: 1, color: PAL.mist, align: 'center' });
+      const goal = v.mate ? this.d.mateIn(v.n) : this.d.winIn(v.n);
+      text(g, `${v.color === 'w' ? this.d.moveW : this.d.moveB} · ${goal}`, W / 2, TOP + 64, { scale: 1, color: PAL.mist, align: 'center' });
       this.board.draw(gx, now);
       // таймер стоит на нуле, мигает двоеточие ожидания
       this.drawClock(0, false, now);
@@ -269,11 +218,11 @@ export class Replay {
     const m = seg.m;
     // особый раунд — крупно его название, номер раунда — мелко в строке под ним
     const kind = this.d.kind[m.kind];
-    text(g, kind || `${t.round} ${m.n}`, W / 2, TOP + 26, { scale: 2, color: kind ? PAL.yellow : PAL.white, align: 'center' });
+    text(g, kind || `${this.d.big.round} ${m.n}`, W / 2, TOP + 26, { scale: 2, color: kind ? PAL.yellow : PAL.white, align: 'center' });
     const v = seg.view;
-    const goal = v.mate ? t.mateIn(v.n) : t.winIn(v.n);
-    const task = m.kind === 'lightning' ? t.third : `${v.color === 'w' ? t.moveW : t.moveB} · ${goal}`;
-    const roundNo = `${t.round[0]}${t.round.slice(1).toLowerCase()} ${m.n}`;
+    const goal = v.mate ? this.d.mateIn(v.n) : this.d.winIn(v.n);
+    const task = m.kind === 'lightning' ? t.third : `${v.color === 'w' ? this.d.moveW : this.d.moveB} · ${goal}`;
+    const roundNo = `${t.round} ${m.n}`;
     text(g, kind ? `${roundNo} · ${task}` : task, W / 2, TOP + 52, { color: PAL.mist, align: 'center' });
     const solved = now >= seg.doneAt + 200;
     const scores = m.before.slice();
@@ -298,7 +247,7 @@ export class Replay {
     const g = this.gx.g;
     const y = BOARD_Y + BOARD_PX + 14;
     this.strip(y - 6, 66);
-    const s = `${fmt(ms, this.r.lang)} ${this.t.s}`;
+    const s = `${fmt(ms, this.r.lang)} ${this.d.s}`;
     const blink = !stopped && ms === 0 && (now >> 9) % 2 === 0;
     text(g, s, W / 2, y, { scale: 3, color: stopped ? PAL.yellow : blink ? PAL.slate : PAL.white, align: 'center' });
   }
@@ -329,7 +278,7 @@ export class Replay {
     const order = r.players.map((p, i) => ({ ...p, i, s: r.scores[i] ?? 0 })).sort((a, b) => b.s - a.s);
     const place = order.findIndex((o) => o.i === r.hero) + 1;
     this.strip(TOP - 6, 420);
-    text(g, t.club, W / 2, TOP, { color: PAL.amber, align: 'center' });
+    text(g, this.d.big.title, W / 2, TOP, { color: PAL.amber, align: 'center' });
     text(g, place === 1 ? t.win : t.place(place), W / 2, TOP + 40, { scale: 4, color: place === 1 ? PAL.yellow : PAL.white, align: 'center' });
     order.forEach((o, k) => {
       if (el < 250 + k * 180) return;
@@ -360,8 +309,8 @@ export class Replay {
     const t = this.t;
     const el = now - this.ctaAt;
     this.strip(120, 300);
-    text(g, t.club, W / 2, 160, { scale: 4, color: PAL.amber, align: 'center' });
-    text(g, t.sub, W / 2, 206, { color: PAL.mist, align: 'center' });
+    text(g, this.d.big.title, W / 2, 160, { scale: 4, color: PAL.amber, align: 'center' });
+    text(g, this.d.cardTagline, W / 2, 206, { color: PAL.mist, align: 'center' });
     if (el > 400) {
       gx.panel(24, 250, W - 48, 60, PAL.amber, PAL.ink, PAL.umber);
       text(g, t.cta, W / 2, 260, { scale: 2, color: PAL.ink, outline: null, align: 'center' });
@@ -370,19 +319,27 @@ export class Replay {
     text(g, t.tg, W / 2, 340, { color: PAL.slate, align: 'center' });
   }
 
-  async sound(rate = 48000): Promise<AudioBuffer> {
-    const ctx = new OfflineAudioContext(2, Math.ceil((this.end / 1000) * rate), rate);
+  /**
+   * Звук ролика: тот же синтез игры в OfflineAudioContext (на сервере — node-web-audio-api).
+   */
+  async sound(make: (ch: number, len: number, rate: number) => OfflineAudioContext = (c, l, r) => new OfflineAudioContext(c, l, r), rate = 48000): Promise<AudioBuffer> {
+    const ctx = make(2, Math.ceil((this.end / 1000) * rate), rate);
     const a = audio();
     a.record(ctx);
     const n = this.segs.length;
-    a.score('match', 0, this.resultAt / 1000, (s) => Math.max(0, Math.min(1, ((s * 1000 - HOOK) / Math.max(1, this.resultAt - HOOK)) * (n >= 3 ? 1 : 0.6))));
-    a.score('menu', (this.resultAt + 900) / 1000, this.end / 1000);
+    const playEnd = this.resultAt / 1000;
+    const menuAt = (this.resultAt + 900) / 1000;
+    const end = this.end / 1000;
+    const tension = (s: number) => Math.max(0, Math.min(1, ((s * 1000 - HOOK) / Math.max(1, this.resultAt - HOOK)) * (n >= 3 ? 1 : 0.6)));
+    // всё сразу, без остановок рендера (suspend): их node-web-audio-api иногда роняет паникой; ~1,5 с на ролик
+    a.score('match', 0, playEnd, tension);
+    a.score('menu', menuAt, end);
     for (const c of this.cues) if (c.sfx) a.play(c.sfx, c.at / 1000);
     return ctx.startRendering();
   }
 }
-/** AudioBuffer → WAV 16 бит (base64) — забирает scripts/short.mjs. */
-export function wavBase64(buf: AudioBuffer): string {
+/** AudioBuffer → WAV 16 бит (на сервере — файл для ffmpeg). */
+export function wavBytes(buf: AudioBuffer): Uint8Array {
   const ch = buf.numberOfChannels;
   const n = buf.length;
   const data = new DataView(new ArrayBuffer(44 + n * ch * 2));
@@ -408,7 +365,12 @@ export function wavBase64(buf: AudioBuffer): string {
       data.setInt16(o, v < 0 ? v * 0x8000 : v * 0x7fff, true);
       o += 2;
     }
-  const bytes = new Uint8Array(data.buffer);
+  return new Uint8Array(data.buffer);
+}
+
+/** AudioBuffer → WAV в base64 — забирает scripts/replay.mjs из страницы. */
+export function wavBase64(buf: AudioBuffer): string {
+  const bytes = wavBytes(buf);
   let bin = '';
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(bin);

@@ -6,6 +6,7 @@ import { boardTheme } from './boards';
 import type { BoardTheme } from './boards';
 import type { Side } from './art';
 import { text } from './font';
+import { canvas } from './gfx';
 import type { Gfx } from './gfx';
 import { fx } from './fx';
 import { BH, BIG_ART, BW } from './pieces';
@@ -611,10 +612,7 @@ export class BoardView {
    */
   private drawFog(gx: Gfx, now: number): void {
     if (!this.fogBuf) {
-      const c = document.createElement('canvas');
-      c.width = FOG_N;
-      c.height = FOG_N;
-      const g = c.getContext('2d')!;
+      const { c, g } = canvas(FOG_N, FOG_N);
       this.fogBuf = { c, g, img: g.createImageData(FOG_N, FOG_N) };
     }
     const { c, g, img } = this.fogBuf;
@@ -677,10 +675,7 @@ export class BoardView {
 
   private iceSheet(): HTMLCanvasElement {
     if (this.iceBuf) return this.iceBuf;
-    const c = document.createElement('canvas');
-    c.width = BOARD_PX;
-    c.height = BOARD_PX;
-    const g = c.getContext('2d')!;
+    const { c, g } = canvas(BOARD_PX, BOARD_PX);
     // растр Байера 4×4 клетками по 2 пикселя: голубая корка ~1/4, редкие белые блики косыми полосами
     for (let j = 0; j < BOARD_PX / 2; j++)
       for (let i = 0; i < BOARD_PX / 2; i++) {

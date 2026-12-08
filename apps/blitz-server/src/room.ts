@@ -1,6 +1,6 @@
 import { randomInt } from 'node:crypto';
-import { BlitzMatch, NEWBIE_CFG, REACTIONS, Solve, rankOf, viewOf } from '@kto/blitz-core';
-import type { Bank, MatchCfg, MatchEvent, MyResult, RoomSettings, ServerMsg } from '@kto/blitz-core';
+import { BlitzMatch, NEWBIE_CFG, REACTIONS, Solve, pickMoments, rankOf, viewOf } from '@kto/blitz-core';
+import type { Bank, MatchCfg, MatchEvent, MyResult, ReplayData, ReplayWin, RoomSettings, ServerMsg } from '@kto/blitz-core';
 
 /**
  * Стол «Блиц-клуба»: до 4 игроков по коду (друзья) или игрок против трёх ИИ («Играть»).
@@ -76,6 +76,10 @@ export class Room {
   /** Игра против ИИ: стол закрыт для кода, «Ещё» — сразу новый матч. */
   solo = false;
   emptySince = 0;
+  /** Взятые раунды людей в этой партии — для «Видео партии» (данные сервера, не телефона). */
+  wins = new Map<number, ReplayWin[]>();
+  /** Ролик партии, уже поставленный на монтаж: место → id (один на игрока за партию). */
+  replays = new Map<number, string>();
 
   constructor(
     readonly code: string,
@@ -183,6 +187,8 @@ export class Room {
       cfg,
     );
     this.phase = 'match';
+    this.wins = new Map();
+    this.replays = new Map();
     this.seats.forEach((_, i) => this.sendStart(i));
     this.hooks.started?.(this);
     return null;
@@ -309,9 +315,18 @@ export class Room {
         case 'thaw':
           this.to(ev.slot, { t: 'thaw', ms: Math.max(0, ev.until - now) });
           break;
-        case 'won':
+        case 'won': {
+          const r = this.match?.round;
+          if (r && !this.seats[ev.slot]?.ai) {
+            const before = ev.scores.slice();
+            before[ev.slot] = Math.max(0, (before[ev.slot] ?? 0) - ev.points);
+            const list = this.wins.get(ev.slot) ?? [];
+            list.push({ n: ev.n, kind: r.kind, puzzles: r.puzzles, ms: ev.ms, bonus: ev.bonus, before });
+            this.wins.set(ev.slot, list);
+          }
           this.broadcast({ t: 'won', n: ev.n, slot: ev.slot, ms: ev.ms, points: ev.points, bonus: ev.bonus, solution: ev.solution, scores: ev.scores });
           break;
+        }
         case 'timeout':
           this.broadcast({ t: 'timeout', n: ev.n, solution: ev.solution });
           break;
@@ -334,6 +349,25 @@ export class Room {
     const res = this.hooks.end(this, m);
     if (Array.isArray(res)) send(res);
     else void res.then(send, () => send([]));
+  }
+
+  /** Данные для «Видео партии» игрока на месте slot — после конца партии, если он взял хоть один раунд. */
+  replayData(slot: number): ReplayData | null {
+    const m = this.match;
+    if (this.phase !== 'done' || !m || this.seats[slot]?.ai) return null;
+    const pick = pickMoments(this.wins.get(slot) ?? []);
+    if (!pick) return null;
+    const p = m.players[slot];
+    return {
+      hero: slot,
+      players: m.players.map((x) => ({ nick: x.nick, rating: x.rating0 })),
+      target: m.cfg.target,
+      scores: m.players.map((x) => x.score),
+      winner: m.winner,
+      rating0: p.rating0,
+      rating: p.rating,
+      ...pick,
+    };
   }
 
   lobby(): void {

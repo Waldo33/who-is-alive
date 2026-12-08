@@ -76,6 +76,12 @@ $(proxy_opts)
 $(proxy_opts)
 		}
 	}
+	# «Видео партии» для Telegram и телефона: mp4 и обложка (папка общая у синего и зелёного, монтирует blitz-replay)
+	handle /replay/* {
+		reverse_proxy $BLITZ_ACTIVE $BLITZ_OTHER {
+$(proxy_opts)
+		}
+	}
 	# вебхук Telegram-бота Блиц-клуба (подпись проверяет сервер; без неё — 404)
 	handle /tg/hook {
 		request_body {
