@@ -82,8 +82,63 @@ PrivateTmp=true
 WantedBy=multi-user.target
 UNIT
   mv -f /etc/systemd/system/blitz@.service.new /etc/systemd/system/blitz@.service
+  # «Видео партии» (docs/blitz.md › Видео партии): монтажная — одна служба blitz-replay на 127.0.0.1:8293,
+  # отдельно от игры (кадры и ffmpeg жгут процессор — квота игры не делится с ними). Ролики — в
+  # /var/lib/blitz/replays (общая папка: сервер отдаёт их по /replay/<id>.mp4). ffmpeg ставит Ansible (роль ffmpeg).
+  # Перезапуск на выкладке обрывает ролик в работе — игрок видит «не получилось», партия не страдает.
+  REPLAY=""
+  if [ -s "$D/replay.tar.gz" ]; then
+    if ! command -v ffmpeg >/dev/null; then
+      echo "::warning::нет ffmpeg на машине — «Видео партии» выключено (роль ffmpeg в infra/ansible)"
+    else
+      rm -rf "$SRV/$SHA/replay" && mkdir -p "$SRV/$SHA/replay"
+      tar -xzf "$D/replay.tar.gz" -C "$SRV/$SHA/replay"
+      chmod -R u=rwX,go=rX "$SRV/$SHA/replay"
+      cat > /etc/systemd/system/blitz-replay.service <<UNIT
+[Unit]
+Description=Блиц-клуб — монтаж «Видео партии» (docs/blitz.md)
+After=network.target
+
+[Service]
+User=blitz
+Environment=BLITZ_REPLAY_PORT=8293
+Environment=BLITZ_REPLAY_DIR=/var/lib/blitz/replays
+Environment=NODE_ENV=production
+ExecStart=/opt/node/bin/node --enable-source-maps $SRV/$SHA/replay/blitz-replay.mjs
+Restart=on-failure
+RestartSec=2
+# один ролик ~5 с процессора; ниже игры и Массовки по приоритету, своя квота и память
+Nice=15
+CPUQuota=60%
+MemoryMax=320M
+NoNewPrivileges=true
+ProtectSystem=strict
+StateDirectory=blitz
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+      systemctl daemon-reload
+      # проверка до переключения: собрать пробный ролик тем же кодом (шрифты, звук, ffmpeg)
+      if out=$(systemd-run --quiet --wait --pipe --collect -p User=blitz -p StateDirectory=blitz -p PrivateTmp=true \
+          -p RuntimeMaxSec=120 -E BLITZ_REPLAY_DIR=/var/lib/blitz/replays \
+          /opt/node/bin/node "$SRV/$SHA/replay/blitz-replay.mjs" --selftest 2>&1 | tail -3); then
+        echo "монтажная: пробный ролик $out"
+        systemctl enable -q blitz-replay
+        systemctl restart blitz-replay
+        for _ in $(seq 1 10); do curl -sf http://127.0.0.1:8293/health >/dev/null && { REPLAY=http://127.0.0.1:8293; break; }; sleep 1; done
+        [ -n "$REPLAY" ] || echo "::warning::монтажная не ответила — «Видео партии» выключено"
+      else
+        echo "::warning::пробный ролик не собрался — «Видео партии» выключено: $(echo "$out" | cut -c1-300)"
+        systemctl stop blitz-replay 2>/dev/null || true
+      fi
+    fi
+  fi
   NEW_PORT=$(port_of "$new")
   printf 'BLITZ_PORT=%s\nBLITZ_VERSION=%s\nBLITZ_BIN=%s\nBLITZ_SITE=%s\nBLITZ_BANK=%s\nBLITZ_ART=%s\n' "$NEW_PORT" "$SHA" "$SRV/$SHA/blitz-server.mjs" "https://$BLITZ_HOST" "$SRV/$SHA/bank.json" "$SRV/$SHA/stickers" > "/etc/blitz/$new.env"
+  [ -n "$REPLAY" ] && printf 'BLITZ_REPLAY=%s\n' "$REPLAY" >> "/etc/blitz/$new.env"
   # ключ бота пришёл с выкладкой (файлом по SSH, не в командной строке) — только root читает, служба получает через systemd
   if [ -s "$D/bot.env" ]; then
     install -m 600 -o root -g root "$D/bot.env" /etc/blitz/secrets.env

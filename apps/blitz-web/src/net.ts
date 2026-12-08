@@ -11,6 +11,12 @@ export function wsUrl(): string {
   return `wss://${location.host}/ws`;
 }
 
+/** Адрес HTTP сервера (картинка результата): локально — :8290, на сайте — тот же адрес. */
+export function apiUrl(path: string): string {
+  if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') return `http://${location.hostname}:8290${path}`;
+  return path;
+}
+
 export class Net {
   private ws: WebSocket | null = null;
   private wait = 500;
@@ -26,6 +32,12 @@ export class Net {
     private url: string,
     private hello: () => ClientMsgT,
   ) {}
+
+  /** initData для HTTP-запросов (тот же вход, что hello). */
+  init(): string {
+    const h = this.hello();
+    return h.t === 'hello' ? h.init : '';
+  }
 
   connect(): void {
     if (this.closed) return;

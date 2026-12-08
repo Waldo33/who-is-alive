@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { BADGES, STICKERS } from '@kto/blitz-core';
+import { BADGES, STICKERS, STICKER_ART, packOrder } from '@kto/blitz-core';
 import { BlitzBot, botLang, esc } from '../src/bot';
 import { BOT_TEXT, fmtMs } from '../src/bot-text';
 import { Store } from '../src/store';
@@ -10,7 +10,7 @@ import { Store } from '../src/store';
 const TOKEN = '123456:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
 
 /** Telegram понарошку: запоминает вызовы. */
-function fakeTg(opts: { noSet?: boolean } = {}) {
+function fakeTg(opts: { noSet?: boolean; pack?: string[] } = {}) {
   const calls: { method: string; body: Record<string, unknown> | FormData }[] = [];
   const f = (async (url: string, init: { body: string | FormData }) => {
     const method = String(url).split('/').pop()!;
@@ -24,7 +24,9 @@ function fakeTg(opts: { noSet?: boolean } = {}) {
           ? { id: 'P1' }
           : method.startsWith('getMy')
             ? { name: '', description: '', short_description: '' }
-            : method === 'getStickerSet'
+            : method === 'getStickerSet' && opts.pack && String((body as Record<string, unknown>).name).startsWith('bc')
+              ? { stickers: opts.pack.map((emoji, i) => ({ file_id: `old${i}`, emoji })) }
+              : method === 'getStickerSet'
               ? { stickers: BADGES.map((b, i) => ({ file_id: `f${i}`, emoji: b.emoji, custom_emoji_id: `ce${i}` })) }
               : true;
     return new Response(JSON.stringify({ ok: true, result }));
@@ -152,6 +154,53 @@ describe('бот Блиц-клуба', () => {
     expect(await bot.prepare('42', 'c_Zz99Zz', 'ru')).toBeNull();
   });
 
+  it('картинка результата: подпись из учёта (вызов, ответ, задачник), фото по ссылке сайта, чужое — null', async () => {
+    const tg = fakeTg();
+    const store = new Store(null);
+    const t0 = Date.UTC(2026, 11, 7, 12);
+    const bot = new BlitzBot({ token: TOKEN, site: 'https://blitz.example', store, fetch: tg.f, now: () => t0 });
+    await bot.setup();
+    store.touch('1', 'Аня', 'ru', t0);
+    const b = store.touch('2', '<Боря>', 'ru', t0);
+    store.addChallenge({ code: 'AbC123', owner: '1', nick: 'Аня', ids: [], times: [], ms: 40_000, wrongs: 0, at: t0, tries: { '2': 31_200 } });
+    type Res = { result: { type: string; photo_url: string; caption: string; parse_mode: string; reply_markup: { inline_keyboard: { text: string; url: string }[][] } } };
+    expect(await bot.preparePhoto('1', 'c_AbC123', 'ru', 'abcdefghijklmnop')).toBe('P1');
+    let r = (tg.calls.at(-1)!.body as Res).result;
+    expect(r).toMatchObject({ type: 'photo', photo_url: 'https://blitz.example/card/abcdefghijklmnop.jpg', parse_mode: 'HTML' });
+    expect(r.caption).toBe(BOT_TEXT.ru.challenge('Аня', fmtMs(40_000, 'ru')));
+    expect(r.reply_markup.inline_keyboard[0][0].url).toBe('https://t.me/BlitzClubBot?startapp=c_AbC123');
+    await bot.preparePhoto('2', 'c_AbC123', 'ru', 'abcdefghijklmnop');
+    r = (tg.calls.at(-1)!.body as Res).result;
+    expect(r.caption).toBe(BOT_TEXT.ru.challengeCard('&lt;Боря&gt;', fmtMs(31_200, 'ru'), 'Аня', fmtMs(40_000, 'ru')));
+    // задачник: не пройден — null; пройден — место из таблицы, кнопка «Решить задачник»
+    expect(await bot.preparePhoto('2', 'd', 'ru', 'abcdefghijklmnop')).toBeNull();
+    const day = Math.floor((t0 + 3 * 3600_000) / 86_400_000);
+    b.daily = { day, ms: 50_000, wrongs: 1 };
+    store.addDaily(day, '1', { ms: 30_000, wrongs: 0, nick: 'Аня' });
+    store.addDaily(day, '2', { ms: 50_000, wrongs: 1, nick: '<Боря>' });
+    await bot.preparePhoto('2', 'd', 'ru', 'abcdefghijklmnop');
+    r = (tg.calls.at(-1)!.body as Res).result;
+    expect(r.caption).toBe(BOT_TEXT.ru.dailyCard('&lt;Боря&gt;', fmtMs(50_000, 'ru'), 2, 2));
+    expect(r.reply_markup.inline_keyboard[0][0]).toEqual({ text: BOT_TEXT.ru.solve, url: 'https://t.me/BlitzClubBot?startapp=daily' });
+    // чужой вызов, который не принимал
+    store.touch('3', 'Вера', 'ru', t0);
+    expect(await bot.preparePhoto('3', 'c_AbC123', 'ru', 'abcdefghijklmnop')).toBeNull();
+  });
+
+  it('видео партии: ролик и обложка по ссылке сайта, подпись из учёта сервера с экранированным ником, чужое — null', async () => {
+    const tg = fakeTg();
+    const bot = new BlitzBot({ token: TOKEN, site: 'https://blitz.example', store: new Store(null), fetch: tg.f });
+    await bot.setup();
+    const meta = { owner: '2', nick: '<Боря>', place: 1, score: '7:5', fastest: 900, lang: 'en' as const };
+    expect(await bot.prepareVideo('1', 'abcdefghijklmnop', meta)).toBeNull();
+    expect(await bot.prepareVideo('2', 'abcdefghijklmnop', meta)).toBe('P1');
+    type Res = { result: Record<string, unknown> & { caption: string; reply_markup: { inline_keyboard: { url: string }[][] } } };
+    const r = (tg.calls.at(-1)!.body as Res).result;
+    expect(r).toMatchObject({ type: 'video', mime_type: 'video/mp4', video_url: 'https://blitz.example/replay/abcdefghijklmnop.mp4', thumbnail_url: 'https://blitz.example/replay/abcdefghijklmnop.jpg' });
+    expect(r.caption).toBe(BOT_TEXT.en.replayCard('&lt;Боря&gt;', 1, '7:5', fmtMs(900, 'en')));
+    expect(r.reply_markup.inline_keyboard[0][0].url).toBe('https://t.me/BlitzClubBot?startapp=s_replay');
+  });
+
   it('напоминание о серии — вечером, раз в день, только тем, кто разрешил', async () => {
     const tg = fakeTg();
     const store = new Store(null);
@@ -182,7 +231,8 @@ describe('бот Блиц-клуба', () => {
     expect(await bot.syncPack('42')).toBe(2);
     const create = tg.calls.find((c) => c.method === 'createNewStickerSet' && (c.body as FormData).get('name') === 'bc42_by_BlitzClubBot')!.body as FormData;
     const list = JSON.parse(String(create.get('stickers'))) as { emoji_list: string[] }[];
-    expect(list.map((s) => s.emoji_list[0])).toEqual(['😱', '👑', '♟']);
+    expect(list.map((s) => s.emoji_list[0])).toEqual(['😱', '😴', '♟']);
+    expect(p.packArt).toBe(STICKER_ART);
     expect(p.pack).toEqual(['blunder', 'mate', 'lure']);
     p.stickers.push('bolt');
     expect(await bot.syncPack('42')).toBe(1);
@@ -191,6 +241,33 @@ describe('бот Блиц-клуба', () => {
     expect(await bot.syncPack('42')).toBe(0);
     // в названии — ссылка на бота
     expect(create.get('title')).toBe('Аня · Блиц-клуб @BlitzClubBot');
+  });
+
+  it('Стикеры 2.0: собранный пак перерисовывается на тех же местах, серии — по порядку', async () => {
+    // в Telegram пак лежит в порядке выдачи, эмодзи — старые (⚡️ — с невидимым селектором)
+    const tg = fakeTg({ pack: ['😱', '👑', '🔥', '⚡\uFE0F', '🔥', '♟'] });
+    const art = mkdtempSync(join(tmpdir(), 'blitz-art-'));
+    for (const s of STICKERS) writeFileSync(join(art, `${s.id}.png`), Buffer.from([137, 80, 78, 71]));
+    const store = new Store(null);
+    const p = store.touch('42', 'Аня', 'ru', 0);
+    p.stickers = ['blunder', 'mate', 'streak3', 'bolt', 'streak7', 'lure'];
+    p.pack = packOrder(new Set(p.stickers));
+    p.packTitle = 'Аня · Блиц-клуб @BlitzClubBot';
+    const bot = new BlitzBot({ token: TOKEN, site: 'https://blitz.example', store, fetch: tg.f, art });
+    await bot.setup();
+    await new Promise((r) => setTimeout(r, 20));
+    const rep = tg.calls.filter((c) => c.method === 'replaceStickerInSet').map((c) => c.body as FormData);
+    const got = Object.fromEntries(rep.map((f) => [f.get('old_sticker'), (JSON.parse(String(f.get('sticker'))) as { emoji_list: string[] }).emoji_list[0]]));
+    expect(got).toEqual({ old0: '😱', old1: '😴', old2: '🔥', old3: '😏', old4: '🔥', old5: '♟' });
+    // 🔥: streak3 — на первом огоньке, streak7 — на втором
+    expect(rep.find((f) => f.get('old_sticker') === 'old2')!.get('s')).toBeTruthy();
+    expect((rep.find((f) => f.get('old_sticker') === 'old2')!.get('s') as File).name).toBe('streak3.png');
+    expect((rep.find((f) => f.get('old_sticker') === 'old4')!.get('s') as File).name).toBe('streak7.png');
+    expect(p.packArt).toBe(STICKER_ART);
+    // второй раз не перерисовывает
+    const n = tg.calls.length;
+    expect(await bot.syncPack('42')).toBe(0);
+    expect(tg.calls.slice(n).some((c) => c.method === 'replaceStickerInSet')).toBe(false);
   });
 
   it('старый пак без ссылки на бота переименовывается при запуске', async () => {

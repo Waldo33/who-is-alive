@@ -1,0 +1,76 @@
+import { PAL } from '@kto/assets';
+import type { ServerMsg } from '@kto/blitz-core';
+import { BOLT, BOLT_PAL, drawMask, pieceSprite } from './art';
+import { measure, para, text } from './font';
+import { canvas } from './gfx';
+import type { Dict } from './locale';
+
+/**
+ * Картинка результата для Telegram (Вызов, Задачник дня): 360×450 тем же пиксельным шрифтом и фигурами, что
+ * экран, целым увеличением ×3 без сглаживания → JPEG 1080×1350 (4:5 — крупно в ленте чата). Цифры на картинке —
+ * для красоты: подпись к фото с настоящими цифрами считает сервер.
+ */
+export const CARD_W = 360;
+export const CARD_H = 450;
+const SCALE = 3;
+
+type RunDone = Extract<ServerMsg, { t: 'runDone' }>;
+
+const fmtS = (ms: number) => (ms / 1000).toFixed(1);
+
+/** Строка крупно, если влезает, иначе мельче. */
+function fit(g: CanvasRenderingContext2D, s: string, y: number, color: string, max: number): void {
+  let k = max;
+  while (k > 1 && measure(s, k) > CARD_W - 24) k--;
+  text(g, s, CARD_W / 2, y, { color, scale: k, align: 'center' });
+}
+
+export function drawResultCard(r: RunDone, nick: string, t: Dict, bot: string | undefined): HTMLCanvasElement {
+  const { c, g } = canvas(CARD_W, CARD_H);
+  // сукно клубного стола, как фон игры
+  g.fillStyle = PAL.ink;
+  g.fillRect(0, 0, CARD_W, CARD_H);
+  g.fillStyle = PAL.night;
+  for (let y = 0; y < CARD_H; y += 16) for (let x = (y / 16) % 2 ? 16 : 0; x < CARD_W; x += 32) g.fillRect(x, y, 16, 16);
+  // рамка
+  g.fillStyle = PAL.amber;
+  g.fillRect(6, 6, CARD_W - 12, 3);
+  g.fillRect(6, CARD_H - 9, CARD_W - 12, 3);
+  g.fillRect(6, 6, 3, CARD_H - 12);
+  g.fillRect(CARD_W - 9, 6, 3, CARD_H - 12);
+  text(g, t.big.title, CARD_W / 2, 24, { scale: 3, color: PAL.amber, align: 'center' });
+  text(g, (r.kind === 'daily' ? t.dailyTitle : t.challengeTitle).toUpperCase(), CARD_W / 2, 58, { scale: 2, color: PAL.mist, align: 'center' });
+  // король и ферзь по бокам времени
+  g.drawImage(pieceSprite('k', 'w', 2), 18, 112);
+  g.drawImage(pieceSprite('q', 'b', 2), CARD_W - 18 - 48, 112);
+  fit(g, nick, 98, PAL.white, 2);
+  text(g, fmtS(r.ms), CARD_W / 2, 124, { scale: 5, color: PAL.white, align: 'center' });
+  text(g, t.s, CARD_W / 2 + measure(fmtS(r.ms), 5) / 2 + 4, 148, { scale: 2, color: PAL.mist });
+  text(g, t.wrongs(r.wrongs), CARD_W / 2, 176, { scale: 1, color: r.wrongs ? PAL.coral : PAL.green, align: 'center' });
+  const y = 222;
+  if (r.vs) {
+    const beat = r.ms < r.vs.ms;
+    // картинку видит весь чат: не «ты быстрее», а чем кончился вызов
+    fit(g, beat ? t.cardBeaten : t.cardHeld, y, beat ? PAL.green : PAL.red, 3);
+    fit(g, `${r.vs.nick}: ${fmtS(r.vs.ms)} ${t.s}`, y + 36, PAL.mist, 2);
+  } else if (r.kind === 'daily') {
+    drawMask(g, BOLT, CARD_W / 2 - 8, y - 6, BOLT_PAL, 2);
+    fit(g, t.dailyDone(r.place, r.of), y + 30, PAL.amber, 2);
+  } else {
+    para(g, t.challengeHint, 30, y, CARD_W - 60, { color: PAL.white, scale: 2, lh: 20, align: 'left' });
+  }
+  // призыв и адрес бота
+  fit(g, t.big.beatIt, 330, PAL.yellow, 3);
+  text(g, t.cardTagline, CARD_W / 2, 372, { color: PAL.mist, align: 'center' });
+  if (bot) text(g, `@${bot}`, CARD_W / 2, 412, { color: PAL.slate, align: 'center' });
+  // ×3 целым масштабом
+  const big = canvas(CARD_W * SCALE, CARD_H * SCALE);
+  big.g.imageSmoothingEnabled = false;
+  big.g.drawImage(c, 0, 0, CARD_W * SCALE, CARD_H * SCALE);
+  return big.c;
+}
+
+/** JPEG для Telegram (photo_url — только JPEG). */
+export function cardJpeg(c: HTMLCanvasElement): Promise<Blob | null> {
+  return new Promise((res) => c.toBlob(res, 'image/jpeg', 0.9));
+}

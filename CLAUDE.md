@@ -62,11 +62,17 @@ pnpm --filter web theme-video 4 out.mp4          # видео дубля в те
 pnpm --filter web clip-video 12 out.webm 4       # клип «Лучший момент» со звуком — как его выгрузит игрок
 pnpm --filter web film-preview <папка> 12 [тема]  # кадры «Фильма матча» (целый матч с ИИ)
 pnpm --filter web standalone          # песочница одним HTML-файлом: apps/web/dist/sandbox.html
+pnpm media <сценарий.mjs> [--lang ru] [--only edit]   # скрины, ролики, постеры, og по файлу-сценарию → /tmp/media/<имя>/
 ```
 
 Песочница: `?dev` — панель конфига, `?dev&speed=8` — ускорение времени, `?dev&theme=4` — все дубли в одной теме, в консоли `window.__kto` (сцена: `__kto.game.scene.getScene('game')`), `?lang=en`.
 
 CI (`.github/workflows/ci.yml`): lint, typecheck, test, `sim --rounds 200`.
+
+**Визуалы и видео** (скрины для стора и предпросмотра Telegram, Shorts/TikTok, постеры, og, карточки) — не собирай
+съёмку заново: `tools/media` — прогон по файлу-сценарию (сцены с шагами в игре → снимки и записи со звуком →
+монтаж 1080×1920 с надписями в безопасной зоне, громкость −14 LUFS, обложка, лист кадров для проверки глазами,
+отчёт). Описание и формат — `tools/media/README.md`, примеры — `tools/media/examples/`, скилл — `.claude/skills/media/SKILL.md`.
 
 ## Правила, которые нельзя нарушать
 

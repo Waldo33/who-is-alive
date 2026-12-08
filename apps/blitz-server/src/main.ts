@@ -4,6 +4,8 @@ import { Bank, fromRows } from '@kto/blitz-core';
 import type { BankRow } from '@kto/blitz-core';
 import { botFromEnv } from './bot';
 import { ErrorBook, oneLine } from './errors';
+import { Cards } from './cards';
+import { Replays } from './replays';
 import { makeServer, VERSION } from './server';
 import { Store } from './store';
 
@@ -62,6 +64,8 @@ if (bot) {
     );
   up();
 }
+const replays = new Replays(join(stateDir, 'replays'), /^http:\/\/127\.0\.0\.1:\d+$/.test(process.env.BLITZ_REPLAY ?? '') ? process.env.BLITZ_REPLAY! : null);
+setInterval(() => replays.prune(), 3600_000).unref();
 const server = makeServer({
   bank,
   store,
@@ -69,6 +73,9 @@ const server = makeServer({
   devAuth: process.env.BLITZ_DEV_AUTH === '1',
   bot,
   errors,
+  cards: new Cards(join(stateDir, 'cards')),
+  // «Видео партии»: монтажная — отдельная служба blitz-replay (BLITZ_REPLAY=http://127.0.0.1:8293); нет — роликов нет
+  replays,
   onDrained: () => {
     console.log('выкладка: матчи доиграны — выхожу');
     void server.close().then(() => process.exit(0));

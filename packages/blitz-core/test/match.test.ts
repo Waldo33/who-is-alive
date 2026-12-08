@@ -87,6 +87,26 @@ describe('матч', () => {
     expect(m.move(0, solution(m)[0], t + 9000)).toEqual([]);
   });
 
+  it('тапы по льду сокращают заморозку, но не короче 1,5 с; частые тапы не считаются', () => {
+    const m = new BlitzMatch(bank, [human('А'), human('Б')], 3, 0, { specialEvery: 0, handicap: false });
+    const { t } = toShow(m);
+    // не заморожен — удар ничего не делает
+    expect(m.chip(0, t + 100)).toEqual([]);
+    m.move(0, 'a1a1', t + 500);
+    expect(m.chip(0, t + 600)).toEqual([{ e: 'thaw', slot: 0, until: t + 500 + 2800 }]);
+    // чаще CHIP_GAP — мимо
+    expect(m.chip(0, t + 650)).toEqual([]);
+    let last = 0;
+    for (let i = 1; i <= 20; i++) {
+      const ev = m.chip(0, t + 600 + i * 100);
+      if (ev.length) last = (ev[0] as { until: number }).until;
+    }
+    expect(last).toBe(t + 500 + 1500);
+    // лёд разбит — ход принимается, чужая доска не задета
+    expect(m.move(0, solution(m)[0], t + 2001).length).toBeGreaterThan(0);
+    expect(m.chip(1, t + 2100)).toEqual([]);
+  });
+
   it('никто не решил за 30 с — раунд без победителя, следующая задача легче', () => {
     const m = new BlitzMatch(bank, [human('А'), human('Б')], 4, 0, { specialEvery: 0, handicap: false });
     let { t } = toShow(m);

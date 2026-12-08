@@ -65,6 +65,15 @@ export class Fx {
   /** Вспышка рамки доски: до какого времени и каким цветом. */
   flash: { until: number; c: string } | null = null;
 
+  /** Всё убрать (видео партии на сервере: ролик за роликом в одном процессе). */
+  clear(): void {
+    this.parts = [];
+    this.floaters = [];
+    this.rings = [];
+    this.shakeUntil = 0;
+    this.flash = null;
+  }
+
   /** Сколько сдвинуть экран сейчас (тряска). */
   offset(now: number): { x: number; y: number } {
     if (now >= this.shakeUntil) return { x: 0, y: 0 };
@@ -87,7 +96,7 @@ export class Fx {
     y: number,
     now: number,
     n = 40,
-    colors = CONFETTI,
+    colors: readonly string[] = CONFETTI,
     power = 1,
   ): void {
     for (let i = 0; i < n; i++) {

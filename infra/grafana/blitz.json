@@ -267,13 +267,430 @@
    }
   },
   {
+   "id": 18,
+   "type": "bargauge",
+   "title": "Воронка новичков за 7 дней",
+   "description": "Новички, впервые открывшие игру за последние 7 суток. Источник — метка в ссылке t.me/blitzclubchess_bot?startapp=s_shorts (docs/blitz.md › Воронка). invite — стол друга, challenge — вызов, bot — кнопка в чате бота, direct — без метки (нашли по @)",
+   "gridPos": {
+    "x": 0,
+    "y": 4,
+    "w": 8,
+    "h": 8
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "vm"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "vm"
+     },
+     "refId": "A",
+     "expr": "sum(max by (src) (blitz_funnel_players{stage=\"opened\",window=\"7d\"}))",
+     "legendFormat": "Открыли",
+     "instant": true
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "vm"
+     },
+     "refId": "B",
+     "expr": "sum(max by (src) (blitz_funnel_players{stage=\"started\",window=\"7d\"}))",
+     "legendFormat": "Начали партию",
+     "instant": true
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "vm"
+     },
+     "refId": "C",
+     "expr": "sum(max by (src) (blitz_funnel_players{stage=\"finished\",window=\"7d\"}))",
+     "legendFormat": "Доиграли",
+     "instant": true
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "vm"
+     },
+     "refId": "D",
+     "expr": "sum(max by (src) (blitz_funnel_players{stage=\"d1_ready\",window=\"7d\"}))",
+     "legendFormat": "Могли вернуться",
+     "instant": true
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "vm"
+     },
+     "refId": "E",
+     "expr": "sum(max by (src) (blitz_funnel_players{stage=\"d1\",window=\"7d\"}))",
+     "legendFormat": "Вернулись назавтра",
+     "instant": true
+    }
+   ],
+   "options": {
+    "orientation": "horizontal",
+    "displayMode": "basic",
+    "showUnfilled": true,
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "valueMode": "text",
+    "namePlacement": "left",
+    "sizing": "auto"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "decimals": 0,
+     "min": 0,
+     "color": {
+      "mode": "continuous-BlPu"
+     }
+    },
+    "overrides": []
+   }
+  },
+  {
+   "id": 19,
+   "type": "table",
+   "title": "Воронка по источникам за 7 дней",
+   "description": "Новички, впервые открывшие игру за последние 7 суток. Источник — метка в ссылке t.me/blitzclubchess_bot?startapp=s_shorts (docs/blitz.md › Воронка). invite — стол друга, challenge — вызов, bot — кнопка в чате бота, direct — без метки (нашли по @)",
+   "gridPos": {
+    "x": 8,
+    "y": 4,
+    "w": 10,
+    "h": 8
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "vm"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "vm"
+     },
+     "refId": "A",
+     "expr": "max by (src) (blitz_funnel_players{stage=\"opened\",window=\"7d\"})",
+     "format": "table",
+     "instant": true
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "vm"
+     },
+     "refId": "B",
+     "expr": "max by (src) (blitz_funnel_players{stage=\"started\",window=\"7d\"})",
+     "format": "table",
+     "instant": true
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "vm"
+     },
+     "refId": "C",
+     "expr": "max by (src) (blitz_funnel_players{stage=\"finished\",window=\"7d\"})",
+     "format": "table",
+     "instant": true
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "vm"
+     },
+     "refId": "D",
+     "expr": "max by (src) (blitz_funnel_players{stage=\"d1_ready\",window=\"7d\"})",
+     "format": "table",
+     "instant": true
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "vm"
+     },
+     "refId": "E",
+     "expr": "max by (src) (blitz_funnel_players{stage=\"d1\",window=\"7d\"})",
+     "format": "table",
+     "instant": true
+    }
+   ],
+   "transformations": [
+    {
+     "id": "merge",
+     "options": {}
+    },
+    {
+     "id": "organize",
+     "options": {
+      "excludeByName": {
+       "Time": true
+      },
+      "renameByName": {
+       "src": "Источник",
+       "Value #A": "Открыли",
+       "Value #B": "Начали партию",
+       "Value #C": "Доиграли",
+       "Value #D": "Могли вернуться",
+       "Value #E": "Вернулись назавтра"
+      }
+     }
+    },
+    {
+     "id": "sortBy",
+     "options": {
+      "sort": [
+       {
+        "field": "Открыли",
+        "desc": true
+       }
+      ]
+     }
+    }
+   ],
+   "options": {
+    "showHeader": true
+   },
+   "fieldConfig": {
+    "defaults": {
+     "decimals": 0
+    },
+    "overrides": []
+   }
+  },
+  {
+   "id": 20,
+   "type": "stat",
+   "title": "Доиграли первую (7 дней)",
+   "gridPos": {
+    "x": 18,
+    "y": 4,
+    "w": 3,
+    "h": 4
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "vm"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "vm"
+     },
+     "refId": "A",
+     "expr": "sum(max by (src) (blitz_funnel_players{stage=\"finished\",window=\"7d\"})) / sum(max by (src) (blitz_funnel_players{stage=\"opened\",window=\"7d\"}))"
+    }
+   ],
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "area"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percentunit"
+    },
+    "overrides": []
+   }
+  },
+  {
+   "id": 21,
+   "type": "stat",
+   "title": "Вернулись назавтра, D1",
+   "gridPos": {
+    "x": 21,
+    "y": 4,
+    "w": 3,
+    "h": 4
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "vm"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "vm"
+     },
+     "refId": "A",
+     "expr": "sum(max by (src) (blitz_funnel_players{stage=\"d1\",window=\"7d\"})) / sum(max by (src) (blitz_funnel_players{stage=\"d1_ready\",window=\"7d\"}))"
+    }
+   ],
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "area"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percentunit"
+    },
+    "overrides": []
+   }
+  },
+  {
+   "id": 22,
+   "type": "stat",
+   "title": "Новых за 7 дней",
+   "gridPos": {
+    "x": 18,
+    "y": 8,
+    "w": 3,
+    "h": 4
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "vm"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "vm"
+     },
+     "refId": "A",
+     "expr": "sum(max by (src) (blitz_funnel_players{stage=\"opened\",window=\"7d\"}))"
+    }
+   ],
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "area"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none"
+    },
+    "overrides": []
+   }
+  },
+  {
+   "id": 23,
+   "type": "stat",
+   "title": "Через неделю, D7 (30 дней)",
+   "gridPos": {
+    "x": 21,
+    "y": 8,
+    "w": 3,
+    "h": 4
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "vm"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "vm"
+     },
+     "refId": "A",
+     "expr": "sum(max by (src) (blitz_funnel_players{stage=\"d7\",window=\"30d\"})) / sum(max by (src) (blitz_funnel_players{stage=\"d7_ready\",window=\"30d\"}))"
+    }
+   ],
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "area"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percentunit"
+    },
+    "overrides": []
+   }
+  },
+  {
+   "id": 24,
+   "type": "timeseries",
+   "title": "Новые игроки по источникам, за час",
+   "description": "Первый вход в игру. Скачок от shorts/tiktok — значит, ролик привёл людей",
+   "gridPos": {
+    "x": 0,
+    "y": 12,
+    "w": 24,
+    "h": 7
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "vm"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "vm"
+     },
+     "refId": "A",
+     "expr": "sum by (src) (increase(blitz_new_players_total[1h]))",
+     "legendFormat": "{{src}}"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "custom": {
+      "fillOpacity": 10
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   }
+  },
+  {
    "id": 7,
    "type": "timeseries",
    "title": "Онлайн и столы",
    "description": "",
    "gridPos": {
     "x": 0,
-    "y": 4,
+    "y": 19,
     "w": 12,
     "h": 8
    },
@@ -354,7 +771,7 @@
    "description": "Считает активный экземпляр; партии, которые доигрывал уходящий при выкладке, сюда не попадают",
    "gridPos": {
     "x": 12,
-    "y": 4,
+    "y": 19,
     "w": 12,
     "h": 8
    },
@@ -435,7 +852,7 @@
    "description": "По учёту игроков: «играли» — засчитанный день серии (партия или Задачник)",
    "gridPos": {
     "x": 0,
-    "y": 12,
+    "y": 27,
     "w": 12,
     "h": 8
    },
@@ -516,7 +933,7 @@
    "description": "",
    "gridPos": {
     "x": 12,
-    "y": 12,
+    "y": 27,
     "w": 12,
     "h": 8
    },
@@ -570,7 +987,7 @@
    "description": "",
    "gridPos": {
     "x": 0,
-    "y": 20,
+    "y": 35,
     "w": 12,
     "h": 8
    },
@@ -642,7 +1059,7 @@
    "description": "server — сервер, bot — бот, crash — процесс упал и поднялся, web — JS на телефонах. Новые группы сервера и бота сторож пишет в чат тревог",
    "gridPos": {
     "x": 12,
-    "y": 20,
+    "y": 35,
     "w": 12,
     "h": 8
    },
@@ -687,7 +1104,7 @@
    "description": "",
    "gridPos": {
     "x": 0,
-    "y": 28,
+    "y": 43,
     "w": 8,
     "h": 8
    },
@@ -732,7 +1149,7 @@
    "description": "",
    "gridPos": {
     "x": 8,
-    "y": 28,
+    "y": 43,
     "w": 8,
     "h": 8
    },
@@ -795,7 +1212,7 @@
    "description": "Пропало — упал сервер, вход :8279 в Европе или туннель :28279 из Нидерландов",
    "gridPos": {
     "x": 16,
-    "y": 28,
+    "y": 43,
     "w": 8,
     "h": 8
    },
@@ -848,7 +1265,7 @@
    "title": "Ошибки JS на телефонах (последние)",
    "gridPos": {
     "x": 0,
-    "y": 36,
+    "y": 51,
     "w": 24,
     "h": 9
    },
@@ -881,7 +1298,7 @@
    "title": "Журнал сервера Блиц-клуба",
    "gridPos": {
     "x": 0,
-    "y": 45,
+    "y": 60,
     "w": 24,
     "h": 12
    },

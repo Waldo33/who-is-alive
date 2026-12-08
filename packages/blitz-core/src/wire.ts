@@ -80,6 +80,14 @@ export interface MyResult {
   best?: { id: string; ms: number };
 }
 
+/** Строка таблицы Задачника дня: место (в своей таблице), ник, время; me — это ты. */
+export interface BoardRow {
+  place: number;
+  nick: string;
+  ms: number;
+  me?: boolean;
+}
+
 /** Сервер → телефон. */
 export type ServerMsg =
   /** Профиль; bot — имя Telegram-бота (ссылки t.me/<бот>), emoji — статус → custom_emoji_id (setEmojiStatus), pack — имя стикерпака игрока. */
@@ -91,6 +99,8 @@ export type ServerMsg =
   | { t: 'show'; n: number; idx: number; view: PuzzleView; left: number }
   | { t: 'reply'; reply: string; fen: string }
   | { t: 'wrong'; slot: number; ms: number; out: boolean }
+  /** Удар по льду засчитан: заморозка ещё ms (0 — лёд разбит). */
+  | { t: 'thaw'; ms: number }
   | { t: 'hint'; sq: string }
   | { t: 'won'; n: number; slot: number; ms: number; points: number; bonus: string[]; solution: string[]; scores: number[] }
   | { t: 'timeout'; n: number; solution: string[] }
@@ -98,32 +108,47 @@ export type ServerMsg =
   | { t: 'react'; slot: number; r: number }
   /** Задачник дня / вызов: задача i из 5. */
   | { t: 'run'; kind: 'daily' | 'challenge'; i: number; of: number; view: PuzzleView; ms: number; ghost?: number[] }
-  | { t: 'runDone'; kind: 'daily' | 'challenge'; ms: number; wrongs: number; place: number; of: number; code?: string; vs?: { nick: string; ms: number } }
+  /** code — свой новый вызов; vs и vsCode — ответ на чужой (код — чтобы поделиться ответом). */
+  | { t: 'runDone'; kind: 'daily' | 'challenge'; ms: number; wrongs: number; place: number; of: number; code?: string; vs?: { nick: string; ms: number }; vsCode?: string }
+  /** Таблица Задачника дня: весь клуб (лучшие и ты) и друзья (соперники по партиям и вызовам). */
+  | { t: 'board'; of: number; top: BoardRow[]; friends: BoardRow[] }
   | { t: 'move'; url?: string }
   | { t: 'pong'; n: number }
   | { t: 'error'; error: string }
+  /**
+   * «Видео партии» (просьба — ClientMsg `replay`): none — ролика не будет (нет взятых раундов, монтажная выключена),
+   * making — монтируется, ready — готов (`/replay/<id>.mp4`, обложка — `.jpg`), failed — не вышел.
+   */
+  | { t: 'replay'; state: 'none' | 'making' | 'ready' | 'failed'; id?: string }
   /** Готовое сообщение для shareMessage; null — делиться старым путём. */
   | { t: 'prepared'; q: string; id: string | null };
 
 /** Телефон → сервер. */
 export type ClientMsgT =
-  | { t: 'hello'; init: string; lang?: string }
+  /** src — метка источника для воронки (кнопка бота `?start=s_<метка>`, сайт `?src=`), funnel.ts сервера. */
+  | { t: 'hello'; init: string; lang?: string; src?: string }
   | { t: 'play'; theme?: Theme }
   | { t: 'create' }
   | { t: 'join'; code: string }
   | { t: 'set'; settings: Partial<RoomSettings> }
   | { t: 'start'; ai?: boolean }
   | { t: 'move'; uci: string }
+  /** Тап по замороженной доске — удар по льду. */
+  | { t: 'chip' }
   | { t: 'react'; r: number }
   | { t: 'again' }
   | { t: 'leave' }
   | { t: 'daily' }
+  /** Таблица Задачника дня (после своего забега). */
+  | { t: 'board' }
   | { t: 'challenge'; code?: string }
   | { t: 'ping'; n: number }
   /** Сменить ник; пустой — вернуть имя из Telegram. */
   | { t: 'nick'; nick: string }
-  /** Подготовить карточку для WebApp.shareMessage: «r_КОД» — свой стол, «c_КОД» — свой вызов. */
-  | { t: 'share'; q: string };
+  /** Подготовить карточку для WebApp.shareMessage: «r_КОД» — свой стол, «c_КОД» — свой вызов, «v_id» — своё видео партии. */
+  | { t: 'share'; q: string }
+  /** «Видео партии» своей последней партии; board — тема доски телефона (boards.ts). */
+  | { t: 'replay'; board: string };
 
 /** Реакции между раундами (без свободного чата — модерация не нужна). */
 export const REACTIONS = 6;

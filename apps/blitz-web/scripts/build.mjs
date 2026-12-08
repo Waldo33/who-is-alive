@@ -4,7 +4,7 @@
 //   node scripts/build.mjs --serve   — локально: http://localhost:3140
 import { build, context } from 'esbuild';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 
 const single = process.argv.includes('--single');
 const serve = process.argv.includes('--serve');
@@ -33,6 +33,16 @@ const page = (script) => `<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#181425">
 <meta name="robots" content="noindex">
+<meta name="description" content="Шахматные задачи наперегонки с друзьями прямо в Telegram: кто первым найдёт мат, тот и взял раунд.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Блиц-клуб">
+<meta property="og:title" content="Блиц-клуб — шахматные задачи наперегонки">
+<meta property="og:description" content="Кто первым найдёт мат, тот и взял раунд. Играй с друзьями прямо в Telegram.">
+<meta property="og:url" content="https://blitz.benobody.app/">
+<meta property="og:image" content="https://blitz.benobody.app/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
 <title>Блиц-клуб</title>
 <style>${fontCss}
 html,body{margin:0;height:100%;overflow:hidden;background:#181425;color-scheme:dark;touch-action:manipulation;-webkit-text-size-adjust:100%;text-size-adjust:100%}</style>
@@ -46,6 +56,8 @@ ${script}
 
 if (!single) rmSync('dist', { recursive: true, force: true });
 mkdirSync('dist', { recursive: true });
+// картинки сайта (превью ссылки og.png — pnpm --filter @kto/blitz-web art)
+if (!single && existsSync('public')) cpSync('public', 'dist', { recursive: true });
 
 if (serve) {
   writeFileSync('dist/index.html', page('<script src="app.js"></script>'));

@@ -1,16 +1,17 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { BADGES, dayOf, packOrder, stickerDef, streakAtRisk } from '@kto/blitz-core';
+import { BADGES, STICKER_ART, dayOf, packOrder, stickerDef, streakAtRisk } from '@kto/blitz-core';
 import { BOT_TEXT, fmtMs } from './bot-text';
 import type { BotLang } from './bot-text';
+import type { ReplayMeta } from './replays';
 import type { BotLike } from './server';
 import type { Store } from './store';
 
 /**
  * Telegram-бот «Блиц-клуба» — свой (не бот Массовки), живёт в процессе сервера Блиц-клуба.
  * Вебхук: https://<сайт>/tg/hook (подпись — secret_token, выводится из ключа: синий и зелёный знают один).
- * Умеет: /start (кнопка игры; r_КОД — стол друзей, c_КОД — вызов), /play, /friends, /daily, /stickers, /help;
+ * Умеет: /start (кнопка игры; r_КОД — стол друзей, c_КОД — вызов, s_метка — источник для воронки), /play, /friends, /daily, /stickers, /help;
  * inline-режим (карточки «Позвать» и «Вызов»), вечернее напоминание о серии, личный стикерпак
  * (картинки рисует код: `pnpm --filter blitz-web stickers` → apps/blitz-server/stickers), набор эмодзи
  * для статусов (custom emoji, setEmojiStatus — на телефоне). Ключ — BLITZ_BOT_TOKEN, в журнал не пишется.
@@ -172,8 +173,10 @@ export class BlitzBot implements BotLike {
     }
     await soft('menu', () => this.api('setChatMenuButton', { menu_button: { type: 'web_app', text: BOT_TEXT.ru.menu, web_app: { url: this.url() } } }));
     await soft('статусы', () => this.setupEmoji());
-    // старые паки — с новым названием (ссылка на бота в заголовке)
-    if (this.o.art) for (const rec of Object.values(this.o.store.st.players)) if (rec.pack?.length && rec.packTitle !== this.packTitle(rec)) this.stickers(rec.id);
+    // старые паки — с новым названием (ссылка на бота в заголовке) и новыми рисунками (STICKER_ART)
+    if (this.o.art)
+      for (const rec of Object.values(this.o.store.st.players))
+        if (rec.pack?.length && (rec.packTitle !== this.packTitle(rec) || (rec.packArt ?? 1) < STICKER_ART)) this.stickers(rec.id);
   }
 
   /** Название пака: ник, клуб и @бот — по названию видно, где взять такой же. До 64 знаков. */
@@ -241,7 +244,9 @@ export class BlitzBot implements BotLike {
             const c = this.o.store.challenge(ch, this.now());
             if (c) return await this.say(msg.chat.id, t.challenge(esc(c.nick), fmtMs(c.ms, lang)), [[btn(t.accept, `c_${ch}`)]]);
           }
-          return await this.say(msg.chat.id, t.start, [[btn(t.play)], [btn(t.friends, 'friends')]]);
+          // метка источника (t.me/<бот>?start=s_shorts) — дальше в кнопку игры, сервер запишет её новичку (funnel.ts)
+          const src = /^s_[a-z0-9]{1,16}$/i.test(arg) ? arg.toLowerCase() : undefined;
+          return await this.say(msg.chat.id, t.start, [[btn(t.play, src)], [btn(t.friends, 'friends')]]);
         }
         case 'play':
           return await this.say(msg.chat.id, t.start, [[btn(t.play)]]);
@@ -332,6 +337,75 @@ export class BlitzBot implements BotLike {
     return r.id;
   }
 
+  /**
+   * Готовое сообщение с картинкой результата (InlineQueryResultPhoto) для shareMessage: «c_КОД» — свой вызов или
+   * свой ответ на чужой, «d» — свой Задачник дня. Подпись и цифры — из учёта, не с телефона; кнопка ведёт в игру
+   * (тот же вызов — любой в чате может принять его; задачник). Null — показать нечего.
+   */
+  async preparePhoto(uid: string, query: string, lang: 'ru' | 'en', card: string): Promise<string | null> {
+    const t = BOT_TEXT[lang];
+    const photo = `${this.o.site}/card/${card}.jpg`;
+    const now = this.now();
+    const rec = this.o.store.player(uid);
+    if (!rec) return null;
+    let caption = '';
+    let button: Button;
+    const ch = /^c_([A-Za-z0-9]{6})$/.exec(query)?.[1];
+    if (ch) {
+      const c = this.o.store.challenge(ch, now);
+      if (!c) return null;
+      const mine = c.tries[uid];
+      if (c.owner === uid) caption = t.challenge(esc(c.nick), fmtMs(c.ms, lang));
+      else if (mine !== undefined) caption = t.challengeCard(esc(rec.nick), fmtMs(mine, lang), esc(c.nick), fmtMs(c.ms, lang));
+      else return null;
+      button = { text: t.accept, url: this.link(`c_${ch}`) };
+    } else if (query === 'd') {
+      const day = dayOf(now);
+      if (rec.daily?.day !== day) return null;
+      const rows = this.o.store.dailyRows(day);
+      caption = t.dailyCard(esc(rec.nick), fmtMs(rec.daily.ms, lang), rows.findIndex((r) => r.id === uid) + 1, rows.length);
+      button = { text: t.solve, url: this.link('daily') };
+    } else return null;
+    const r = await this.api<{ id: string }>('savePreparedInlineMessage', {
+      user_id: Number(uid),
+      result: { type: 'photo', id: query, photo_url: photo, thumbnail_url: photo, caption, parse_mode: 'HTML', reply_markup: { inline_keyboard: [[button]] } },
+      allow_user_chats: true,
+      allow_group_chats: true,
+      allow_channel_chats: true,
+    });
+    return r.id;
+  }
+
+  /**
+   * «Видео партии» в чат: готовое сообщение с видео (InlineQueryResultVideo) для WebApp.shareMessage. Видео и
+   * обложку Telegram забирает по ссылке с нашего сервера; подпись и цифры — из meta сервера; кнопка — в игру
+   * с меткой replay (воронка).
+   */
+  async prepareVideo(uid: string, id: string, meta: ReplayMeta): Promise<string | null> {
+    if (meta.owner !== uid) return null;
+    const lang = meta.lang;
+    const t = BOT_TEXT[lang];
+    const video = `${this.o.site}/replay/${id}.mp4`;
+    const r = await this.api<{ id: string }>('savePreparedInlineMessage', {
+      user_id: Number(uid),
+      result: {
+        type: 'video',
+        id: `v_${id}`,
+        video_url: video,
+        mime_type: 'video/mp4',
+        thumbnail_url: `${this.o.site}/replay/${id}.jpg`,
+        title: t.name,
+        caption: t.replayCard(esc(meta.nick), meta.place, meta.score, fmtMs(meta.fastest, lang)),
+        parse_mode: 'HTML',
+        reply_markup: { inline_keyboard: [[{ text: t.play, url: this.link('s_replay') }]] },
+      },
+      allow_user_chats: true,
+      allow_group_chats: true,
+      allow_channel_chats: true,
+    });
+    return r.id;
+  }
+
   /** Владельцу вызова — чем кончилось у друга. */
   challengeDone(owner: string, nick: string, ms: number, ownerMs: number): void {
     const rec = this.o.store.player(owner);
@@ -408,9 +482,10 @@ export class BlitzBot implements BotLike {
       rec.packTitle = title;
       this.o.store.save();
     }
-    if (!missing.length) return 0;
     const lang = botLang(rec.lang);
     const input = (id: string, k: string) => ({ sticker: `attach://${k}`, format: 'static', emoji_list: [stickerDef(id)?.emoji ?? '♟'] });
+    if (have.length && (rec.packArt ?? 1) < STICKER_ART) await this.redrawPack(uid, name, have, lang, input);
+    if (!missing.length) return 0;
     let added = 0;
     if (!have.length) {
       const form = new FormData();
@@ -426,6 +501,7 @@ export class BlitzBot implements BotLike {
       await this.api('createNewStickerSet', form);
       rec.pack = list;
       rec.packTitle = title;
+      rec.packArt = STICKER_ART;
       added = list.length - 1;
     } else {
       for (const id of missing) {
@@ -451,6 +527,46 @@ export class BlitzBot implements BotLike {
       await this.say(uid, t.stickers(added), [[{ text: t.addPack, url: `https://t.me/addstickers/${name}` }]]).catch(() => undefined);
     }
     return added;
+  }
+
+  /**
+   * Перерисовать собранный пак (выросла STICKER_ART): каждый стикер — replaceStickerInSet на том же месте.
+   * Стикер в паке узнаём по эмодзи — старому (EMOJI_V1) или новому: перерисовка могла оборваться на полпути.
+   * Серии (одинаковый 🔥) идут в паке по возрастанию — как в `have`.
+   */
+  private async redrawPack(uid: string, name: string, have: string[], lang: BotLang, input: (id: string, k: string) => object): Promise<void> {
+    const rec = this.o.store.player(uid)!;
+    const set = await this.api<{ stickers: { file_id: string; emoji?: string }[] }>('getStickerSet', { name });
+    const bare = (e?: string) => (e ?? '').replace(/\uFE0F/g, '');
+    const used = new Set<number>();
+    for (const id of have) {
+      const want = new Set([EMOJI_V1[id], stickerDef(id)?.emoji].map(bare));
+      const i = set.stickers.findIndex((s, j) => !used.has(j) && want.has(bare(s.emoji)));
+      const b = this.file(id, '', lang);
+      if (i < 0 || !b) continue;
+      used.add(i);
+      const form = new FormData();
+      form.append('s', b, `${id}.png`);
+      form.append('user_id', uid);
+      form.append('name', name);
+      form.append('old_sticker', set.stickers[i].file_id);
+      form.append('sticker', JSON.stringify(input(id, 's')));
+      await this.retry(() => this.api('replaceStickerInSet', form));
+    }
+    rec.packArt = STICKER_ART;
+    this.o.store.save();
+  }
+
+  /** Telegram попросил подождать (Too Many Requests: retry after N) — подождать и повторить один раз. */
+  private async retry<T>(f: () => Promise<T>): Promise<T> {
+    try {
+      return await f();
+    } catch (e) {
+      const s = /retry after (\d+)/i.exec(String((e as Error).message));
+      if (!s) throw e;
+      await new Promise((r) => setTimeout(r, Math.min(60, Number(s[1])) * 1000 + 200));
+      return f();
+    }
   }
 
   /**
@@ -494,6 +610,27 @@ export class BlitzBot implements BotLike {
     await read();
   }
 }
+
+/** Эмодзи стикеров первых рисунков (до «Стикеров 2.0», STICKER_ART = 1) — по ним бот узнаёт стикер в старом паке. */
+const EMOJI_V1: Record<string, string> = {
+  blunder: '😱',
+  mate: '👑',
+  planned: '😎',
+  knight: '🐴',
+  promo: '🎉',
+  passant: '🤯',
+  pigeon: '🐦',
+  flag: '⏰',
+  bolt: '⚡',
+  tilt: '🙃',
+  draw: '🤝',
+  streak3: '🔥',
+  streak7: '🔥',
+  streak14: '🔥',
+  streak30: '🔥',
+  plan: '✅',
+  lure: '♟',
+};
 
 export function botFromEnv(store: Store, onError?: (e: unknown, where: string) => void): BlitzBot | null {
   const token = process.env.BLITZ_BOT_TOKEN ?? '';

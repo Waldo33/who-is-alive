@@ -1,22 +1,27 @@
 import { PAL, PLAYER_COLORS } from '@kto/assets';
 import { RANKS, REACTIONS, THEMES, rankProgress } from '@kto/blitz-core';
 import type { ClientMsgT, MatchPlayerView, MyResult, Profile, PuzzleView, RoomSettings, RoundKind, SeatView, ServerMsg, Theme } from '@kto/blitz-core';
-import { BOLT, BOLT_PAL, CLOCK, CLOCK_PAL, FLAME, FLAME_PAL, PENCIL, PENCIL_PAL, SQ, drawMask, pieceSprite, rankIcon } from './art';
+import { BOLT, BOLT_PAL, CLOCK, CLOCK_PAL, FLAME, FLAME_PAL, PENCIL, PENCIL_PAL, SQ, bigPiece, boardSprite, drawMask, pieceSprite, rankIcon } from './art';
+import { BOARD_THEMES, boardTheme, setBoardTheme } from './boards';
 import { editNick } from './nick';
 import { CONFETTI, fx } from './fx';
 import type { Side } from './art';
 import { audio } from './audio';
 import { BOARD_PX, BoardView } from './board';
-import { measure, para, text } from './font';
+import { measure, para, text, wrap } from './font';
 import { W, canvas } from './gfx';
 import type { Gfx } from './gfx';
 import { DICTS } from './locale';
 import type { Dict, Lang } from './locale';
+import { apiUrl } from './net';
 import type { Net } from './net';
+import { cardJpeg, drawResultCard } from './card';
+import { BH, BW } from './pieces';
 import type { PieceType } from './pieces';
-import { STICKER, drawBadge, drawSticker } from './stickers';
-import { backButton, canShareCard, inTelegram, guardClose, haptic, openLink, setStatus, share, shareCard, startParam } from './tg';
+import { STICKER, drawBadge, drawSticker, drawStickerTile } from './stickers';
+import { backButton, canShareCard, inTelegram, guardClose, haptic, openLink, setStatus, share, shareCard, sourceTag, startParam } from './tg';
 import { UI } from './ui';
+import { closeReplay, openReplay } from './replay-view';
 
 /** Галочка и прочерк заданий 6×5. */
 const CHECK_MARK = ['.....o', '....o#', 'o..o#o', '#oo#o.', '.##o..'];
@@ -34,12 +39,14 @@ const BX = (W - BOARD_PX) / 2;
  * статусы. Каждый кадр экран рисуется заново (canvas 360×H), кнопки объявляются заново (ui.ts).
  * Всё решает сервер: телефон только показывает и шлёт ходы.
  */
-type Screen = 'boot' | 'outside' | 'menu' | 'lobby' | 'match' | 'result' | 'run' | 'runDone' | 'stickers' | 'badges';
+type Screen = 'boot' | 'outside' | 'menu' | 'lobby' | 'match' | 'result' | 'run' | 'runDone' | 'stickers' | 'badges' | 'board' | 'settings';
 
 interface Banner {
   title: string;
   sub?: string;
   color: string;
+  /** под доской, а не поверх неё (показываем решение соперника) */
+  low?: boolean;
   at: number;
   until: number;
 }
@@ -99,8 +106,15 @@ export class App {
   run: RunState | null = null;
   result: { winner: number; rows: { nick: string; ai: boolean; score: number; wins: number; fastest: number }[]; mine: MyResult | null; at: number } | null = null;
   runDone: Extract<ServerMsg, { t: 'runDone' }> | null = null;
+  /** Таблица Задачника дня и открытая вкладка. */
+  dayBoard: Extract<ServerMsg, { t: 'board' }> | null = null;
+  boardTab: 'all' | 'friends' = 'all';
+  /** Ждём таблицу, чтобы открыть её (нажали в меню). */
+  private boardWanted = false;
   banner: Banner | null = null;
   toast: { text: string; until: number } | null = null;
+  /** «Видео партии» последней партии: монтирует сервер, кнопка — на итогах. */
+  replay: { state: 'none' | 'making' | 'ready' | 'failed'; id?: string } | null = null;
   /** Шторка-клетки при смене экрана: когда началась. */
   private wipeAt = 0;
   /** Когда и кто сел за стол в лобби (въезд строки). */
@@ -134,6 +148,16 @@ export class App {
       this.net.send({ t: 'move', uci: sq });
     };
     this.board.onSelect = () => audio().play('tap');
+    this.board.onChip = () => {
+      this.send({ t: 'chip' });
+      audio().play('chip');
+      haptic('light');
+    };
+    this.board.onShatter = () => {
+      audio().play('shatter');
+      haptic('heavy');
+      fx.shake(performance.now(), 2, 140);
+    };
     net.onMsg = (m) => this.onMsg(m);
     net.onState = (on) => (this.online = on);
   }
@@ -154,6 +178,8 @@ export class App {
   }
 
   back(): void {
+    closeReplay();
+    this.replay = null;
     // уйти со стола; сервер в ответ пришлёт свежий профиль (рейтинг, стикеры, план)
     if (['match', 'lobby', 'run', 'result', 'runDone'].includes(this.screen)) this.send({ t: 'leave' });
     this.match = null;
@@ -205,6 +231,8 @@ export class App {
         return;
       }
       case 'start':
+        this.replay = null;
+        closeReplay();
         this.match = {
           slot: m.slot,
           players: m.players,
@@ -272,6 +300,7 @@ export class App {
         setTimeout(() => {
           this.board.play(m.reply, performance.now(), 200);
           audio().play('reply');
+          if (this.board.chess.inCheck()) setTimeout(() => audio().play('check'), 120);
         }, 250);
         return;
       case 'wrong': {
@@ -311,6 +340,10 @@ export class App {
         }
         return;
       }
+      case 'thaw':
+        // удар по льду засчитан сервером: заморозка короче (0 — лёд разбит, осколки)
+        if (this.board.frozenUntil > now) this.board.frozenUntil = now + m.ms;
+        return;
       case 'hint':
         this.board.hint = m.sq;
         return;
@@ -330,6 +363,8 @@ export class App {
           color: mine ? PAL.green : PLAYER_COLORS[m.slot] ?? PAL.white,
           at: now,
           until: now + 2800,
+          // решил соперник — табличка под доской, чтобы было видно, как он решил
+          low: !mine,
         };
         const was = ma.combo ?? 0;
         ma.combo = mine ? was + 1 : 0;
@@ -368,7 +403,7 @@ export class App {
         if (ma.pauseMs) ma.openAt = now + ma.pauseMs + (ma.players[ma.slot]?.delay ?? 0);
         this.board.mode = 'off';
         this.board.fog = false;
-        this.banner = { title: this.t.big.timeout, color: PAL.slate, at: now, until: now + 2600 };
+        this.banner = { title: this.t.big.timeout, color: PAL.slate, at: now, until: now + 2600, low: true };
         audio().play('roundLose');
         this.playSolution(m.solution);
         return;
@@ -376,6 +411,9 @@ export class App {
       case 'end': {
         if (this.match) this.match.openAt = 0;
         this.result = { winner: m.winner, rows: m.rows, mine: m.mine, at: now };
+        // «Видео партии»: сервер монтирует, пока разворачиваются итоги (нет взятых раундов — ответит none)
+        this.replay = null;
+        if (m.mine) this.send({ t: 'replay', board: boardTheme().id });
         const won = this.match && m.winner === this.match.slot;
         audio().play(won ? 'matchWin' : 'matchLose');
         haptic(won ? 'success' : 'warning');
@@ -420,11 +458,28 @@ export class App {
         audio().play(m.vs ? (m.ms < m.vs.ms ? 'matchWin' : 'matchLose') : 'matchWin');
         this.go('runDone');
         return;
+      case 'board':
+        this.dayBoard = m;
+        if (this.boardWanted) {
+          this.boardWanted = false;
+          // друзья уже есть — сначала они: свои ближе, чем весь клуб
+          this.boardTab = m.friends.length > 1 ? 'friends' : 'all';
+          this.go('board');
+        }
+        return;
+      case 'replay':
+        this.replay = { state: m.state, id: m.id };
+        return;
       case 'prepared': {
         const sh = this.sharing;
         if (!sh || sh.q !== m.q) return;
         this.sharing = null;
         if (m.id && shareCard(m.id)) return;
+        // видео не вышло отправить (старый Telegram, нет бота) — ссылка на клуб с меткой «из видео»
+        if (sh.q.startsWith('v_')) {
+          if (!share('s_replay', this.bot, sh.text)) this.say(sh.plain);
+          return;
+        }
         if (!share(sh.q, this.bot, sh.text)) this.say(sh.plain);
         return;
       }
@@ -470,6 +525,39 @@ export class App {
     if (!share(q, this.bot, textS)) this.say(plain);
   }
 
+  /**
+   * Поделиться результатом картинкой: телефон рисует карточку, сервер хранит её и готовит сообщение с фото
+   * (подпись и цифры — из учёта), игрок выбирает чат поверх игры. Не вышло (старый Telegram, нет бота, сеть) —
+   * `fallback`: прежняя карточка без картинки или ссылка.
+   */
+  private cardBusy = false;
+  private shareResult(q: string, fallback: () => void): void {
+    const r = this.runDone;
+    if (!r || !canShareCard()) return fallback();
+    if (this.cardBusy) return;
+    this.cardBusy = true;
+    this.say(this.t.cardMaking, 4000);
+    void (async () => {
+      try {
+        const blob = await cardJpeg(drawResultCard(r, this.me?.nick ?? '', this.t, this.bot));
+        if (blob) {
+          const res = await fetch(apiUrl(`/v1/card?q=${encodeURIComponent(q)}`), { method: 'POST', headers: { 'x-init': this.net.init(), 'content-type': 'image/jpeg' }, body: blob });
+          const j = res.ok ? ((await res.json()) as { id?: string | null }) : null;
+          if (j?.id && shareCard(j.id)) {
+            this.toast = null;
+            return;
+          }
+        }
+      } catch {
+        /* сеть — запасной путь */
+      } finally {
+        this.cardBusy = false;
+      }
+      this.toast = null;
+      fallback();
+    })();
+  }
+
   private editNick(): void {
     const me = this.me;
     if (!me) return;
@@ -488,7 +576,11 @@ export class App {
     const ch = /^c_([A-Za-z0-9]{6})$/.exec(p)?.[1];
     if (room) this.send({ t: 'join', code: room });
     else if (ch) this.send({ t: 'challenge', code: ch });
-    else if (p === 'daily' && !this.me?.daily) this.send({ t: 'daily' });
+    // задачник из ссылки: пройден — сразу таблица дня
+    else if (p === 'daily') {
+      if (this.me?.daily) this.openBoard();
+      else this.send({ t: 'daily' });
+    }
     else if (p === 'friends') this.send({ t: 'create' });
   }
 
@@ -516,6 +608,7 @@ export class App {
     this.fenBefore = this.board.chess.fen();
     const cap = this.board.play(uci, performance.now());
     audio().play(cap ? 'capture' : 'move');
+    if (this.board.chess.inCheck() && !this.board.chess.isCheckmate()) setTimeout(() => audio().play('check'), 120);
     haptic('light');
     this.send({ t: 'move', uci });
   }
@@ -637,6 +730,12 @@ export class App {
       case 'badges':
         this.drawBadges();
         break;
+      case 'board':
+        this.drawBoard();
+        break;
+      case 'settings':
+        this.drawSettings();
+        break;
     }
     fx.draw(gx, now);
     gx.g.restore();
@@ -665,11 +764,109 @@ export class App {
     } else audio().tension = 0;
   }
 
-  /** Фон: тёмное сукно клубного стола с редким узором клеток. */
+  /**
+   * Фон: сукно стола с редким узором клеток в цветах темы доски, над ним — «воздух» темы:
+   * снег, звёзды, светлячки, пар. Частицы считаются из номера и времени — без состояния.
+   */
   private backdrop(now: number): void {
     const gx = this.gx;
-    for (let y = 0; y < gx.h; y += 16) for (let x = (y / 16) % 2 ? 16 : 0; x < W; x += 32) gx.box(x, y, 16, 16, PAL.night);
-    void now;
+    const th = boardTheme();
+    gx.box(0, 0, W, gx.h, th.bg);
+    if (th.bgCell !== th.bg) for (let y = 0; y < gx.h; y += 16) for (let x = (y / 16) % 2 ? 16 : 0; x < W; x += 32) gx.box(x, y, 16, 16, th.bgCell);
+    const h = gx.h;
+    switch (th.air) {
+      case 'snow':
+        for (let i = 0; i < 46; i++) {
+          const sp = 14 + (i % 4) * 7;
+          const y = ((i * 97 + (now / 1000) * sp) % (h + 10)) - 5;
+          const x = (i * 53 + Math.round(Math.sin(now / 1400 + i) * 6) + W) % W;
+          gx.box(x, y, i % 5 === 0 ? 2 : 1, i % 5 === 0 ? 2 : 1, i % 3 ? PAL.white : PAL.mist);
+        }
+        break;
+      case 'stars':
+        for (let i = 0; i < 60; i++) {
+          const x = (i * 131) % W;
+          const y = (i * 71 + ((i * i) % 37)) % h;
+          const tw = (Math.floor(now / 400) + i * 7) % 11 === 0;
+          gx.box(x, y, 1, 1, tw ? PAL.yellow : i % 4 ? PAL.steel : PAL.mist);
+          if (i % 13 === 0 && !tw) gx.box(x - 1, y, 3, 1, PAL.slate);
+        }
+        break;
+      case 'fireflies':
+        for (let i = 0; i < 22; i++) {
+          const x = Math.round((i * 89 + Math.sin(now / 2100 + i * 1.7) * 18 + W) % W);
+          const y = Math.round((i * 151 + Math.cos(now / 2600 + i) * 14 + h) % h);
+          const on = (Math.floor(now / 300) + i * 5) % 9 < 6;
+          if (!on) continue;
+          gx.box(x, y, 2, 2, PAL.yellow);
+          gx.box(x, y, 1, 1, PAL.white);
+        }
+        break;
+      case 'bubbles':
+        for (let i = 0; i < 18; i++) {
+          const sp = 10 + (i % 3) * 6;
+          const y = h + 6 - ((i * 113 + (now / 1000) * sp) % (h + 12));
+          const x = Math.round((i * 67 + Math.sin(now / 900 + i) * 3 + W) % W);
+          gx.frame(x, y, 4, 4, PAL.clay);
+        }
+        break;
+      case 'none':
+        break;
+    }
+  }
+
+  /** Настройки: тема доски (девять залов плитками — уголок настоящей доски с фигурами), звук, музыка. */
+  private drawSettings(): void {
+    const gx = this.gx;
+    const g = gx.g;
+    this.backBtn();
+    const top = Math.max(0, Math.floor((gx.h - 520) / 2));
+    this.header(this.t.settings);
+    let y = 44 + top;
+    text(g, this.t.boardTheme, 14, y, { color: PAL.amber });
+    text(g, this.t.boardHint, W - 14, y, { color: PAL.mist, align: 'right' });
+    y += 14;
+    const cur = boardTheme().id;
+    const TW = 104;
+    const TH = 114;
+    BOARD_THEMES.forEach((th, i) => {
+      const x = 14 + (i % 3) * (TW + 10);
+      const ty = y + Math.floor(i / 3) * (TH + 6);
+      const on = th.id === cur;
+      gx.panel(x, ty, TW, TH, th.bg, on ? PAL.amber : PAL.dusk);
+      // уголок доски 2×2 клетки в рамке темы
+      const bx = x + Math.floor((TW - 2 * SQ) / 2);
+      const by = ty + 7;
+      gx.box(bx - 3, by - 3, 2 * SQ + 6, 2 * SQ + 6, th.frame);
+      gx.frame(bx - 3, by - 3, 2 * SQ + 6, 2 * SQ + 6, th.frameEdge);
+      gx.frame(bx - 1, by - 1, 2 * SQ + 2, 2 * SQ + 2, th.thread);
+      g.drawImage(boardSprite(th), 0, 0, 2 * SQ, 2 * SQ, bx, by, 2 * SQ, 2 * SQ);
+      const put = (t: PieceType, side: Side, c: number, r: number) =>
+        g.drawImage(bigPiece(t, side, 1, th), bx + c * SQ + Math.floor((SQ - BW) / 2), by + r * SQ + SQ - BH - 1);
+      put('q', 'b', 0, 0);
+      put('n', 'w', 0, 1);
+      put('k', 'w', 1, 1);
+      text(g, this.t.boards[th.id], x + TW / 2, ty + TH - 15, { color: on ? PAL.yellow : PAL.white, align: 'center' });
+      if (on) gx.frame(x + 2, ty + 2, TW - 4, TH - 4, PAL.amber);
+      this.ui.add({
+        id: `board_${th.id}`,
+        x,
+        y: ty,
+        w: TW,
+        h: TH,
+        on: () => {
+          if (th.id === boardTheme().id) return;
+          setBoardTheme(th.id);
+          audio().play('move');
+          haptic('light');
+        },
+      });
+    });
+    y += 3 * (TH + 6) + 4;
+    const a = audio();
+    const half = Math.floor((W - 28 - 8) / 2);
+    this.ui.button(gx, 'sound', 14, y, half, 30, `${this.t.sound}: ${a.enabled ? this.t.on : this.t.off}`, () => a.setSound(!a.enabled), a.enabled ? 'chipOn' : 'chip', 1);
+    this.ui.button(gx, 'music', 14 + half + 8, y, half, 30, `${this.t.music}: ${a.musicOn ? this.t.on : this.t.off}`, () => a.setMusic(!a.musicOn), a.musicOn ? 'chipOn' : 'chip', 1);
   }
 
   private header(title: string): void {
@@ -685,9 +882,9 @@ export class App {
     const g = this.gx.g;
     g.drawImage(pieceSprite('k', 'w', 3), W / 2 - 36, 60);
     text(g, this.t.big.title, W / 2, 170, { scale: 3, color: PAL.amber, align: 'center' });
-    para(g, this.t.outsideTitle, 30, 214, W - 60, { scale: 1, color: PAL.white });
-    para(g, this.t.outsideHint, 30, 244, W - 60, { color: PAL.mist });
-    this.ui.button(this.gx, 'tg', 30, 300, W - 60, 40, this.t.big.openTg, () => openLink(`https://t.me/${this.bot ?? BOT_FALLBACK}?startapp=play`), 'main');
+    const oy = 214 + para(g, this.t.outsideTitle, 30, 214, W - 60, { scale: 2, color: PAL.white, lh: 20 });
+    const by = oy + 10 + para(g, this.t.outsideHint, 30, oy + 10, W - 60, { color: PAL.mist, lh: 13 }) + 16;
+    this.ui.button(this.gx, 'tg', 30, by, W - 60, 44, this.t.big.openTg, () => openLink(`https://t.me/${this.bot ?? BOT_FALLBACK}?startapp=s_${sourceTag() ?? 'site'}`), 'main');
   }
 
   private drawMenu(now: number): void {
@@ -757,30 +954,38 @@ export class App {
     }
     const bw = W - 40;
     const tall = h >= 620 ? 8 : 0;
-    this.ui.button(gx, 'play', 20, y, bw, 48 + tall, this.t.big.play, () => this.send({ t: 'play' }), 'main');
+    // три кнопки с подписями — посередине свободного места над нижним рядом
+    const planH = me ? 16 + me.plan.length * 22 + 14 : 0;
+    const block = 52 + 44 * 2 + tall * 3 + 3 * 18 + 2 * 14 + planH;
+    y = Math.max(y + 4, Math.round(y + (h - 48 - y - block) / 2));
+    const hint = (s: string, at: number) => text(g, s, W / 2, at, { color: PAL.mist, align: 'center' });
+    // меню — три дела: вызов (главная кнопка), игра с друзьями, задачник дня; партий с ботами из меню нет
+    this.ui.button(gx, 'challenge', 20, y, bw, 52 + tall, this.t.big.challenge, () => this.send({ t: 'challenge' }), 'main');
     // блик по главной кнопке раз в 3 секунды
     const sh = (now % 3000) / 600;
-    if (sh < 1 && this.ui.pressed !== 'play') {
+    if (sh < 1 && this.ui.pressed !== 'challenge') {
       const sx = 20 + Math.round(sh * (bw + 40)) - 20;
       for (let i = 0; i < 6; i++) {
         const bx = sx + i * 2 - (i >> 1);
-        if (bx > 22 && bx < 20 + bw - 4) gx.box(bx, y + 4, 2, 40 + tall - 6, i % 3 === 0 ? PAL.white : PAL.yellow);
+        if (bx > 22 && bx < 20 + bw - 4) gx.box(bx, y + 4, 2, 44 + tall - 6, i % 3 === 0 ? PAL.white : PAL.yellow);
       }
     }
-    y += 56 + tall;
-    this.ui.button(gx, 'friends', 20, y, bw, 36 + tall, this.t.big.friends, () => this.send({ t: 'create' }));
-    y += 42 + tall;
+    hint(this.t.menuHint.challenge, y + 56 + tall);
+    y += 52 + tall + 18 + 14;
+    this.ui.button(gx, 'friends', 20, y, bw, 44 + tall, this.t.big.friends, () => this.send({ t: 'create' }), 'second');
+    hint(this.t.menuHint.friends, y + 48 + tall);
+    y += 44 + tall + 18 + 14;
     const daily = me?.daily;
-    this.ui.button(gx, 'daily', 20, y, bw, 36 + tall, this.t.big.daily, () => (daily ? this.say(this.t.dailyAgain) : this.send({ t: 'daily' })), daily ? 'ghost' : 'second');
+    // пройден — кнопка открывает таблицу дня (место среди всех и среди друзей)
+    this.ui.button(gx, 'daily', 20, y, bw, 44 + tall, daily ? this.t.big.table : this.t.big.daily, () => (daily ? this.openBoard() : this.send({ t: 'daily' })), daily ? 'ghost' : 'second');
     if (daily)
-      text(g, this.t.dailyDone(daily.place, daily.of), W / 2, y + 38 + tall, {
+      text(g, this.t.dailyDone(daily.place, daily.of), W / 2, y + 48 + tall, {
         color: PAL.green,
         align: 'center',
       });
-    y += 42 + tall + (daily ? 10 : 0);
-    this.ui.button(gx, 'challenge', 20, y, bw, 36 + tall, this.t.big.challenge, () => this.send({ t: 'challenge' }));
-    y += 46 + tall;
-    // план на день
+    else hint(this.t.menuHint.daily, y + 48 + tall);
+    y += 44 + tall + 18 + 14;
+    // план на день — задания по тем же трём делам; строка открывает карточку «как выполнить»
     if (me) {
       const ph = 16 + me.plan.length * 22;
       gx.panel(12, y, W - 24, ph, PAL.night, me.planDone ? PAL.green : PAL.dusk);
@@ -789,7 +994,6 @@ export class App {
       me.plan.forEach((p, i) => {
         const ty = y + 20 + i * 22;
         const done = p.n >= p.goal;
-        // вся строка — кнопка: карточка «как выполнить» с кнопкой, ведущей прямо к делу
         this.ui.add({ id: `task${i}`, x: 12, y: ty - 3, w: W - 24, h: 20, on: () => (this.taskCard = p.id) });
         text(g, done ? '+' : '-', 22, ty + 2, { color: done ? PAL.green : PAL.slate });
         text(g, this.t.task[p.id] ?? p.id, 34, ty + 2, { color: done ? PAL.green : PAL.white });
@@ -807,11 +1011,7 @@ export class App {
     const third = Math.floor((W - 40) / 3);
     this.ui.button(gx, 'stickers', 20, by, third - 4, 30, this.t.stickers, () => this.go('stickers'), 'ghost', 1);
     this.ui.button(gx, 'badges', 20 + third, by, third - 4, 30, this.t.badges, () => this.go('badges'), 'ghost', 1);
-    const a = audio();
-    this.ui.button(gx, 'sound', 20 + third * 2, by, third - 4, 30, `${this.t.sound}: ${a.enabled ? this.t.on : this.t.off}`, () => {
-      a.setSound(!a.enabled);
-      a.setMusic(a.enabled);
-    }, 'ghost', 1);
+    this.ui.button(gx, 'settings', 20 + third * 2, by, third - 4, 30, this.t.settings, () => this.go('settings'), 'ghost', 1);
     if (this.taskCard) this.drawTaskCard(this.taskCard);
     void now;
   }
@@ -844,27 +1044,31 @@ export class App {
     // тап мимо карточки — закрыть
     this.ui.add({ id: 'taskBg', x: 0, y: 0, w: W, h: gx.h, on: close });
     const how = this.t.taskHow[id] ?? '';
-    const ph = 184;
-    const y = Math.round(gx.h / 2 - ph / 2);
+    // высота — по тексту: название и объяснение крупным шрифтом
+    const title = this.t.task[id] ?? id;
+    const th = wrap(title, W - 56, 2).length * 22;
+    const hh = wrap(how, W - 56, 2).length * 20;
+    const ph = 12 + th + 10 + hh + 64;
+    const y = Math.max(8, Math.round(gx.h / 2 - ph / 2));
     gx.panel(16, y, W - 32, ph, PAL.navy, PAL.amber);
     this.ui.add({ id: 'taskBox', x: 16, y, w: W - 32, h: ph, on: () => undefined });
-    para(g, this.t.task[id] ?? id, 28, y + 12, W - 56, { color: PAL.amber, scale: 2 });
-    para(g, how, 28, y + 62, W - 56, { color: PAL.white, lh: 13 });
+    para(g, title, 28, y + 12, W - 56, { color: PAL.amber, scale: 2, lh: 22 });
+    para(g, how, 28, y + 22 + th, W - 56, { color: PAL.white, scale: 2, lh: 20 });
     const go = (m: ClientMsgT) => {
       close();
       this.send(m);
     };
     const theme = TASK_THEME[id];
     const act: [string, () => void] =
-      id === 'daily'
+      id === 'daily' || id === 'dailyClean'
         ? [this.t.big.daily, () => go({ t: 'daily' })]
-        : id === 'challenge'
+        : id.startsWith('challenge') || id === 'fast5'
           ? [this.t.big.challenge, () => go({ t: 'challenge' })]
-          : id === 'friend'
+          : id.startsWith('friend')
             ? [this.t.big.friends, () => go({ t: 'create' })]
             : [theme ? `${this.t.big.play}: ${this.t.themes[theme].toUpperCase()}` : this.t.big.play, () => go(theme ? { t: 'play', theme } : { t: 'play' })];
-    this.ui.button(gx, 'taskGo', 28, y + ph - 46, W - 56 - 90, 34, act[0], act[1], 'main', 1);
-    this.ui.button(gx, 'taskOk', W - 28 - 82, y + ph - 46, 82, 34, this.t.taskOk, close, 'ghost', 1);
+    this.ui.button(gx, 'taskGo', 28, y + ph - 50, W - 56 - 98, 40, act[0], act[1], 'main', 1);
+    this.ui.button(gx, 'taskOk', W - 28 - 90, y + ph - 50, 90, 40, this.t.taskOk, close, 'ghost', 1);
   }
 
   private drawLobby(): void {
@@ -880,7 +1084,7 @@ export class App {
     gx.g.translate(0, top);
     this.ui.shift = top;
     this.header(`${this.t.lobbyTitle} ${l.code}`);
-    text(g, this.t.lobbyHint, W / 2, 44, { color: PAL.slate, align: 'center' });
+    text(g, this.t.lobbyHint, W / 2, 42, { color: PAL.mist, scale: measure(this.t.lobbyHint, 2) <= W - 16 ? 2 : 1, align: 'center' });
     let y = 62;
     const rh = 40 + tall * 8;
     for (let i = 0; i < 4; i++) {
@@ -900,7 +1104,7 @@ export class App {
           scale: 2,
         });
         const tag = [i === l.you ? this.t.you : '', i === l.host ? this.t.host : '', s.ai ? this.t.bot : '', s.online ? '' : this.t.away].filter(Boolean).join(' · ');
-        text(g, tag, 52, y + rh - 14 - tall * 2, { color: PAL.slate });
+        text(g, tag, 52, y + rh - 14 - tall * 2, { color: PAL.mist });
         text(g, this.t.ranks[s.rank] ?? '', W - 26, y + rh - 14 - tall * 2, {
           color: PAL.amber,
           align: 'right',
@@ -1048,18 +1252,21 @@ export class App {
     if (now < this.board.frozenUntil) {
       gx.panel(80, y + 136, W - 160, 44, PAL.navy, PAL.cyan);
       text(g, this.t.big.frozen, W / 2, y + 144, { color: PAL.white, align: 'center' });
-      text(g, this.t.frozenFor(fmtS(this.board.frozenUntil - now)), W / 2, y + 160, { color: PAL.cyan, scale: 1, align: 'center' });
+      text(g, `${this.t.iceTap} · ${this.t.frozenFor(fmtS(this.board.frozenUntil - now))}`, W / 2, y + 160, { color: PAL.cyan, scale: 1, align: 'center' });
     }
     y += BOARD_PX + 10;
     // подпись под доской: чей ход и задание
     const v = ma.view;
-    if (ma.out && !ma.over) text(g, this.t.big.out, W / 2, y, { color: PAL.slate, scale: 2, align: 'center' });
+    const lowBanner = !!this.banner?.low && now < this.banner.until;
+    if (lowBanner) {
+      // подпись закрыта табличкой, реакции — под ней
+    } else if (ma.out && !ma.over) text(g, this.t.big.out, W / 2, y, { color: PAL.slate, scale: 2, align: 'center' });
     else if (v) {
       const goal = v.mate ? this.t.mateIn(v.n) : this.t.winIn(v.n);
       text(g, `${v.color === 'w' ? this.t.moveW : this.t.moveB} · ${goal}`, W / 2, y, { color: PAL.white, align: 'center' });
-      if (ma.newbie && ma.n <= 2 && !ma.over) para(g, this.t.newbieHint, 24, y + 14, W - 48, { color: PAL.slate });
+      if (ma.newbie && ma.n <= 2 && !ma.over) para(g, this.t.newbieHint, 24, y + 14, W - 48, { color: PAL.mist, lh: 13 });
     }
-    y += 40;
+    y += ma.over ? 64 : 40;
     // реакции — между раундами (подсказка новичку в это время не нужна)
     if (ma.over || !ma.view) {
       const rw = 52;
@@ -1067,7 +1274,7 @@ export class App {
       gx.box(0, ry - 4, W, 30, PAL.ink);
       for (let r = 0; r < REACTIONS; r++) this.ui.button(gx, `r${r}`, 20 + r * (rw + 2), ry, rw - 2, 22, this.t.reactions[r], () => this.send({ t: 'react', r }), 'ghost', 1);
     }
-    this.drawBanner(now, this.board.y + 110);
+    this.drawBanner(now, lowBanner ? Math.min(this.board.y + BOARD_PX + 4, gx.h - 62) : this.board.y + 110);
     this.drawPressure(ma, now);
   }
 
@@ -1307,14 +1514,46 @@ export class App {
           const k2 = Math.min(1, (el - at) / 260);
           const jump = Math.round(Math.sin(k2 * Math.PI) * 14);
           const bob = k2 >= 1 ? Math.round(Math.sin(now / 200 + i) * 2) : 0;
-          g.drawImage(this.sticker(id), 0, 0, STICKER, STICKER, 12 + i * 68, y - jump + bob, 68, 68);
+          g.drawImage(this.stickerTile(id, 68), 12 + i * 68, y - jump + bob);
         });
         y += 74;
       }
     }
     const by = Math.max(y + 6, gx.h - 104);
     this.ui.button(gx, 'again', 16, by, W - 32, 48, this.t.big.again, () => this.send({ t: 'again' }), 'main');
-    this.ui.button(gx, 'menu', 16, by + 56, W - 32, 40, this.t.big.menu, () => this.back());
+    // «Видео партии» — рядом с «В меню», пока монтируется — неактивна с надписью «Монтаж…»
+    const rp = this.replay;
+    if (rp && (rp.state === 'making' || rp.state === 'ready')) {
+      const hw = Math.floor((W - 40) / 2);
+      this.ui.button(gx, 'menu', 16, by + 56, hw, 40, this.t.big.menu, () => this.back());
+      const ready = rp.state === 'ready' && !!rp.id;
+      this.ui.button(gx, 'video', W - 16 - hw, by + 56, hw, 40, ready ? this.t.replay.button : this.t.replay.making, () => this.showReplay(), ready ? 'main' : 'second', 2, !ready);
+    } else this.ui.button(gx, 'menu', 16, by + 56, W - 32, 40, this.t.big.menu, () => this.back());
+  }
+
+  /** Открыть «Видео партии»: окно с роликом и кнопками; музыка игры молчит, пока окно открыто. */
+  private showReplay(): void {
+    const id = this.replay?.id;
+    if (!id) return;
+    audio().music(null);
+    openReplay({
+      id,
+      t: this.t,
+      onSend: () => {
+        const q = `v_${id}`;
+        const textS = this.t.replay.storyText;
+        if (!canShareCard()) {
+          if (!share('s_replay', this.bot, textS)) this.say(textS);
+          return;
+        }
+        this.sharing = { q, text: textS, plain: textS };
+        this.send({ t: 'share', q });
+      },
+      onClose: () => {
+        backButton(() => this.back());
+        audio().music('menu');
+      },
+    });
   }
 
   private drawRun(now: number): void {
@@ -1356,31 +1595,102 @@ export class App {
     const gx = this.gx;
     const g = gx.g;
     this.header(r.kind === 'daily' ? this.t.dailyTitle : this.t.challengeTitle);
-    let y = 60;
-    text(g, this.t.yourTime, W / 2, y, { color: PAL.slate, align: 'center' });
-    text(g, `${fmtS(r.ms)} ${this.t.s}`, W / 2, y + 16, { color: PAL.white, scale: 3, align: 'center' });
-    text(g, this.t.wrongs(r.wrongs), W / 2, y + 48, { color: PAL.slate, align: 'center' });
-    y += 72;
+    // всё крупно и по центру экрана: время — главное, под ним ошибки и итог
+    const body = 150 + (r.vs || r.kind === 'daily' ? 64 : 0) + (r.kind === 'daily' ? 100 : r.vsCode ? 52 : 0) + (r.code ? 130 : 0);
+    let y = Math.max(52, Math.floor((gx.h - 60 - body) / 2));
+    gx.panel(16, y, W - 32, 120, PAL.night, PAL.dusk);
+    text(g, this.t.yourTime, W / 2, y + 12, { color: PAL.mist, scale: 2, align: 'center' });
+    text(g, `${fmtS(r.ms)} ${this.t.s}`, W / 2, y + 38, { color: PAL.white, scale: 4, align: 'center' });
+    text(g, this.t.wrongs(r.wrongs), W / 2, y + 90, { color: r.wrongs ? PAL.coral : PAL.green, scale: 2, align: 'center' });
+    y += 136;
     if (r.vs) {
       const beat = r.ms < r.vs.ms;
-      text(g, beat ? this.t.beat : this.t.lost, W / 2, y, { color: beat ? PAL.green : PAL.red, scale: 2, align: 'center' });
-      text(g, `${r.vs.nick}: ${fmtS(r.vs.ms)} ${this.t.s}`, W / 2, y + 24, { color: PAL.mist, align: 'center' });
-      y += 44;
+      const vt = beat ? this.t.beat : this.t.lost;
+      text(g, vt, W / 2, y, { color: beat ? PAL.green : PAL.red, scale: measure(vt, 3) <= W - 24 ? 3 : 2, align: 'center' });
+      text(g, `${r.vs.nick}: ${fmtS(r.vs.ms)} ${this.t.s}`, W / 2, y + 32, { color: PAL.mist, scale: 2, align: 'center' });
+      y += 64;
     } else if (r.kind === 'daily') {
-      drawMask(g, BOLT, W / 2 - 4, y, BOLT_PAL, 1);
-      text(g, this.t.dailyDone(r.place, r.of), W / 2, y + 16, { color: PAL.amber, scale: 2, align: 'center' });
-      y += 44;
+      drawMask(g, BOLT, W / 2 - 8, y - 4, BOLT_PAL, 2);
+      text(g, this.t.dailyDone(r.place, r.of), W / 2, y + 30, { color: PAL.amber, scale: 2, align: 'center' });
+      y += 64;
+      this.ui.button(gx, 'brag', 16, y, W - 32, 44, this.t.big.brag, () => {
+        const textS = this.t.dailyText(fmtS(r.ms), r.place, r.of);
+        this.shareResult('d', () => {
+          if (!share('daily', this.bot, textS)) this.say(textS);
+        });
+      }, 'main');
+      this.ui.button(gx, 'table', 16, y + 52, W - 32, 40, this.t.big.table, () => this.openBoard(), 'second');
+      y += 100;
     }
     if (r.code) {
-      para(g, this.t.challengeHint, 30, y, W - 60, { color: PAL.mist });
-      y += 34;
+      y += para(g, this.t.challengeHint, 24, y, W - 48, { color: PAL.white, scale: 2, lh: 20 }) + 12;
       const code = r.code;
-      this.ui.button(gx, 'share', 20, y, W - 40, 40, this.t.big.share, () => {
-        this.invite(`c_${code}`, this.t.challengeText(fmtS(r.ms)), code);
+      this.ui.button(gx, 'share', 16, y, W - 32, 52, this.t.big.share, () => {
+        this.shareResult(`c_${code}`, () => this.invite(`c_${code}`, this.t.challengeText(fmtS(r.ms)), code));
       }, 'main');
-      y += 48;
+      y += 60;
+    } else if (r.vs && r.vsCode) {
+      // ответ на вызов: картинка «мой ответ» с тем же вызовом — его может принять любой в чате
+      const code = r.vsCode;
+      const vs = r.vs;
+      this.ui.button(gx, 'brag', 16, y, W - 32, 44, this.t.big.brag, () => {
+        this.shareResult(`c_${code}`, () => this.invite(`c_${code}`, this.t.answerText(fmtS(r.ms), vs.nick, fmtS(vs.ms)), code));
+      }, 'main');
+      y += 52;
     }
-    this.ui.button(gx, 'menu', 20, Math.max(y + 10, gx.h - 50), W - 40, 34, this.t.big.menu, () => this.back());
+    this.ui.button(gx, 'menu', 16, Math.max(y + 12, gx.h - 60), W - 32, 44, this.t.big.menu, () => this.back());
+  }
+
+  /** Таблица дня: свежая — с сервера (место меняется, пока другие решают). */
+  private openBoard(): void {
+    this.boardWanted = true;
+    this.send({ t: 'board' });
+  }
+
+  /** Таблица Задачника дня: весь клуб или друзья; своя строка — янтарная. */
+  private drawBoard(): void {
+    const b = this.dayBoard;
+    if (!b) return;
+    const gx = this.gx;
+    const g = gx.g;
+    this.backBtn();
+    this.header(this.t.dailyTitle);
+    const rowH = 26;
+    const rows = this.boardTab === 'all' ? b.top : b.friends;
+    // место под полную таблицу (10 и своя строка) — вкладки не прыгают при переключении
+    const body = 56 + 11 * rowH + 8;
+    let y = 40 + Math.max(0, Math.floor((gx.h - 100 - body) / 2));
+    text(g, this.t.boardOf(b.of), W / 2, y, { color: PAL.mist, align: 'center' });
+    y += 16;
+    const half = Math.floor((W - 40) / 2);
+    const tabs: ['all' | 'friends', string][] = [['all', this.t.boardAll], ['friends', this.t.boardFriends]];
+    tabs.forEach(([id, label], i) => this.ui.button(gx, `tab${id}`, 20 + i * (half + 0), y, half - 4, 28, label, () => (this.boardTab = id), this.boardTab === id ? 'chipOn' : 'chip', 1));
+    y += 40;
+    const lonely = this.boardTab === 'friends' && rows.length <= 1;
+    if (!rows.length || lonely) {
+      const h = para(g, lonely ? this.t.boardNoFriends : this.t.boardEmpty, 30, y + 8, W - 60, { color: PAL.mist, scale: 2, lh: 20 });
+      y += h + 24;
+      if (lonely) {
+        this.ui.button(gx, 'bchallenge', 20, y, W - 40, 40, this.t.big.challenge, () => this.send({ t: 'challenge' }), 'second');
+        y += 48;
+      }
+    }
+    if (!lonely)
+      rows.forEach((r, i) => {
+        // своя строка ниже десятки — с отступом, как «…»
+        const gap = i > 0 && r.place > rows[i - 1].place + 1 ? 8 : 0;
+        y += gap;
+        const medal = r.place === 1 ? PAL.yellow : r.place === 2 ? PAL.white : r.place === 3 ? PAL.orange : PAL.slate;
+        gx.panel(16, y, W - 32, rowH - 4, r.me ? PAL.dusk : PAL.night, r.me ? PAL.amber : PAL.ink);
+        text(g, String(r.place), 40, y + 7, { color: medal, align: 'right' });
+        text(g, [...r.nick].slice(0, 22).join(''), 52, y + 7, { color: r.me ? PAL.amber : PAL.white });
+        text(g, `${fmtS(r.ms)} ${this.t.s}`, W - 26, y + 7, { color: r.me ? PAL.amber : PAL.mist, align: 'right' });
+        y += rowH;
+      });
+    const done = !!this.me?.daily;
+    const by = Math.max(y + 12, gx.h - 60);
+    if (done) this.ui.button(gx, 'menu', 16, by, W - 32, 44, this.t.big.menu, () => this.back());
+    else this.ui.button(gx, 'solve', 16, by, W - 32, 44, this.t.big.solve, () => this.send({ t: 'daily' }), 'main');
   }
 
   private sticker(id: string): HTMLCanvasElement {
@@ -1390,6 +1700,19 @@ export class App {
       drawSticker(cv.g, id, this.t);
       c = cv.c;
       this.stickerCache.set(id, c);
+    }
+    return c;
+  }
+
+  /** Плитка стикера для сетки: подпись — родным шрифтом, читается на телефоне. */
+  private stickerTile(id: string, size: number): HTMLCanvasElement {
+    const key = `${id}@${size}`;
+    let c = this.stickerCache.get(key);
+    if (!c) {
+      const cv = canvas(size, size);
+      drawStickerTile(cv.g, id, this.t, size);
+      c = cv.c;
+      this.stickerCache.set(key, c);
     }
     return c;
   }
@@ -1410,10 +1733,10 @@ export class App {
     const g = gx.g;
     this.backBtn();
     this.header(this.t.stickers);
-    text(g, this.t.stickersHint, W / 2, 42, { color: PAL.slate, align: 'center' });
+    text(g, this.t.stickersHint, W / 2, 42, { color: PAL.mist, align: 'center' });
     const have = this.me?.stickers ?? [];
     if (!have.length) {
-      para(g, this.t.noStickers, 40, 120, W - 80, { color: PAL.mist });
+      para(g, this.t.noStickers, 30, 120, W - 60, { color: PAL.mist, scale: 2, lh: 20 });
       g.drawImage(this.sticker('lure'), W / 2 - 64, 170);
       return;
     }
@@ -1422,7 +1745,7 @@ export class App {
     list.forEach((id, i) => {
       const x = 20 + (i % 4) * size;
       const y = 60 + Math.floor(i / 4) * size;
-      g.drawImage(this.sticker(id), 0, 0, STICKER, STICKER, x, y, 76, 76);
+      g.drawImage(this.stickerTile(id, 76), x, y);
     });
     const pack = this.pack;
     if (pack) this.ui.button(gx, 'pack', 20, gx.h - 50, W - 40, 34, this.t.openPack, () => openLink(`https://t.me/addstickers/${pack}`), 'main', 1);

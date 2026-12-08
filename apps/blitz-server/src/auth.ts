@@ -14,6 +14,8 @@ export interface TgUser {
   username?: string;
   /** Параметр запуска (`startapp`): r_КОД, c_КОД. */
   start?: string;
+  /** Метка источника из `startapp=s_<метка>` (funnel.ts) — подписана Telegram вместе с initData. */
+  src?: string;
 }
 
 /** initData старше суток не принимаем: украденную строку нельзя крутить вечно. */
@@ -53,6 +55,7 @@ export function verifyInitData(init: string, token: string, nowSec: number, maxA
     lang: typeof u.language_code === 'string' ? u.language_code.slice(0, 8) : 'en',
     username: typeof u.username === 'string' ? u.username.slice(0, 64) : undefined,
     start: start && /^[a-z]_[A-Za-z0-9]{4,16}$/.test(start) ? start : undefined,
+    src: start ? /^s_([a-z0-9]{1,16})$/i.exec(start)?.[1]?.toLowerCase() : undefined,
   };
 }
 
