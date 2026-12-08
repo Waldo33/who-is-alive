@@ -3,6 +3,8 @@ import type { MatchSummary } from './match';
 /**
  * Стикеры «Блиц-клуба» — шахматные мемы (рисует код, `art/stickers.ts`; файл для Telegram — сервер).
  * Как в Массовке: бесплатный пак после первого матча, дальше по стикеру за события; последний — приманка.
+ * С «Стикеров 2.0» — персонажи с лицами (Пешка, Король, Конь, Ферзь) и фразы из жизни: такой стикер есть к чему
+ * прислать в обычном чате («уже бегу», «я так и задумал»), а шахматы остаются в картинке.
  * Подпись — до 2 строк по 10 знаков (словарь `locale.ts › stickers`).
  */
 export interface StickerDef {
@@ -13,15 +15,20 @@ export interface StickerDef {
 
 export const STICKERS: readonly StickerDef[] = [
   { id: 'blunder', emoji: '😱' },
-  { id: 'mate', emoji: '👑' },
+  { id: 'think', emoji: '🤔' },
+  { id: 'walk', emoji: '🚶' },
+  { id: 'mate', emoji: '😴' },
   { id: 'planned', emoji: '😎' },
-  { id: 'knight', emoji: '🐴' },
+  { id: 'resign', emoji: '😭' },
+  { id: 'knight', emoji: '😵' },
   { id: 'promo', emoji: '🎉' },
   { id: 'passant', emoji: '🤯' },
+  { id: 'sacrifice', emoji: '🫡' },
+  { id: 'myqueen', emoji: '😇' },
   { id: 'pigeon', emoji: '🐦' },
-  { id: 'flag', emoji: '⏰' },
-  { id: 'bolt', emoji: '⚡' },
-  { id: 'tilt', emoji: '🙃' },
+  { id: 'flag', emoji: '🏃' },
+  { id: 'bolt', emoji: '😏' },
+  { id: 'tilt', emoji: '😡' },
   { id: 'draw', emoji: '🤝' },
   { id: 'streak3', emoji: '🔥' },
   { id: 'streak7', emoji: '🔥' },
@@ -30,6 +37,12 @@ export const STICKERS: readonly StickerDef[] = [
   { id: 'plan', emoji: '✅' },
   { id: 'lure', emoji: '♟' },
 ];
+
+/**
+ * Версия рисунков пака. Выросла — бот перерисует уже собранные паки игроков (replaceStickerInSet).
+ * 2 — «Стикеры 2.0» (декабрь 2026): персонажи с лицами и фразы из жизни вместо шахматных терминов.
+ */
+export const STICKER_ART = 2;
 
 export const stickerDef = (id: string) => STICKERS.find((s) => s.id === id);
 
@@ -51,7 +64,13 @@ export function earnStickers(had: ReadonlySet<string>, m: MatchSummary | null, c
     if (ok && !had.has(id) && !out.includes(id)) out.push(id);
   };
   if (m) {
+    // первый пак — сразу три: «Зевнул», «Думаю...», «Погуляю»
     add('blunder', true);
+    add('think', true);
+    add('walk', true);
+    add('resign', !m.won);
+    add('sacrifice', (m.themes.sacrifice ?? 0) > 0);
+    add('myqueen', (m.themes.attraction ?? 0) + (m.themes.deflection ?? 0) > 0);
     add('mate', m.won);
     add('planned', m.won && m.wrongs > 0);
     add('knight', (m.themes.fork ?? 0) > 0);
