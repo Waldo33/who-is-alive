@@ -59,6 +59,24 @@ export function drawSticker(g: CanvasRenderingContext2D, id: string, d: Dict): v
   g.drawImage(art, b.x, b.y, b.w, b.h, Math.round((STICKER - w) / 2), Math.round((STICKER - h) / 2), w, h);
 }
 
+/**
+ * Стикер в сетке игры (плитка size×size, 68–76): рисунок ровно вдвое меньше (герои нарисованы пикселями ×2 —
+ * уменьшение без потерь), подпись — родным шрифтом ×1 под ним. Целиком уменьшенный стикер на телефоне
+ * превращал крупную подпись в кашу.
+ */
+export function drawStickerTile(g: CanvasRenderingContext2D, id: string, d: Dict, size: number): void {
+  g.imageSmoothingEnabled = false;
+  g.clearRect(0, 0, size, size);
+  const lines = (d.sticker[id] ?? '').split('\n');
+  const capY = size - lines.length * 10;
+  const { c: art, b } = stickerArt(id, d, false);
+  const w = Math.floor(b.w / 2);
+  const h = Math.floor(b.h / 2);
+  g.drawImage(art, b.x, b.y, w * 2, h * 2, Math.round((size - w) / 2), Math.max(0, capY + 1 - h), w, h);
+  const red = id === 'blunder' || id === 'tilt' || id === 'resign';
+  lines.forEach((l, i) => text(g, l, size / 2, capY + 1 + i * 10, { color: red ? PAL.coral : PAL.yellow, align: 'center' }));
+}
+
 /** Сцена стикера: рисунок в полосе 136×96 (ноги героев — на «полу» y=94), подпись под ней. */
 const W = 136;
 const ART_H = 96;
@@ -196,12 +214,14 @@ function stand(a: CanvasRenderingContext2D, c: HTMLCanvasElement, x: number, y =
 }
 
 /** Рисунок стикера с белой наклейкой на холсте с запасом + рамка непрозрачного. */
-function stickerArt(id: string, d: Dict): { c: HTMLCanvasElement; b: { x: number; y: number; w: number; h: number } } {
+function stickerArt(id: string, d: Dict, withCaption = true): { c: HTMLCanvasElement; b: { x: number; y: number; w: number; h: number } } {
   const art = canvas(W + 2 * PAD, ART_H + 48 + 2 * PAD);
   const a = art.g;
   a.imageSmoothingEnabled = false;
   a.translate(PAD, PAD);
   const cx = W / 2;
+  // крупные знаки (??, !?) — ×3 в Telegram; в плитке игры рисунок уменьшается вдвое, там — ×2, чтобы вышел ровный шрифт ×1
+  const big = withCaption ? 3 : 2;
   switch (id) {
     case 'blunder': {
       // пешка в ужасе, а ферзь, раскинув руки-линии, падает с доски
@@ -210,7 +230,7 @@ function stickerArt(id: string, d: Dict): { c: HTMLCanvasElement; b: { x: number
       a.fillStyle = PAL.mist;
       for (const [dx, h] of [[16, 12], [28, 18], [40, 10]]) a.fillRect(qp.x + dx, qp.y - h - 2, 3, h);
       a.drawImage(q, qp.x, qp.y);
-      text(a, '??', 2, 2, { color: PAL.red, scale: 3 });
+      text(a, '??', 2, 2, { color: PAL.red, scale: big });
       const p = chibi(IVORY, FACE.shock);
       drawMask(p.getContext('2d')!, SWEAT, (1 + 1) * K, (1 + 3) * K, FP, K);
       stand(a, p, 30);
@@ -289,7 +309,7 @@ function stickerArt(id: string, d: Dict): { c: HTMLCanvasElement; b: { x: number
       const p = chibi(IVORY, FACE.shock);
       const at = stand(a, p, cx - 6);
       drawMask(a, BURST, at.x + p.width / 2 - 22, at.y - 26, FP, 3);
-      text(a, '!?', W - 34, 28, { color: PAL.yellow, scale: 3 });
+      text(a, '!?', W - 34, 28, { color: PAL.yellow, scale: big });
       break;
     }
     case 'sacrifice': {
@@ -307,7 +327,7 @@ function stickerArt(id: string, d: Dict): { c: HTMLCanvasElement; b: { x: number
       const q = chibi(IVORY, FACE.innocent, TIARA);
       const p = stand(a, q, cx - 6);
       drawMask(a, HALO, p.x + 10, p.y - 16, FP, 2);
-      text(a, '?', W - 26, 22, { color: PAL.yellow, scale: 3 });
+      text(a, '?', W - 26, 22, { color: PAL.yellow, scale: big });
       break;
     }
     case 'pigeon': {
@@ -370,11 +390,11 @@ function stickerArt(id: string, d: Dict): { c: HTMLCanvasElement; b: { x: number
     default:
       if (id.startsWith('streak')) {
         drawMask(a, FIRE, cx - 32, 12, FP, 5);
-        text(a, id.slice(6), cx, 52, { color: PAL.white, scale: 3, align: 'center' });
+        text(a, id.slice(6), cx, withCaption ? 52 : 48, { color: PAL.white, scale: withCaption ? 3 : 4, align: 'center' });
       }
   }
   // подпись: до 2 строк; до 9 знаков — крупно (длиннее — помельче; test/locale.test.ts следит)
-  const lines = (d.sticker[id] ?? '').split('\n');
+  const lines = withCaption ? (d.sticker[id] ?? '').split('\n') : [];
   const scale: 1 | 2 = lines.some((l) => [...l].length > 9) ? 1 : 2;
   const lh = scale === 2 ? 18 : 11;
   const red = id === 'blunder' || id === 'tilt' || id === 'resign';
