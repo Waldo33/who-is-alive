@@ -67,7 +67,7 @@ export function drawSticker(g: CanvasRenderingContext2D, id: string, d: Dict): v
 export function drawStickerTile(g: CanvasRenderingContext2D, id: string, d: Dict, size: number): void {
   g.imageSmoothingEnabled = false;
   g.clearRect(0, 0, size, size);
-  const lines = (d.sticker[id] ?? '').split('\n');
+  const lines = (d.sticker[id] ?? '').split('\n').filter(Boolean);
   const capY = size - lines.length * 10;
   const { c: art, b } = stickerArt(id, d, false);
   const w = Math.floor(b.w / 2);
@@ -394,7 +394,7 @@ function stickerArt(id: string, d: Dict, withCaption = true): { c: HTMLCanvasEle
       }
   }
   // подпись: до 2 строк; до 9 знаков — крупно (длиннее — помельче; test/locale.test.ts следит)
-  const lines = withCaption ? (d.sticker[id] ?? '').split('\n') : [];
+  const lines = withCaption ? (d.sticker[id] ?? '').split('\n').filter(Boolean) : [];
   const scale: 1 | 2 = lines.some((l) => [...l].length > 9) ? 1 : 2;
   const lh = scale === 2 ? 18 : 11;
   const red = id === 'blunder' || id === 'tilt' || id === 'resign';

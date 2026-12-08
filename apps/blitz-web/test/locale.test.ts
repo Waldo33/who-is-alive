@@ -12,7 +12,9 @@ describe('тексты Блиц-клуба', () => {
     it(`${lang}: есть подписи всех стикеров, статусов, заданий и разрядов`, () => {
       for (const s of STICKERS) {
         const lines = (d.sticker[s.id] ?? '').split('\n');
-        expect(d.sticker[s.id], s.id).toBeTruthy();
+        // серии 3 и 14 — без подписи: число уже на огне
+        if (s.id !== 'streak3' && s.id !== 'streak14') expect(d.sticker[s.id], s.id).toBeTruthy();
+        else expect(d.sticker[s.id]).toBe('');
         expect(lines.length).toBeLessThanOrEqual(2);
         // крупно — до 7 знаков в строке, мелко — до 14 (стикер 128 пикселей)
         for (const l of lines) expect([...l].length, `${s.id}: ${l}`).toBeLessThanOrEqual(14);
