@@ -14,6 +14,13 @@ test('пиксельный арт — только целое увеличени
   assert.ok(f.w % 2 === 0 && f.h % 2 === 0 && f.h <= 650);
 });
 
+test('fill — на всю коробку: сначала целое увеличение без сглаживания, потом ужать', () => {
+  const f = fit(360, 432, 890, 1060, 'fill');
+  assert.equal(f.pre, 3);
+  assert.ok(f.w <= 890 && f.h <= 1060 && f.w > 360 * 2);
+  assert.deepEqual(fit(180, 320, 1080, 1920, 'fill'), { w: 1080, h: 1920, k: 6, flags: 'neighbor' });
+});
+
 test('текст по языку и {lang}', () => {
   assert.equal(tr({ ru: 'Привет', en: 'Hi' }, 'en'), 'Hi');
   assert.equal(tr({ ru: 'Привет' }, 'en'), 'Привет');

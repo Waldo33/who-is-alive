@@ -37,9 +37,13 @@ export default {
       make: 'vertical',
       name: 'short',
       safe: 'both',
+      // игра 360×640 на весь кадр (×3) уходит под кнопки TikTok/Shorts справа и подпись снизу — а там край доски.
+      // Берём игроков и доску без подсказки (crop) и растягиваем на всю коробку box: слева можно до края
+      // (там у площадок ничего нет), справа — до кнопок (x 890), по высоте — от надписи до подписи (440…1500).
+      // scale: 'fill' — ×2.45 с чёткими пикселями вместо ×2. Проверка — красные поля на short.sheet.png
       parts: [
-        { clip: 'game', from: 0, to: 8, top: { ru: 'Мат в 1 ход.\nУспеешь первым?', en: 'Mate in 1.\nFind it first?' }, cover: 3 },
-        { clip: 'game', from: 8, to: 18, speed: 1.25 },
+        { clip: 'game', from: 0, to: 8, crop: [0, 60, 360, 432], box: [0, 440, 890, 1060], scale: 'fill', top: { ru: 'Мат в 1. Успеешь?', en: 'Mate in 1. Fast?' }, cover: 3 },
+        { clip: 'game', from: 8, to: 18, speed: 1.25, crop: [0, 60, 360, 432], box: [0, 440, 890, 1060], scale: 'fill', top: { ru: 'Кто первый — тот забрал', en: 'First one takes it' } },
         { card: { image: 'menu', title: { ru: 'Ищи в Telegram', en: 'Find in Telegram' }, sub: '@blitzclubchess_bot' }, dur: 3.5 },
       ],
     },

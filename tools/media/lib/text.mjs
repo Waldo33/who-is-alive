@@ -18,17 +18,18 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 /** Кегль пиксельного шрифта — кратный 8, иначе буквы мылятся. */
 export const snap = (px) => Math.max(8, Math.round(px / 8) * 8);
 
-/** Текст: строка или { text, size, color, box, shadow }. */
+/** Текст: строка или { text, size, color, box, border, shadow }. box: false — без плашки (только обводка). */
 function textBlock(t, defaults) {
   if (t == null || t === '') return '';
   const o = typeof t === 'string' ? { text: t } : t;
   const size = snap(o.size ?? defaults.size);
   const col = color(o.color ?? defaults.color);
   const box = o.box ?? defaults.box;
+  const border = o.border ?? defaults.border;
   const shadowCol = color(o.shadowColor ?? 'ink');
   const k = Math.max(2, size / 8);
   const shadow = (o.shadow ?? defaults.shadow) && !box ? `text-shadow:${[[-k, 0], [k, 0], [0, -k], [0, k], [k, k], [-k, k], [k, -k], [-k, -k]].map(([x, y]) => `${x}px ${y}px 0 ${shadowCol}`).join(',')};` : '';
-  const bg = box ? `background:${color(box)};padding:${size * 0.6}px ${size * 0.7}px;` : '';
+  const bg = box ? `background:${color(box)};padding:${size * 0.5}px ${size * 0.6}px;${border ? `border:${k}px solid ${color(border)};` : ''}` : '';
   return `<div class="t" style="font-size:${size}px;line-height:${Math.round(size * 1.5)}px;color:${col};${shadow}${bg}">${esc(o.text)}</div>`;
 }
 
@@ -58,10 +59,11 @@ async function shoot(browser, html, W, H, out, transparent) {
 }
 
 /** Прозрачный слой надписей поверх части ролика: top / middle / bottom внутри безопасной зоны. */
-export async function overlay(browser, { W, H, safe, top, middle, bottom, size = 48, color: col = 'white', box, shadow = true, pad = 24 }, out) {
+// по умолчанию — плотная плашка с рамкой: поверх пёстрой игры (HUD, доска) обводки мало, текст сливается
+export async function overlay(browser, { W, H, safe, top, middle, bottom, size = 48, color: col = 'white', box = 'ink', border = 'amber', shadow = true, pad = 24 }, out) {
   if (!top && !middle && !bottom) return null;
   const s = safeOf(safe);
-  const d = { size, color: col, box, shadow };
+  const d = { size, color: col, box, border, shadow };
   const left = s.left + pad;
   const width = W - s.left - s.right - pad * 2;
   const body = [
