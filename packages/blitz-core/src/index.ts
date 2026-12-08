@@ -9,3 +9,4 @@ export * from './badges';
 export * from './wire';
 export * from './bankfile';
 export * from './replay';
+export * from './premiere';

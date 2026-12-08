@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { START_RATING, newStreak } from '@kto/blitz-core';
-import type { Plan, Streak } from '@kto/blitz-core';
+import type { Plan, PmState, Streak } from '@kto/blitz-core';
 import type { Funnel } from './funnel';
 
 /**
@@ -48,6 +48,8 @@ export interface PlayerRec {
   created: number;
   /** Воронка новичка (funnel.ts): откуда пришёл и докуда дошёл. Нет — игрок пришёл до замера (07.12.2026). */
   fun?: Funnel;
+  /** «Новогодний розыгрыш» (blitz-core › premiere.ts): билеты, серия в сезоне, кто привёл. */
+  pm?: PmState;
 }
 
 export interface ChallengeRec {
@@ -145,6 +147,14 @@ export class Store {
     this.st.challenges[c.code] = c;
     for (const [k, v] of Object.entries(this.st.challenges)) if (c.at - v.at > CHALLENGE_TTL) delete this.st.challenges[k];
     this.save();
+  }
+
+  /** Участники розыгрыша: id Telegram и билеты, у кого не меньше `min` (сервер Массовки замораживает список). */
+  pmEntrants(min: number): { tg: number; tickets: number }[] {
+    return Object.values(this.st.players)
+      .filter((p) => (p.pm?.tickets ?? 0) >= min && /^\d{1,15}$/.test(p.id))
+      .map((p) => ({ tg: Number(p.id), tickets: p.pm!.tickets }))
+      .sort((a, b) => a.tg - b.tg);
   }
 
   /** Записать скоро (сливает частые изменения). */

@@ -1,7 +1,7 @@
 import { PAL, PLAYER_COLORS } from '@kto/assets';
 import { RANKS, REACTIONS, THEMES, rankProgress } from '@kto/blitz-core';
-import type { ClientMsgT, MatchPlayerView, MyResult, Profile, PuzzleView, RoomSettings, RoundKind, SeatView, ServerMsg, Theme } from '@kto/blitz-core';
-import { BOLT, BOLT_PAL, CLOCK, CLOCK_PAL, FLAME, FLAME_PAL, PENCIL, PENCIL_PAL, SQ, bigPiece, boardSprite, drawMask, pieceSprite, rankIcon } from './art';
+import type { ClientMsgT, MatchPlayerView, MyResult, PmView, Profile, PuzzleView, RoomSettings, RoundKind, SeatView, ServerMsg, Theme } from '@kto/blitz-core';
+import { BOLT, BOLT_PAL, CLOCK, CLOCK_PAL, FLAME, FLAME_PAL, PENCIL, PENCIL_PAL, SQ, TICKET, TICKET_PAL, bigPiece, boardSprite, drawMask, pieceSprite, rankIcon } from './art';
 import { BOARD_THEMES, boardTheme, setBoardTheme } from './boards';
 import { editNick } from './nick';
 import { CONFETTI, fx } from './fx';
@@ -30,6 +30,10 @@ const DASH_MARK = ['......', '......', 'oooooo', '######', 'oooooo'];
 /** Доска — почти во всю ширину экрана (рамка 6 пикселей по краям). */
 /** Бот на проде — для ссылки «Открыть в Telegram», когда игра открыта вне Telegram и профиля ещё нет. */
 const BOT_FALLBACK = 'blitzclubchess_bot';
+/** Канал, подписка на который — условие розыгрыша (его проверяет бот Массовки при заморозке списка). */
+const PM_CHANNEL = 'https://t.me/benobody_app';
+/** После розыгрыша строку в меню прячем (26.12 по Москве). */
+const PM_HIDE = Date.parse('2026-12-26T00:00:00+03:00');
 /** Задания дня про тему задач: кнопка в карточке сразу садит за стол с этой темой. */
 const TASK_THEME: Record<string, Theme> = { fork2: 'fork', pin2: 'pin', mate2x3: 'mate' };
 const BX = (W - BOARD_PX) / 2;
@@ -125,6 +129,8 @@ export class App {
   private shownRating: { from: number; to: number; at: number } | null = null;
   /** Открытая карточка «как выполнить» задания дня (id задания). */
   taskCard: string | null = null;
+  /** Открыта карточка «Новогоднего розыгрыша». */
+  pmCard = false;
   online = false;
   board = new BoardView();
   ui = new UI();
@@ -972,7 +978,8 @@ export class App {
     const bw = W - 40;
     const tall = h >= 620 ? 8 : 0;
     // три кнопки с подписями — посередине свободного места над нижним рядом
-    const planH = me ? 16 + me.plan.length * 22 + 14 : 0;
+    const pm = me?.pm && Date.now() < PM_HIDE ? me.pm : null;
+    const planH = me ? 16 + me.plan.length * 22 + 14 + (pm ? 26 : 0) : 0;
     const block = 52 + 44 * 2 + tall * 3 + 3 * 18 + 2 * 14 + planH;
     y = Math.max(y + 4, Math.round(y + (h - 48 - y - block) / 2));
     const hint = (s: string, at: number) => text(g, s, W / 2, at, { color: PAL.mist, align: 'center' });
@@ -1023,6 +1030,15 @@ export class App {
       });
       y += ph + 10;
     }
+    // «Новогодний розыгрыш»: строка с билетами, нажатие — карточка правил
+    if (pm) {
+      gx.panel(12, y - 4, W - 24, 22, PAL.night, PAL.amber);
+      drawMask(g, TICKET, 20, y + 3, TICKET_PAL, 1);
+      text(g, pm.phase === 'before' ? this.t.pm.soon : this.t.pm.tickets(pm.tickets), 36, y + 3, { color: PAL.amber });
+      text(g, pm.phase === 'before' ? this.t.pm.rightBefore : pm.phase === 'after' ? this.t.pm.rightAfter : this.t.pm.right, W - 22, y + 3, { color: PAL.yellow, align: 'right' });
+      this.ui.add({ id: 'pm', x: 12, y: y - 4, w: W - 24, h: 22, on: () => (this.pmCard = true) });
+      y += 26;
+    }
     // нижний ряд
     const by = Math.max(y, h - 40);
     const third = Math.floor((W - 40) / 3);
@@ -1030,6 +1046,7 @@ export class App {
     this.ui.button(gx, 'badges', 20 + third, by, third - 4, 30, this.t.badges, () => this.go('badges'), 'ghost', 1);
     this.ui.button(gx, 'settings', 20 + third * 2, by, third - 4, 30, this.t.settings, () => this.go('settings'), 'ghost', 1);
     if (this.taskCard) this.drawTaskCard(this.taskCard);
+    else if (this.pmCard && pm) this.drawPmCard(pm);
     void now;
   }
 
@@ -1047,6 +1064,44 @@ export class App {
         const o = (T - s) / 2;
         gx.box(tx * T + o, ty * T + o, s, s, (tx + ty) % 2 ? PAL.night : PAL.dusk);
       }
+  }
+
+  /** Карточка «Новогоднего розыгрыша»: приз, за что билеты, сколько у тебя; кнопка — канал (условие участия). */
+  private drawPmCard(pm: PmView): void {
+    const gx = this.gx;
+    const g = gx.g;
+    const t = this.t.pm;
+    const close = () => (this.pmCard = false);
+    g.save();
+    g.globalAlpha = 0.75;
+    gx.box(0, 0, W, gx.h, PAL.night);
+    g.restore();
+    this.ui.add({ id: 'pmBg', x: 0, y: 0, w: W, h: gx.h, on: close });
+    const tw = W - 56;
+    const status = pm.phase === 'before' ? t.before : pm.phase === 'after' ? t.after : t.have(pm.tickets, Math.max(0, pm.entry - pm.tickets));
+    const hTitle = wrap(t.title, tw, 2).length * 22;
+    const hPrize = wrap(t.prize, tw, 1).length * 12;
+    const hRules = t.rules.reduce((a, r) => a + wrap(r, tw - 14, 1).length * 12, 0);
+    const hEntry = wrap(t.entry, tw, 1).length * 12;
+    const hStatus = wrap(status, tw, 2).length * 18;
+    const ph = 12 + hTitle + 6 + hPrize + 6 + hRules + 6 + hEntry + 10 + hStatus + 12 + 44 + 12;
+    let y = Math.max(8, Math.round(gx.h / 2 - ph / 2));
+    gx.panel(16, y, W - 32, ph, PAL.navy, PAL.amber);
+    this.ui.add({ id: 'pmBox', x: 16, y, w: W - 32, h: ph, on: () => undefined });
+    const x = 28;
+    y += 12;
+    y += para(g, t.title, x, y, tw, { color: PAL.amber, scale: 2, lh: 22 }) + 6;
+    y += para(g, t.prize, x, y, tw, { color: PAL.white, lh: 12 }) + 6;
+    for (const r of t.rules) {
+      drawMask(g, TICKET, x, y + 1, TICKET_PAL, 1);
+      y += para(g, r, x + 14, y, tw - 14, { color: PAL.mist, lh: 12 });
+    }
+    y += 6;
+    y += para(g, t.entry, x, y, tw, { color: PAL.slate, lh: 12 }) + 10;
+    y += para(g, status, x, y, tw, { color: pm.tickets >= pm.entry ? PAL.green : PAL.yellow, scale: 2, lh: 18 }) + 12;
+    const half = Math.floor((W - 56 - 8) / 2);
+    this.ui.button(gx, 'pmChannel', x, y, half, 40, t.channel, () => openLink(PM_CHANNEL), 'second');
+    this.ui.button(gx, 'pmOk', x + half + 8, y, half, 40, this.t.taskOk, close, 'main');
   }
 
   /** Карточка задания дня: что сделать, простыми словами, и кнопка прямо к делу. */
@@ -1517,6 +1572,17 @@ export class App {
       });
       y += m.plan.length * 18 + 4;
       t += m.plan.length * 280;
+      // билеты «Новогоднего розыгрыша» за партию
+      if (m.pmGain && el >= t) {
+        if (this.beat('pm', t, el)) {
+          audio().ding(4);
+          haptic('success');
+        }
+        drawMask(g, TICKET, 20, y, TICKET_PAL, 2);
+        text(g, this.t.pm.gain(m.pmGain), 46, y + 3, { color: PAL.amber });
+        y += 20;
+      }
+      if (m.pmGain) t += 300;
       // стикеры выпрыгивают
       if (m.stickers.length && el >= t) {
         text(g, this.t.newStickers, 20, y, { color: PAL.yellow });
@@ -1613,13 +1679,20 @@ export class App {
     const g = gx.g;
     this.header(r.kind === 'daily' ? this.t.dailyTitle : this.t.challengeTitle);
     // всё крупно и по центру экрана: время — главное, под ним ошибки и итог
-    const body = 150 + (r.vs || r.kind === 'daily' ? 64 : 0) + (r.kind === 'daily' ? 100 : r.vsCode ? 52 : 0) + (r.code ? 130 : 0);
+    const body = 150 + (r.pmGain ? 18 : 0) + (r.vs || r.kind === 'daily' ? 64 : 0) + (r.kind === 'daily' ? 100 : r.vsCode ? 52 : 0) + (r.code ? 130 : 0);
     let y = Math.max(52, Math.floor((gx.h - 60 - body) / 2));
     gx.panel(16, y, W - 32, 120, PAL.night, PAL.dusk);
     text(g, this.t.yourTime, W / 2, y + 12, { color: PAL.mist, scale: 2, align: 'center' });
     text(g, `${fmtS(r.ms)} ${this.t.s}`, W / 2, y + 38, { color: PAL.white, scale: 4, align: 'center' });
     text(g, this.t.wrongs(r.wrongs), W / 2, y + 90, { color: r.wrongs ? PAL.coral : PAL.green, scale: 2, align: 'center' });
     y += 136;
+    if (r.pmGain) {
+      const s = this.t.pm.gain(r.pmGain);
+      const sx = Math.round(W / 2 - (measure(s, 1) + 26) / 2);
+      drawMask(g, TICKET, sx, y - 6, TICKET_PAL, 2);
+      text(g, s, sx + 26, y - 3, { color: PAL.amber });
+      y += 18;
+    }
     if (r.vs) {
       const beat = r.ms < r.vs.ms;
       const vt = beat ? this.t.beat : this.t.lost;

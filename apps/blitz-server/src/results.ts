@@ -1,6 +1,6 @@
 import { dayOf, earnStickers, markDay, planEvent, planFor, planMatch, rankOf, taskGoal } from '@kto/blitz-core';
 import type { BoardRow, MatchSummary, MyResult, PlanResult, Profile } from '@kto/blitz-core';
-import { badgesOf, rankProgress, streakNow } from '@kto/blitz-core';
+import { badgesOf, pmApply, pmView, rankProgress, streakNow } from '@kto/blitz-core';
 import type { PlayerRec, Store } from './store';
 
 /**
@@ -32,6 +32,10 @@ export function applyMatch(rec: PlayerRec, m: MatchSummary, now: number, rivals:
   rec.plan = pr.plan;
   const firstPlan = pr.complete && !rec.planEver;
   if (pr.complete) rec.planEver = true;
+  // «Новогодний розыгрыш»: партия — дело дня (серия), план выполнен — билеты
+  const pm = pmApply(rec.pm, { act: true, plan: pr.complete }, now);
+  rec.pm = pm.s;
+  const pmGain = pm.gains.reduce((a, g) => a + g.n, 0);
   for (const r of rivals) {
     const x = (rec.rivals[r.id] ??= { nick: r.nick, me: 0, them: 0, at: now });
     x.nick = r.nick;
@@ -56,11 +60,15 @@ export function applyMatch(rec: PlayerRec, m: MatchSummary, now: number, rivals:
     plan: planView(rec, day),
     planComplete: pr.complete,
     stickers,
+    ...(pmGain ? { pmGain } : {}),
   };
 }
 
-/** Событие вне матча (Задачник, принятый вызов): серия и задания дня; новые стикеры. */
-export function applyEvent(rec: PlayerRec, id: string, now: number): { pr: PlanResult; stickers: string[] } {
+/**
+ * Событие вне матча (Задачник, принятый вызов): серия и задания дня; новые стикеры; билеты розыгрыша
+ * (`pmGain`: Задачник, план, серия — дело дня: Задачник или вызов).
+ */
+export function applyEvent(rec: PlayerRec, id: string, now: number): { pr: PlanResult; stickers: string[]; pmGain: number } {
   const day = dayOf(now);
   const sr = id === 'daily' ? markDay(rec.streak, day) : null;
   if (sr) rec.streak = sr.s;
@@ -70,7 +78,9 @@ export function applyEvent(rec: PlayerRec, id: string, now: number): { pr: PlanR
   if (pr.complete) rec.planEver = true;
   const stickers = earnStickers(new Set(rec.stickers), null, { firstMatch: false, rankUp: false, streakMark: sr?.mark ?? 0, firstPlan });
   rec.stickers.push(...stickers);
-  return { pr, stickers };
+  const pm = pmApply(rec.pm, { act: id === 'daily' || id === 'challenge', daily: id === 'daily', plan: pr.complete }, now);
+  rec.pm = pm.s;
+  return { pr, stickers, pmGain: pm.gains.reduce((a, g) => a + g.n, 0) };
 }
 
 export function profileOf(rec: PlayerRec, store: Store, now: number): Profile {
@@ -99,6 +109,7 @@ export function profileOf(rec: PlayerRec, store: Store, now: number): Profile {
       .map((r) => ({ nick: r.nick, me: r.me, them: r.them })),
     bolts: rec.bolts,
     fastest: rec.fastest,
+    pm: pmView(rec.pm, now),
   };
 }
 

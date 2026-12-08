@@ -5,7 +5,7 @@ import { DICTS, tp, EMOJI_PACK, emojiIssued, emojiWanted, isRewardId, openReward
 import { SKIN_BADGE_EMOJI } from '@kto/game-core';
 import { PREMIERE, PREMIERE_BADGE, PREMIERE_ENTRY, premierePhase } from '@kto/game-core';
 import type { MilestoneId, ShopItemId } from '@kto/game-core';
-import { DRAND, PRIZES, drandRound, drandTime, drawWinners, entrantsText, sha256 } from './premiere-draw';
+import { DRAND, PRIZES, blitzEntrants, drandRound, drandTime, drawWinners, entrantsText, sha256 } from './premiere-draw';
 import type { DrawRecord, Entrant } from './premiere-draw';
 import type { BadgeId, BadgeStats, EffectId, MySticker, StickerId, StickerMeta } from '@kto/game-core';
 import type { StickerJob } from './sticker-render';
@@ -371,6 +371,8 @@ export interface ShopDeps {
   stickersDir: string;
   /** Канал игры (кнопка «Подписаться» за бесплатный пак). */
   channel: string;
+  /** Участники розыгрыша Premium (билетов не меньше `min`): по умолчанию — с сервера Блиц-клуба (premiere-draw.ts › blitzEntrants). */
+  entrants?: (min: number) => Promise<Entrant[]>;
   /** Запрос JSON наружу (маяк drand при жеребьёвке); в тестах — подмена. */
   fetchJson?: (url: string) => Promise<unknown>;
   /** Адрес игры (кнопка «Играть» в сообщении о новом стикере). */
@@ -1596,7 +1598,7 @@ export class Shop {
    */
   async premiereAdmin(raw: unknown, now: number): Promise<ShopReply> {
     const l = this.d.ledger;
-    if (!l.premiereEntrants || !l.premiereDraw || !l.premiereDrawSave) return { status: 503, body: { error: 'no_store' } };
+    if (!l.premiereDraw || !l.premiereDrawSave) return { status: 503, body: { error: 'no_store' } };
     const b = raw as { action?: unknown; at?: unknown } | null;
     const season = PREMIERE.draw;
     const rec = await l.premiereDraw(season);
@@ -1605,8 +1607,16 @@ export class Shop {
       if (premierePhase(now) !== 'after') return { status: 409, body: { error: 'season_on' } };
       if (rec?.winners) return { status: 409, body: { error: 'already_drawn', ...brief(rec) } };
       const at = typeof b.at === 'number' && b.at > now ? b.at : Date.parse(`${PREMIERE.draw}T18:00:00+03:00`);
+      // Premium — только за Блиц-клуб (решение владельца 08.12.2026): контрамарки Массовки в список не идут
+      let raw: Entrant[];
+      try {
+        raw = await (this.d.entrants ?? ((min: number) => blitzEntrants(min)))(PREMIERE_ENTRY);
+      } catch (e) {
+        this.d.log('warn', 'premiere_freeze', errFields(e));
+        return { status: 502, body: { error: 'no_blitz' } };
+      }
       const list: Entrant[] = [];
-      for (const e of await l.premiereEntrants(PREMIERE_ENTRY)) if (await this.subscribedStrict(e.tgUser)) list.push({ tg: e.tgUser, tickets: e.tickets });
+      for (const e of raw) if (await this.subscribedStrict(e.tg)) list.push({ tg: e.tg, tickets: e.tickets });
       const text = entrantsText(list);
       const next: DrawRecord = { frozenAt: now, list, digest: sha256(text), round: drandRound(Math.max(at, now + 60_000)) };
       await l.premiereDrawSave(season, next);

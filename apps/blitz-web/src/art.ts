@@ -255,6 +255,9 @@ export function rankIcon(piece: PieceType, side: Side = 'w'): HTMLCanvasElement 
 export const BOLT = ['...oooo', '..o+#o.', '..o#o..', '.o+#ooo', '.o####o', 'ooo#+o.', '..o#o..', '.o#o...', '.o#o...', 'o#o....', 'oo.....'];
 /** Огонёк серии 9×11. */
 export const FLAME = ['....o....', '...o#o...', '...o#o.o.', '..o#+#o#o', '.o#+++##o', '.o#+y+##o', 'o#++y++#o', 'o#+yyy+#o', 'o#+yyy+#o', '.o#+++#o.', '..ooooo..'];
+/** Билет розыгрыша 11×7: вырезы по бокам, линия отрыва. */
+export const TICKET = ['ooooooooooo', 'o####+y###o', '.o###+####o', '..o##+###o.', '.o###+####o', 'o####+y###o', 'ooooooooooo'];
+export const TICKET_PAL = { o: PAL.ink, '#': PAL.amber, '+': PAL.orange, y: PAL.yellow };
 /** Часы-фора 9×9. */
 export const CLOCK = ['..ooooo..', '.o+++++o.', 'o++#+++#o', 'o+++#+++o', 'o+++##++o', 'o+++++++o', 'o++#+++#o', '.o+++++o.', '..ooooo..'];
 

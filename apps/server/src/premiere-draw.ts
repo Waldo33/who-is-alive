@@ -1,10 +1,14 @@
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 
 /**
  * Жеребьёвка «Новогодней премьеры» (24.12): честно и проверяемо.
  *
+ * С 08.12.2026 (решение владельца) Premium разыгрывается только за Блиц-клуб: участники и их билеты — с сервера
+ * Блица на этой же машине (`blitzEntrants`, blitz-core › premiere.ts), контрамарки Массовки в розыгрыш не идут.
+ *
  * 1. Заморозка (23.12 после конца сезона, кнопка premiere-draw › freeze): список участников — у кого ≥ 5
- *    контрамарок и подписка на канал — строками `<id> <контрамарки>` по возрастанию id. В канал публикуем
+ *    билетов Блиц-клуба и подписка на канал — строками `<id> <контрамарки>` по возрастанию id. В канал публикуем
  *    SHA-256 этого текста и номер будущего раунда drand (публичный маяк случайности, https://drand.love).
  * 2. Розыгрыш (24.12 после того раунда, кнопка › draw): случайность раунда → победители. Подменить список
  *    после публикации хеша нельзя, угадать случайность заранее — тоже.
@@ -16,6 +20,41 @@ import { createHash } from 'node:crypto';
 export interface Entrant {
   tg: number;
   tickets: number;
+}
+
+/**
+ * Участники с сервера Блиц-клуба (та же машина, вход `/internal/premiere` — только изнутри): сначала активный
+ * цвет (`/etc/blitz/active`), потом сосед — у синего и зелёного учёт общий. Билетов не меньше `min`.
+ */
+export async function blitzEntrants(
+  min: number,
+  o: { fetch?: typeof fetch; active?: string; ports?: [number, number] } = {},
+): Promise<Entrant[]> {
+  const f = o.fetch ?? fetch;
+  const [blue, green] = o.ports ?? [8291, 8292];
+  let color = '';
+  try {
+    color = readFileSync(o.active ?? '/etc/blitz/active', 'utf8').trim();
+  } catch {
+    /* нет файла — пробуем оба */
+  }
+  for (const port of color === 'green' ? [green, blue] : [blue, green]) {
+    try {
+      const r = await f(`http://127.0.0.1:${port}/internal/premiere`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(15_000) });
+      if (!r.ok) continue;
+      const j = (await r.json()) as { list?: unknown };
+      if (!Array.isArray(j.list)) continue;
+      return j.list
+        .filter((e): e is Entrant => {
+          const x = e as Partial<Entrant>;
+          return Number.isSafeInteger(x.tg) && (x.tg as number) > 0 && Number.isSafeInteger(x.tickets) && (x.tickets as number) >= min;
+        })
+        .map((e) => ({ tg: e.tg, tickets: e.tickets }));
+    } catch {
+      /* этот цвет не ответил — следующий */
+    }
+  }
+  throw new Error('blitz_unreachable');
 }
 
 /** Призы по порядку вытягивания: первый — 12 месяцев, затем пять по 3 месяца (7500 ⭐: 2500 + 5×1000). */

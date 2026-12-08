@@ -28,6 +28,9 @@ import { haptic, openTelegram, premiereCached, premiereState, shopSignedIn, tgLi
 import type { PremiereTaskView, PremiereView } from '@/lib/telegram';
 import { TopBar } from '@/ui/TopBarView';
 
+/** Бот Блиц-клуба (розыгрыш Premium — там), метка источника — для воронки Блица (funnel.ts › massovka). */
+const BLITZ_LINK = 'https://t.me/blitzclubchess_bot?startapp=s_massovka';
+
 type Tab = 'day' | 'week' | 'friends';
 
 /** План без входа в Telegram: задания те же у всех (game-core), счёт — ноль. */
@@ -102,24 +105,17 @@ export default function PremiereClient({ embedded = false }: { embedded?: boolea
     void load();
   }, []);
 
-  const subscribe = () => {
-    if (!v?.channel) return;
-    track('premiere_sub', {});
-    openTelegram(v.channel);
-    // вернётся из канала — спросить снова
-    const again = () => {
-      if (document.visibilityState !== 'visible') return;
-      document.removeEventListener('visibilitychange', again);
-      void load();
-    };
-    document.addEventListener('visibilitychange', again);
-  };
-
   const invite = () => {
     haptic('light');
     track('premiere_invite', {});
     // друг засчитывается, только если играет вместе: сразу комната, приглашение в ней несёт ссылку друга
     router.push('/?create=1&src=premiere');
+  };
+
+  const toBlitz = () => {
+    haptic('light');
+    track('premiere_blitz', {});
+    openTelegram(BLITZ_LINK);
   };
 
   const openTg = () => {
@@ -129,7 +125,6 @@ export default function PremiereClient({ embedded = false }: { embedded?: boolea
 
   const view = v ?? localView(Date.now());
   const ready = !!v;
-  const need = Math.max(0, view.entry - view.tickets);
   const top = MILESTONES[MILESTONES.length - 1].at;
   const nextMs = view.milestones.find((m) => !m.open);
 
@@ -163,16 +158,11 @@ export default function PremiereClient({ embedded = false }: { embedded?: boolea
           <p className="pr-status">{t.after}</p>
         ) : !signed ? (
           <p className="pr-status">{t.noTg}</p>
-        ) : view.entered ? (
-          <p className="pr-status pr-pill in">{t.entered}</p>
-        ) : need > 0 ? (
-          <p className="pr-status pr-pill">{tp(lang, t.needMore, need)}</p>
         ) : (
-          view.channel && (
-            <button className="btn small" onClick={subscribe}>
-              {t.needSub}
-            </button>
-          )
+          // Telegram Premium с 08.12.2026 разыгрываем только в Блиц-клубе (решение владельца) — ссылка туда
+          <button className="btn small" onClick={toBlitz}>
+            {t.blitz}
+          </button>
         )}
         <div className="pr-road" aria-label={t.road}>
           <div className="pr-bar">

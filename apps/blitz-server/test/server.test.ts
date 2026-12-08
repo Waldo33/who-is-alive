@@ -16,9 +16,9 @@ import { bank } from './helpers';
 const TOKEN = '123456:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
 let srv: BlitzServer | null = null;
 
-async function up(o: { token?: string; devAuth?: boolean } = {}) {
+async function up(o: { token?: string; devAuth?: boolean; now?: () => number } = {}) {
   const store = new Store(null);
-  srv = makeServer({ bank: bank(), store, token: o.token ?? TOKEN, devAuth: o.devAuth });
+  srv = makeServer({ bank: bank(), store, token: o.token ?? TOKEN, devAuth: o.devAuth, now: o.now });
   await new Promise<void>((r) => srv!.http.listen(0, '127.0.0.1', r));
   const port = (srv.http.address() as AddressInfo).port;
   return { store, port };
@@ -69,7 +69,8 @@ function client(port: number, headers: Record<string, string> = {}): Promise<Cli
   });
 }
 
-const init = (id: number, name: string) => signInitData({ auth_date: String(Math.floor(Date.now() / 1000)), user: JSON.stringify({ id, first_name: name, language_code: 'ru' }) }, TOKEN);
+const init = (id: number, name: string, start?: string, at = Date.now()) =>
+  signInitData({ auth_date: String(Math.floor(at / 1000)), user: JSON.stringify({ id, first_name: name, language_code: 'ru' }), ...(start ? { start_param: start } : {}) }, TOKEN);
 
 function http(port: number, method: string, path: string, headers: Record<string, string> = {}, body = ''): Promise<{ code: number; body: string }> {
   return new Promise((resolve, reject) => {
@@ -290,6 +291,56 @@ describe('сервер Блиц-клуба', () => {
     expect(store.player('2')!.rivals['1']).toBeTruthy();
     expect(store.player('1')!.rivals['2']).toBeTruthy();
   });
+
+  it('розыгрыш: билеты за Задачник, друг по вызову засчитывается автору, список участников — только изнутри', async () => {
+    // часы сервера — посреди сезона, но идут
+    const shift = Date.parse('2026-12-12T12:00:00+03:00') - Date.now();
+    const { port, store } = await up({ now: () => Date.now() + shift });
+    const solve = async (c: Client, uid: string, msg: unknown) => {
+      c.got.length = 0;
+      c.send(msg);
+      for (let i = 0; i < 5; i++) {
+        await c.wait('run').catch((e: Error) => {
+          throw new Error(`${uid} ${JSON.stringify(msg)} #${i}: ${e.message}; есть ${c.got.map((m) => m.t).join(',')}`);
+        });
+        const pz = srv!.runs.get(uid)!.puzzles[i];
+        // ход — и ждём ответ соперника, если задача длиннее
+        for (let k = 1; k < pz.moves.length; k += 2) {
+          // не чаще лимита сообщений в секунду: лишние сервер молча отбрасывает
+          await new Promise((r) => setTimeout(r, 150));
+          c.send({ t: 'move', uci: pz.moves[k] });
+          if (k + 1 < pz.moves.length) await c.wait('reply');
+        }
+      }
+      return c.wait('runDone');
+    };
+    const a = await client(port);
+    a.send({ t: 'hello', init: init(1, 'Аня', undefined, Date.now() + shift) });
+    await a.wait('me');
+    const mine = await solve(a, '1', { t: 'challenge' });
+    // новичок пришёл по вызову Ани
+    const b = await client(port);
+    b.send({ t: 'hello', init: init(2, 'Боря', `c_${mine.code}`, Date.now() + shift) });
+    expect((await b.wait('me')).p.pm).toMatchObject({ phase: 'on', tickets: 0, entry: 5 });
+    expect(store.player('2')!.pm?.refBy).toBe('1');
+    await solve(b, '2', { t: 'challenge', code: mine.code });
+    const done = await solve(b, '2', { t: 'daily' });
+    // Задачник +1 (и ещё план, если он сегодня уже выполнен)
+    expect(done.pmGain).toBeGreaterThanOrEqual(1);
+    expect(store.player('2')!.pm?.refPaid).toBeFalsy();
+    const second = await solve(a, '1', { t: 'challenge' });
+    await solve(b, '2', { t: 'challenge', code: second.code });
+    expect(store.player('2')!.pm?.refPaid).toBe(true);
+    expect(store.player('1')!.pm?.friends).toBe(1);
+    // снаружи (через Caddy) список не отдаётся
+    expect((await http(port, 'POST', '/internal/premiere', { 'x-forwarded-for': '1.2.3.4' }, '{}')).code).toBe(404);
+    store.player('2')!.pm!.tickets = 5;
+    const r = await http(port, 'POST', '/internal/premiere', {}, '{}');
+    expect(JSON.parse(r.body).list).toEqual([
+      ...((store.player('1')!.pm?.tickets ?? 0) >= 5 ? [{ tg: 1, tickets: store.player('1')!.pm!.tickets }] : []),
+      { tg: 2, tickets: 5 },
+    ]);
+  }, 30_000);
 
   it('выкладка посреди вызова: забег переезжает к соседу — та же задача, время и решённые; мусор — 400', async () => {
     const { port } = await up();

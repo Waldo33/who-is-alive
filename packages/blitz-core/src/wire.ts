@@ -1,6 +1,7 @@
 import type { RoundKind } from './match';
 import type { PuzzleView } from './puzzle';
 import type { Theme } from './bank';
+import type { PmView } from './premiere';
 
 /**
  * Сообщения «Блиц-клуба» поверх WebSocket (/ws): общие для сервера (apps/blitz-server, там же проверка
@@ -31,6 +32,8 @@ export interface Profile {
   rivals: { nick: string; me: number; them: number }[];
   bolts: number;
   fastest: number;
+  /** «Новогодний розыгрыш» (premiere.ts): билеты и сезон; нет — старый сервер. */
+  pm?: PmView;
 }
 
 export interface SeatView {
@@ -78,6 +81,8 @@ export interface MyResult {
   stickers: string[];
   /** Задача матча: самая быстрая победа (для карточки вызова). */
   best?: { id: string; ms: number };
+  /** Билетов розыгрыша за эту партию (серия, план дня). */
+  pmGain?: number;
 }
 
 /** Строка таблицы Задачника дня: место (в своей таблице), ник, время; me — это ты. */
@@ -109,7 +114,7 @@ export type ServerMsg =
   /** Задачник дня / вызов: задача i из 5. */
   | { t: 'run'; kind: 'daily' | 'challenge'; i: number; of: number; view: PuzzleView; ms: number; ghost?: number[] }
   /** code — свой новый вызов; vs и vsCode — ответ на чужой (код — чтобы поделиться ответом). */
-  | { t: 'runDone'; kind: 'daily' | 'challenge'; ms: number; wrongs: number; place: number; of: number; code?: string; vs?: { nick: string; ms: number }; vsCode?: string }
+  | { t: 'runDone'; kind: 'daily' | 'challenge'; ms: number; wrongs: number; place: number; of: number; code?: string; vs?: { nick: string; ms: number }; vsCode?: string; pmGain?: number }
   /** Таблица Задачника дня: весь клуб (лучшие и ты) и друзья (соперники по партиям и вызовам). */
   | { t: 'board'; of: number; top: BoardRow[]; friends: BoardRow[] }
   | { t: 'move'; url?: string }

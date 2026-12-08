@@ -3,7 +3,7 @@ import { newPremiere } from '@kto/game-core';
 import { silentLogger } from '../src/log';
 import { Shop, localLedger } from '../src/shop';
 import { MemoryStore } from '../src/store';
-import { PRIZES, drandRound, drandTime, drawWinners, entrantsText, sha256 } from '../src/premiere-draw';
+import { PRIZES, blitzEntrants, drandRound, drandTime, drawWinners, entrantsText, sha256 } from '../src/premiere-draw';
 
 const R = 'a'.repeat(64);
 
@@ -42,7 +42,7 @@ describe('жеребьёвка премьеры', () => {
 });
 
 describe('жеребьёвка: шаги на сервере', () => {
-  it('freeze → draw → gift: только подписанные с 5+, повтор не дарит дважды', async () => {
+  it('freeze → draw → gift: только подписанные с 5+ билетами Блица, повтор не дарит дважды', async () => {
     const store = new MemoryStore();
     const calls: { m: string; b: Record<string, unknown> }[] = [];
     const subs: Record<number, string> = { 1: 'member', 2: 'left', 3: 'member' };
@@ -54,10 +54,17 @@ describe('жеребьёвка: шаги на сервере', () => {
     };
     const rand = 'c'.repeat(64);
     let round = 0;
-    const shop = new Shop({ api, username: async () => 'b', ledger: localLedger(store), log: silentLogger, stickersDir: '', channel: 'https://t.me/x', channelId: '-100', fetchJson: async () => ({ round, randomness: rand }) });
-    for (const [tg, n] of [[1, 9], [2, 9], [3, 5], [4, 4]] as const) {
-      await store.premiereUpdate(tg, () => ({ state: { ...newPremiere(), tickets: n }, log: [] }));
-    }
+    const shop = new Shop({ api, username: async () => 'b', ledger: localLedger(store), log: silentLogger, stickersDir: '', channel: 'https://t.me/x', channelId: '-100', fetchJson: async () => ({ round, randomness: rand }), entrants: async (min) => blitz.filter((e) => e.tickets >= min) });
+    // билеты Блиц-клуба — список с его сервера
+    const blitz = [
+      { tg: 1, tickets: 9 },
+      { tg: 2, tickets: 9 },
+      { tg: 3, tickets: 5 },
+      { tg: 4, tickets: 4 },
+    ];
+    // контрамарки Массовки в розыгрыш не идут (решение владельца 08.12.2026)
+    await store.premiereUpdate(7, () => ({ state: { ...newPremiere(), tickets: 50 }, log: [] }));
+    await store.premiereUpdate(3, () => ({ state: { ...newPremiere(), tickets: 40 }, log: [] }));
     const during = Date.parse('2026-12-13T12:00:00+03:00');
     expect((await shop.premiereAdmin({ action: 'freeze' }, during)).status).toBe(409);
     const after = Date.parse('2026-12-24T10:00:00+03:00');
@@ -72,7 +79,32 @@ describe('жеребьёвка: шаги на сервере', () => {
     const gifts = calls.filter((c) => c.m === 'giftPremiumSubscription');
     expect(gifts).toHaveLength(2);
     expect(gifts.map((g) => g.b.month_count)).toEqual([12, 3]);
+    expect(gifts.map((g) => g.b.user_id)).not.toContain(7);
     // после розыгрыша список не пересобрать
     expect((await shop.premiereAdmin({ action: 'freeze' }, drandTime(round) + 4000)).status).toBe(409);
+  });
+});
+
+describe('участники с сервера Блиц-клуба', () => {
+  const ok = (list: unknown) => new Response(JSON.stringify({ list }), { status: 200 });
+  it('сначала активный цвет, мусор в списке отбрасывается', async () => {
+    const asked: string[] = [];
+    const fetch = (async (url: string) => {
+      asked.push(url);
+      return ok([{ tg: 5, tickets: 7 }, { tg: 'x', tickets: 9 }, { tg: 6, tickets: 2 }, { tg: 8, tickets: 1.5 }]);
+    }) as unknown as typeof globalThis.fetch;
+    const list = await blitzEntrants(5, { fetch, active: '/nonexistent', ports: [1, 2] });
+    expect(list).toEqual([{ tg: 5, tickets: 7 }]);
+    expect(asked).toEqual(['http://127.0.0.1:1/internal/premiere']);
+  });
+  it('один цвет молчит — спрашиваем соседа; оба — ошибка', async () => {
+    let n = 0;
+    const fetch = (async () => {
+      if (n++ === 0) throw new Error('down');
+      return ok([{ tg: 9, tickets: 5 }]);
+    }) as unknown as typeof globalThis.fetch;
+    expect(await blitzEntrants(5, { fetch, active: '/nonexistent' })).toEqual([{ tg: 9, tickets: 5 }]);
+    const dead = (async () => new Response('', { status: 500 })) as unknown as typeof globalThis.fetch;
+    await expect(blitzEntrants(5, { fetch: dead, active: '/nonexistent' })).rejects.toThrow('blitz_unreachable');
   });
 });
