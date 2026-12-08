@@ -90,9 +90,18 @@ describe('задания дня', () => {
 describe('стикеры и статусы', () => {
   it('за первый матч — пак; события матча — свои стикеры; повторно не выдаём', () => {
     const got = earnStickers(new Set(), sum({ won: true, wrongs: 1, themes: { fork: 1 }, fastest: 2500, zero: false }), { firstMatch: true, rankUp: false, streakMark: 0, firstPlan: false });
-    expect(got).toEqual(expect.arrayContaining(['blunder', 'mate', 'planned', 'knight', 'bolt']));
+    expect(got).toEqual(expect.arrayContaining(['blunder', 'think', 'walk', 'mate', 'planned', 'knight', 'bolt']));
+    expect(got).not.toContain('resign');
     expect(earnStickers(new Set(got), sum({ won: true }), { firstMatch: false, rankUp: false, streakMark: 0, firstPlan: false })).toEqual([]);
     expect(earnStickers(new Set(got), null, { firstMatch: false, rankUp: true, streakMark: 7, firstPlan: true })).toEqual(['promo', 'streak7', 'plan']);
+  });
+  it('новые стикеры 2.0: проигрыш — «Сдаюсь», жертва — «Жертвую!», завлечение и отвлечение — «Ой, мой ферзь»', () => {
+    const ctx = { firstMatch: false, rankUp: false, streakMark: 0, firstPlan: false };
+    const had = new Set(['blunder', 'think', 'walk']);
+    expect(earnStickers(had, sum({ won: false }), ctx)).toContain('resign');
+    expect(earnStickers(had, sum({ won: true, themes: { sacrifice: 1 } }), ctx)).toContain('sacrifice');
+    expect(earnStickers(had, sum({ won: true, themes: { deflection: 2 } }), ctx)).toContain('myqueen');
+    expect(earnStickers(had, sum({ won: true, themes: { fork: 1 } }), ctx)).not.toContain('myqueen');
   });
   it('приманка «Собери свой пак!» — всегда последняя', () => {
     expect(packOrder(new Set(['mate', 'blunder']))).toEqual(['blunder', 'mate', 'lure']);
