@@ -90,14 +90,14 @@ const TXT = {
 };
 
 /** Тайминги, мс. */
-const HOOK = 2000;
+const HOOK = 3000;
 const OPP = 120;
 const RUN_FROM = 450;
-const RUN_MAX = 1000;
+const RUN_MAX = 1800;
 const MOVE = 320;
-const HOLD = 750;
-const RESULT = 2400;
-const CTA = 2000;
+const HOLD = 1200;
+const RESULT = 3200;
+const CTA = 3000;
 
 const BOARD_Y = 196;
 const TOP = 30;
