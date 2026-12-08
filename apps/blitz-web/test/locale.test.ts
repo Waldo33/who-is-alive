@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BADGES, RANKS, STICKERS, TASKS } from '@kto/blitz-core';
 import { DICTS } from '../src/locale';
+import { FONT_CHARS } from '../src/font';
 import { BOARD_THEMES } from '../src/boards';
 
 describe('тексты Блиц-клуба', () => {
@@ -14,6 +15,22 @@ describe('тексты Блиц-клуба', () => {
       for (const s of [r.cta, r.send, r.story, r.save, r.close]) expect([...s].length, s).toBeLessThanOrEqual(21);
       // кнопка на итогах — в полстроки рядом с «В меню» (×2: 156 точек — до 9 знаков)
       for (const s of [r.button, r.making]) expect([...s].length, s).toBeLessThanOrEqual(9);
+    });
+    it(`${lang}: ролики Shorts в рамке — строки влезают и есть в шрифте`, () => {
+      const y = d.yt;
+      const big = [...Object.values(y.hook1), ...Object.values(y.done), y.hook2(10)];
+      for (const s of big) expect([...s].length, s).toBeLessThanOrEqual(17);
+      for (const s of Object.values(y.task)) expect([...s].length, s).toBeLessThanOrEqual(25);
+      for (const ch of [...big, ...Object.values(y.task)].join('')) expect(FONT_CHARS.includes(ch) || ch === ' ', `нет в шрифте: ${ch}`).toBe(true);
+    });
+    it(`${lang}: ролик дня — строки влезают в кадр 360 точек и есть в шрифте`, () => {
+      const sh = d.short;
+      // ×3 — заголовок-крючок (14 знаков × 24 = 336), ×2 — остальное крупное, ×1 — подписи
+      for (const s of [sh.bigHook1, sh.bigHook2, sh.bigTime, sh.bigMate]) expect([...s].length, s).toBeLessThanOrEqual(14);
+      for (const s of [sh.bigComment, sh.bigFind]) expect([...s].length, s).toBeLessThanOrEqual(21);
+      for (const s of [sh.sub, sh.every, sh.day(9999), sh.answer]) expect([...s].length, s).toBeLessThanOrEqual(42);
+      const all = [sh.bigHook1, sh.bigHook2, sh.bigTime, sh.bigComment, sh.bigMate, sh.bigFind, sh.answer, sh.sub, sh.every, sh.day(12), ...Object.values(sh.pieces)].join('');
+      for (const ch of all) expect(FONT_CHARS.includes(ch) || ch === ' ', `нет в шрифте: ${ch}`).toBe(true);
     });
     it(`${lang}: есть подписи всех стикеров, статусов, заданий и разрядов`, () => {
       for (const s of STICKERS) {

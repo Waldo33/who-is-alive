@@ -6,6 +6,11 @@ import { canvas } from './gfx';
 import { DICTS } from './locale';
 import { BADGE, BADGE_IDS, drawBadge, stickerImage } from './stickers';
 import { STICKERS } from '@kto/blitz-core';
+import type { Puzzle } from '@kto/blitz-core';
+import { FPS, Short } from './short';
+import { Warm } from './warm';
+import { Yt } from './yt';
+import type { YtTopic } from './yt';
 import { initFont } from './font';
 import { Gfx } from './gfx';
 import { pickLang } from './locale';
@@ -24,6 +29,7 @@ async function main(): Promise<void> {
   await Promise.race([document.fonts.load("8px 'Press Start 2P'", 'АБВЁ abc 123'), new Promise((r) => setTimeout(r, 1500))]);
   initFont();
   if (new URLSearchParams(location.search).has('art')) return renderArt();
+  if (new URLSearchParams(location.search).has('short')) return renderShort(root);
   if (new URLSearchParams(location.search).has('cards')) return renderCards();
   if (new URLSearchParams(location.search).has('replay')) return renderReplay(root);
   const tg = await bootTelegram();
@@ -126,6 +132,41 @@ function renderArt(): void {
   out['bot/splash'] = up(sp.c, 8);
   out['bot/splash-svg'] = 'data:image/svg+xml;base64,' + btoa(toSvg(sp.g, SPLASH, SPLASH));
   (window as unknown as { __art: Record<string, string> }).__art = out;
+}
+
+/**
+ * `?short` — ролики (scripts/short.mjs): ролик дня или «Прогрей аккаунт» (`kind: 'warm'`): задачу, язык, бота и номер дня скрипт кладёт в window.__shortIn,
+ * страница отдаёт window.__short — кадры по одному (PNG 360×640), звук (WAV) и тексты для публикации.
+ */
+function renderShort(root: HTMLElement): void {
+  const w = window as unknown as { __shortIn: ShortIn; __short: unknown };
+  const inp = w.__shortIn;
+  const s = inp.kind === 'yt' ? new Yt(root, inp.topic ?? 'mate1', inp.puzzle, DICTS[inp.lang], inp.bot) : inp.kind === 'warm' ? new Warm(root, inp.puzzles ?? [], DICTS[inp.lang], inp.bot) : new Short(root, inp.puzzle, DICTS[inp.lang], inp.bot, inp.dayN);
+  w.__short = {
+    frames: s.frames,
+    fps: FPS,
+    w: s.gx.c.width,
+    h: s.gx.c.height,
+    meta: s.meta(inp.links),
+    frame: (i: number) => {
+      s.frame(i);
+      return s.gx.c.toDataURL('image/png');
+    },
+    wav: async () => wavBase64(await s.sound()),
+  };
+}
+
+interface ShortIn {
+  /** short — ролик дня (по умолчанию), warm — «Прогрей свой аккаунт» для TikTok (три задачи). */
+  kind?: 'short' | 'warm' | 'yt';
+  /** Для yt: мат в 1, мат в 2 или вилка (src/yt.ts). */
+  topic?: YtTopic;
+  puzzle: Puzzle;
+  puzzles?: Puzzle[];
+  lang: 'ru' | 'en';
+  bot: string;
+  dayN: number;
+  links: { shorts: string; tiktok: string };
 }
 
 void main();
