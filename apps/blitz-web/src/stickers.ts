@@ -1,11 +1,10 @@
 import { PAL } from '@kto/assets';
 import { BADGES } from '@kto/blitz-core';
-import { BOLT, BOLT_PAL, CLOCK, CLOCK_PAL, FLAME, FLAME_PAL, drawMask, pieceSprite } from './art';
-import type { Side } from './art';
+import { BOLT, BOLT_PAL, FLAME, FLAME_PAL, drawMask, pieceSprite } from './art';
 import { text } from './font';
 import { canvas } from './gfx';
 import type { Dict } from './locale';
-import { ANGRY, CROWN, EBONY, FACE, FP, IVORY, K, TIARA, chibi, lean, piece, quarter, tilt } from './sticker-heroes';
+import { ANGRY, CROWN, EBONY, FACE, FP, IVORY, K, TIARA, chibi, lean, piece, quarter } from './sticker-heroes';
 import type { PieceType } from './pieces';
 
 /**
@@ -16,8 +15,6 @@ import type { PieceType } from './pieces';
 export const STICKER = 128;
 export const BADGE = 50;
 
-const PIGEON = ['....oooo....', '...o####o...', '..o#y##o#o..', '..o####oooo.', '.o######o...', 'o#######o...', 'o##+++##o...', '.o#+++###o..', '..o#####oo..', '...ooo#o....', '....o.o.....'];
-const PIGEON_PAL = { o: PAL.ink, '#': PAL.slate, '+': PAL.mist, y: PAL.orange };
 const CHECK = ['.........oo', '........o#o', '.......o#o.', 'oo....o#o..', 'o#o..o#o...', '.o#oo#o....', '..o##o.....', '...oo......'];
 const CHECK_PAL = { o: PAL.ink, '#': PAL.green };
 
@@ -36,10 +33,6 @@ function outline(g: CanvasRenderingContext2D, w: number, h: number, t = 3): void
     }
   g.fillStyle = PAL.white;
   for (const [x, y] of out) g.fillRect(x, y, 1, 1);
-}
-
-function piece1(g: CanvasRenderingContext2D, t: PieceType, side: Side, x: number, y: number): void {
-  g.drawImage(pieceSprite(t, side, 1), x, y);
 }
 
 /** Стикер для Telegram 512×512: рисунок целиком, крупнейший целый масштаб (×4, а если рисунок шире — ×3), по центру. */
@@ -66,35 +59,152 @@ export function drawSticker(g: CanvasRenderingContext2D, id: string, d: Dict): v
   g.drawImage(art, b.x, b.y, b.w, b.h, Math.round((STICKER - w) / 2), Math.round((STICKER - h) / 2), w, h);
 }
 
+/**
+ * Стикер в сетке игры (плитка size×size, 68–76): рисунок ровно вдвое меньше (герои нарисованы пикселями ×2 —
+ * уменьшение без потерь), подпись — родным шрифтом ×1 под ним. Целиком уменьшенный стикер на телефоне
+ * превращал крупную подпись в кашу.
+ */
+export function drawStickerTile(g: CanvasRenderingContext2D, id: string, d: Dict, size: number): void {
+  g.imageSmoothingEnabled = false;
+  g.clearRect(0, 0, size, size);
+  const lines = (d.sticker[id] ?? '').split('\n').filter(Boolean);
+  const capY = size - lines.length * 10;
+  const { c: art, b } = stickerArt(id, d, false);
+  const w = Math.floor(b.w / 2);
+  const h = Math.floor(b.h / 2);
+  g.drawImage(art, b.x, b.y, w * 2, h * 2, Math.round((size - w) / 2), Math.max(0, capY + 1 - h), w, h);
+  const red = id === 'blunder' || id === 'tilt' || id === 'resign';
+  lines.forEach((l, i) => text(g, l, size / 2, capY + 1 + i * 10, { color: red ? PAL.coral : PAL.yellow, align: 'center' }));
+}
+
 /** Сцена стикера: рисунок в полосе 136×96 (ноги героев — на «полу» y=94), подпись под ней. */
 const W = 136;
 const ART_H = 96;
 const FOOT = ART_H - 2;
 
-/** Ножки в шаге с красными кедами (бег, прогулка) — 24×9 спрайта. */
+/** Ножки в шаге с красными кедами (бег, прогулка) — 22×8 спрайта, сверху — под подставкой фигуры. */
 const LEGS = [
-  '.......ooo....ooo.......',
-  '......ooo......ooo......',
-  '.....ooo........ooo.....',
-  '....ooo..........ooo....',
-  '...ooo............ooo...',
-  '..ooo..............ooo..',
-  'ooooo..............ooooo',
-  'oRRRRo............oRRRRo',
-  'oooooo............oooooo',
+  '.......oo....oo.......',
+  '......ooo....ooo......',
+  '.....ooo......ooo.....',
+  '....ooo........ooo....',
+  '...ooo..........ooo...',
+  '.oooooo........oooooo.',
+  'oRRRRRo........oRRRRRo',
+  'oooooooo......oooooooo',
 ];
 const GLASSES = ['ooooooooooooooooo', '.okkkwkooookkkwko', '.okkkkko..okkkko.', '..okkko....okko..'];
 const FLAG = ['oooooooooooo...', 'owwwwwwwwwwwoo.', 'owwwwwwwwwwwwwo', 'owmwwwwwwwwwwwo', 'owwmmwwwwwwwwo.', 'owwwwwwwwwwwo..', 'owwwwwwwwwwwwo.', 'oooooooooooooo.'];
-const STEAM = ['..mm..', '.m..m.', '..mm..', '.mm...', 'm..m..', '.mm...'];
-const SWEAT = ['.c.', 'ccc', 'ccc', '.c.'];
+/** Клуб пара. */
+const PUFF = ['..oooo..', '.ommmmo.', 'ommwmmmo', 'ommmmmmo', '.ooommo.', '....oo..'];
+const SWEAT = ['.o.', 'oco', 'oco', '.o.'];
 const BURST = ['.....o...o.....', '..o.oyo.oyo.o..', '.oyooyyoyyooyo.', '..oyyyaaayyyo..', 'oooyaapppaayooo', 'oyyyapppppayyyo', 'oooyaapppaayooo', '..oyyyaaayyyo..', '.oyooyyoyyooyo.', '..o.oyo.oyo.o..', '.....o...o.....'];
 const HALO = ['...oooooooooo...', '..oyyyyyyyyyyo..', '.oyo........oyo.', '..oyyyyyyyyyyo..', '...oooooooooo...'];
 const BUBBLE = ['.oooooooo.', 'owwwwwwwwo', 'owwwRRwwwo', 'owwwRRwwwo', 'owwwRRwwwo', 'owwwwwwwwo', 'owwwRRwwwo', '.oooooooo.', '..oo......', '.o........'];
-const THOUGHT = ['..oooooooooooo..', '.owwwwwwwwwwwwo.', 'owwwwwwwwwwwwwwo', 'owwowwwowwwowwwo', 'owwwwwwwwwwwwwwo', '.owwwwwwwwwwwwo.', '..oooooooooooo..', '.......oo.......', '.......oo.......', '.....oo.........', '.....oo.........'];
-const FLOWER = ['.oRo.', 'oRyRo', '.oRo.', '..n..', '..n..', '.nn..', '..n..', '..n..'];
+/** Облачко мысли с многоточием и хвостиком из кружков к голове (внизу слева). */
+const THOUGHT = [
+  '....oooooooooooo..',
+  '...owwwwwwwwwwwwo.',
+  '..owwwwwwwwwwwwwwo',
+  '..owwowwwowwwowwwo',
+  '..owwwwwwwwwwwwwwo',
+  '...owwwwwwwwwwwwo.',
+  '....oooooooooooo..',
+  '..................',
+  '..ooo.............',
+  '.owwwo............',
+  '..ooo.............',
+  '..................',
+  'ooo...............',
+  'owo...............',
+  'ooo...............',
+];
+const FLOWER = ['.oRo.', 'oRyRo', '.oRo.', '..n..', '.nn..', '..nn.', '..n..'];
+const HEART = ['.oo.oo.', 'oRRoRRo', 'oRwRRRo', '.oRRRo.', '..oRo..', '...o...'];
 const BINDLE = ['..........oooo.', '.........oRwRRo', '........ouRRwRo', '.......ou.oRRo.', '......ou...oo..', '.....ou........', '....ou.........', '...ou..........', '..ou...........', '.ou............'];
-const CONFETTI: [number, number, string][] = [[10, 10, 'R'], [24, 30, 'y'], [8, 52, 'c'], [30, 6, 'n'], [112, 8, 'y'], [124, 28, 'R'], [104, 44, 'c'], [128, 56, 'n'], [18, 70, 'a'], [118, 74, 'a']];
-const BIG_CHECK = ['..............ooo', '.............oo#o', '............oo#oo', 'ooo.........o#oo.', 'o#oo.......o#oo..', 'oo#oo.....o#oo...', '.oo#oo...o#oo....', '..oo#oo.o#oo.....', '...oo#oo#oo......', '....oo##oo.......', '.....oooo........'];
+const CONFETTI: [number, number, string][] = [[10, 10, 'R'], [24, 30, 'y'], [6, 52, 'c'], [30, 4, 'n'], [112, 8, 'y'], [124, 28, 'R'], [104, 44, 'c'], [128, 60, 'n'], [16, 74, 'a'], [120, 80, 'a'], [96, 2, 'r'], [40, 20, 'r']];
+/** Галочка «сделано» — толстая, с контуром. */
+const BIG_CHECK = [
+  '...........ooo',
+  '..........onno',
+  '.........onnno',
+  'ooo.....onnno.',
+  'onno...onnno..',
+  'onnno.onnno...',
+  '.onnnonnno....',
+  '..onnnnno.....',
+  '...onnno......',
+  '....ooo.......',
+];
+/** Молния «изи» — чистый зигзаг с бликом. */
+const ZAP = [
+  '......ooooo',
+  '.....owyyyo',
+  '....owyyyo.',
+  '...owyyyo..',
+  '..owyyyoooo',
+  '.owyyyyyyyo',
+  'oooooyyyyo.',
+  '....oyyyo..',
+  '...oyyyo...',
+  '..oyyyo....',
+  '..oyyo.....',
+  '.oyyo......',
+  '.oyo.......',
+  '.oo........',
+];
+/** Огонь серии — языки пламени с жёлтой сердцевиной. */
+const FIRE = [
+  '.....o.......',
+  '....oRo......',
+  '....oRRo..o..',
+  '...oRRRo.oRo.',
+  '...oRRRRooRo.',
+  '..oRRpRRRRRo.',
+  '..oRRppRRRRRo',
+  '.oRRpppRRpRRo',
+  '.oRRppyppppRo',
+  'oRRppyyyppRRo',
+  'oRpppyyyypppo',
+  'oRppyyyyyyppo',
+  'oRppyyyyyyppo',
+  '.oRppyyyyppo.',
+  '..oRppppppo..',
+  '...oooooooo..',
+];
+/** Будильник с колокольчиками. */
+const ALARM = [
+  '.ooo.......ooo.',
+  'oaaao.....oaaao',
+  'oaao.ooooo.oaao',
+  '.oo.oaaaaao.oo.',
+  '...oawwwwwao...',
+  '..oawwwowwwao..',
+  '..oawwwowwwao..',
+  '..oawwwoooowao.',
+  '..oawwwwwwwao..',
+  '...oawwwwwao...',
+  '....oaaaaao....',
+  '...oo.ooo.oo...',
+  '..oo.......oo..',
+];
+/** Голубь в профиль: грудь колесом, переливы на шее. */
+const DOVE = [
+  '.....ooo........',
+  '....oggko.......',
+  '...ooggggo......',
+  '..opoggggo......',
+  '...oonnggo......',
+  '....onnnggoo....',
+  '....ogggggggoo..',
+  '...ogmmgggggggoo',
+  '...ommmmggggggSo',
+  '...ommmmmgggoooo',
+  '....ommmmggo....',
+  '.....ooooooo....',
+  '.......o..o.....',
+  '......oa.oa.....',
+];
 
 /** Положить холст так, чтобы его низ стоял на `y`, а центр — на `x`. */
 function stand(a: CanvasRenderingContext2D, c: HTMLCanvasElement, x: number, y = FOOT): { x: number; y: number } {
@@ -104,28 +214,33 @@ function stand(a: CanvasRenderingContext2D, c: HTMLCanvasElement, x: number, y =
 }
 
 /** Рисунок стикера с белой наклейкой на холсте с запасом + рамка непрозрачного. */
-function stickerArt(id: string, d: Dict): { c: HTMLCanvasElement; b: { x: number; y: number; w: number; h: number } } {
+function stickerArt(id: string, d: Dict, withCaption = true): { c: HTMLCanvasElement; b: { x: number; y: number; w: number; h: number } } {
   const art = canvas(W + 2 * PAD, ART_H + 48 + 2 * PAD);
   const a = art.g;
   a.imageSmoothingEnabled = false;
   a.translate(PAD, PAD);
   const cx = W / 2;
+  // крупные знаки (??, !?) — ×3 в Telegram; в плитке игры рисунок уменьшается вдвое, там — ×2, чтобы вышел ровный шрифт ×1
+  const big = withCaption ? 3 : 2;
   switch (id) {
     case 'blunder': {
-      // пешка в ужасе, а ферзь улетает с доски
-      const q = tilt(piece('q'), -0.6);
-      a.drawImage(q, W - q.width + 18, -22);
-      drawMask(a, ['o.o', '.o.', 'o.o'], W - 30, 56, FP, 2);
-      text(a, '??', 10, 4, { color: PAL.red, scale: 3 });
+      // пешка в ужасе, а ферзь, раскинув руки-линии, падает с доски
+      const q = chibi(IVORY, FACE.shock, TIARA);
+      const qp = { x: W - q.width + 6, y: 14 };
+      a.fillStyle = PAL.mist;
+      for (const [dx, h] of [[16, 12], [28, 18], [40, 10]]) a.fillRect(qp.x + dx, qp.y - h - 2, 3, h);
+      a.drawImage(q, qp.x, qp.y);
+      text(a, '??', 2, 2, { color: PAL.red, scale: big });
       const p = chibi(IVORY, FACE.shock);
-      drawMask(p.getContext('2d')!, SWEAT, 2 * K, 4 * K, FP, K);
-      stand(a, p, cx - 12);
+      drawMask(p.getContext('2d')!, SWEAT, (1 + 1) * K, (1 + 3) * K, FP, K);
+      stand(a, p, 30);
       break;
     }
     case 'think': {
       // король задумался: бровь вверх, облачко с многоточием
-      drawMask(a, THOUGHT, W - 50, 0, FP, 3);
-      stand(a, chibi(IVORY, FACE.think, CROWN), cx - 18);
+      const k = chibi(IVORY, FACE.think, CROWN);
+      const p = stand(a, k, 40);
+      drawMask(a, THOUGHT, p.x + k.width - 6, 0, FP, 3);
       break;
     }
     case 'walk': {
@@ -133,9 +248,9 @@ function stickerArt(id: string, d: Dict): { c: HTMLCanvasElement; b: { x: number
       const k = chibi(IVORY, FACE.happy, CROWN);
       const legs = canvas(LEGS[0].length * K, LEGS.length * K);
       drawMask(legs.g, LEGS, 0, 0, FP, K);
-      const at = stand(a, legs.c, cx);
-      const kp = stand(a, k, cx, at.y + 4);
-      drawMask(a, BINDLE, kp.x + k.width - 18, kp.y + 2, FP, 3);
+      const at = stand(a, legs.c, cx - 8);
+      const kp = stand(a, k, cx - 8, at.y + 2 * K);
+      drawMask(a, BINDLE, kp.x + k.width - 8, kp.y + 2, FP, 3);
       break;
     }
     case 'mate': {
@@ -149,9 +264,9 @@ function stickerArt(id: string, d: Dict): { c: HTMLCanvasElement; b: { x: number
     }
     case 'planned': {
       // конь в тёмных очках невозмутим, а вокруг всё горит
-      drawMask(a, FLAME, 0, FOOT - 48, FLAME_PAL, 5);
-      drawMask(a, FLAME, W - 40, FOOT - 40, FLAME_PAL, 4);
-      drawMask(a, FLAME, W - 24, FOOT - 62, FLAME_PAL, 3);
+      drawMask(a, FIRE, 0, FOOT - 64, FP, 4);
+      drawMask(a, FIRE, W - 40, FOOT - 48, FP, 3);
+      drawMask(a, FIRE, W - 22, FOOT - 74, FP, 2);
       const n = piece('n');
       drawMask(n.getContext('2d')!, GLASSES, (1 + 6) * K, (1 + 5) * K, FP, K);
       stand(a, n, cx + 2);
@@ -171,30 +286,30 @@ function stickerArt(id: string, d: Dict): { c: HTMLCanvasElement; b: { x: number
       break;
     }
     case 'knight': {
-      // коня тянут два дела сразу: восклицательные облачка с двух сторон, пот, глаз-спираль
+      // коня тянут два дела сразу: восклицательные облачка с двух сторон, глаза кругом, пот
       drawMask(a, BUBBLE, 0, 6, FP, 3);
       drawMask(a, BUBBLE.map((l) => [...l].reverse().join('')), W - 30, 6, FP, 3);
       const n = piece('n');
       const g = n.getContext('2d')!;
-      drawMask(g, ['.ooo.', 'o.w.o', 'o.oo.', '.o...'], (1 + 13) * K, (1 + 4) * K, FP, K);
-      drawMask(g, SWEAT, (1 + 22) * K, (1 + 2) * K, FP, K);
-      drawMask(g, SWEAT, (1 + 8) * K, (1 + 1) * K, FP, K);
+      // глаз коня — x 16, y 6..7 рисунка: вместо точки — спираль
+      drawMask(g, ['.ooo.', 'owwwo', 'owoow', 'owwoo', '.ooo.'], (1 + 14) * K, (1 + 4) * K, FP, K);
+      drawMask(g, SWEAT, (1 + 7) * K, (1 + 6) * K, FP, K);
+      drawMask(g, SWEAT, (1 + 4) * K, (1 + 11) * K, FP, K);
       stand(a, n, cx);
       break;
     }
     case 'promo': {
-      // пешка в великоватой короне, вокруг конфетти
-      for (const [x, y, c] of CONFETTI) drawMask(a, [c + c, c + c], x, y, FP, 2);
-      const p = chibi(IVORY, FACE.happy, { mask: CROWN.mask, dx: CROWN.dx, dy: -4 });
-      stand(a, tilt(p, -0.12), cx);
+      // пешку повысили: великоватая корона съехала набок, вокруг конфетти
+      for (const [x, y, c] of CONFETTI) drawMask(a, [c + c + c, c + c + c], x, y, FP, 2);
+      stand(a, chibi(IVORY, FACE.happy, { mask: CROWN.mask, dx: CROWN.dx + 3, dy: -6 }), cx);
       break;
     }
     case 'passant': {
       // у пешки «взрывается мозг»
-      drawMask(a, BURST, cx - 22, 0, FP, 3);
       const p = chibi(IVORY, FACE.shock);
-      stand(a, p, cx);
-      text(a, '!?', W - 42, 30, { color: PAL.yellow, scale: 3 });
+      const at = stand(a, p, cx - 6);
+      drawMask(a, BURST, at.x + p.width / 2 - 22, at.y - 26, FP, 3);
+      text(a, '!?', W - 34, 28, { color: PAL.yellow, scale: big });
       break;
     }
     case 'sacrifice': {
@@ -210,76 +325,76 @@ function stickerArt(id: string, d: Dict): { c: HTMLCanvasElement; b: { x: number
     case 'myqueen': {
       // ферзь «невинно» ахает: глазки, румянец, нимб
       const q = chibi(IVORY, FACE.innocent, TIARA);
-      const p = stand(a, q, cx);
-      drawMask(a, HALO, p.x + 10, p.y - 12, FP, 2);
-      text(a, '?', W - 24, 20, { color: PAL.yellow, scale: 3 });
+      const p = stand(a, q, cx - 6);
+      drawMask(a, HALO, p.x + 10, p.y - 16, FP, 2);
+      text(a, '?', W - 26, 22, { color: PAL.yellow, scale: big });
       break;
     }
     case 'pigeon': {
-      // голубь гордо стоит на опрокинутом короле и уже примерил его корону: спор окончен
-      const k = quarter(piece('k', EBONY), 1);
-      const kp = stand(a, k, cx + 4);
-      drawMask(a, PIGEON, cx - 30, kp.y - 42, PIGEON_PAL, 5);
-      drawMask(a, CROWN.mask, cx - 12, kp.y - 49, FP, 1);
+      // голубь победил в споре: стоит на поверженном короле и уже примерил его корону
+      const k = quarter(chibi(IVORY, FACE.dead), -1);
+      const kp = stand(a, k, cx);
+      drawMask(a, DOVE, cx - 22, kp.y - 36, { ...FP, g: PAL.slate, m: PAL.mist, S: PAL.steel, k: PAL.ink, p: PAL.orange }, 3);
+      drawMask(a, CROWN.mask, cx - 16, kp.y - 43, FP, 1);
       break;
     }
     case 'flag': {
-      // пешка бежит: часы с флажком, пот, линии скорости
-      drawMask(a, CLOCK, W - 40, 0, CLOCK_PAL, 4);
-      a.fillStyle = PAL.red;
-      a.fillRect(W - 8, 6, 8, 3);
-      a.fillRect(W - 4, 9, 3, 8);
+      // пешка бежит: будильник звенит, пот, линии скорости
+      drawMask(a, ALARM, W - 46, 0, FP, 3);
       const p = chibi(IVORY, FACE.worry);
       drawMask(p.getContext('2d')!, SWEAT, (1 + 21) * K, (1 + 2) * K, FP, K);
       const legs = canvas(LEGS[0].length * K, LEGS.length * K);
       drawMask(legs.g, LEGS, 0, 0, FP, K);
-      const at = stand(a, legs.c, cx - 2);
-      stand(a, lean(p, 0.16), cx, at.y + 4);
+      const at = stand(a, legs.c, cx - 6);
+      stand(a, lean(p, 0.12), cx - 2, at.y + 2 * K);
       a.fillStyle = PAL.mist;
-      for (const [x, y, w] of [[0, 30, 20], [4, 44, 22], [0, 58, 16]]) a.fillRect(x, y, w, 3);
+      for (const [x, y, w] of [[0, 34, 18], [4, 48, 20], [0, 62, 14]]) a.fillRect(x, y, w, 3);
       break;
     }
     case 'bolt': {
       // изи: молния и довольная ухмылка
-      drawMask(a, BOLT, W - 44, 0, BOLT_PAL, 6);
-      stand(a, chibi(IVORY, FACE.smug), cx - 14);
+      drawMask(a, ZAP, W - 50, 0, FP, 4);
+      stand(a, chibi(IVORY, FACE.smug), cx - 18);
       break;
     }
     case 'tilt': {
       // король покраснел от злости, пар из ушей — «я спокоен»
-      drawMask(a, STEAM, 6, 18, FP, 4);
-      drawMask(a, STEAM, W - 28, 18, FP, 4);
+      drawMask(a, PUFF, 2, 26, FP, 3);
+      drawMask(a, PUFF, 14, 8, FP, 2);
+      drawMask(a, PUFF, W - 26, 26, FP, 3);
+      drawMask(a, PUFF, W - 30, 8, FP, 2);
       stand(a, chibi(ANGRY, FACE.mad, CROWN), cx);
       break;
     }
     case 'draw': {
-      // белый король протягивает цветок чёрному
-      stand(a, chibi(EBONY, FACE.think, CROWN), W - 30);
-      const w = stand(a, chibi(IVORY, FACE.shy, CROWN), 30);
-      drawMask(a, FLOWER, w.x + 50, w.y + 30, FP, 3);
+      // белый король протягивает цветок чёрному, между ними сердечко
+      stand(a, chibi(EBONY, FACE.shy, CROWN), W - 28);
+      const w = stand(a, chibi(IVORY, FACE.shy, CROWN), 28);
+      drawMask(a, FLOWER, w.x + 50, w.y + 32, FP, 3);
+      drawMask(a, HEART, cx - 7, 4, FP, 2);
       break;
     }
     case 'plan': {
       // сделано: огромная галочка и довольная пешка
-      drawMask(a, BIG_CHECK, W - 60, 6, { o: PAL.ink, '#': PAL.green }, 3);
+      drawMask(a, BIG_CHECK, W - 58, 4, FP, 4);
       stand(a, chibi(IVORY, FACE.happy), 32);
       break;
     }
-    case 'lure':
-      piece1(a, 'p', 'w', 6, 26);
-      piece1(a, 'n', 'b', 34, 18);
-      piece1(a, 'q', 'w', 62, 10);
-      piece1(a, 'k', 'b', 92, 2);
-      text(a, '+', cx - 8, 46, { color: PAL.green, scale: 3 });
+    case 'lure': {
+      // вся компания зовёт собирать: Пешка, Король и Ферзь, между ними — плюсик
+      stand(a, chibi(IVORY, FACE.innocent, TIARA), W - 24, FOOT - 6);
+      stand(a, chibi(IVORY, FACE.happy), 24, FOOT - 6);
+      stand(a, chibi(IVORY, FACE.smug, CROWN), cx);
       break;
+    }
     default:
       if (id.startsWith('streak')) {
-        drawMask(a, FLAME, cx - 27, 10, FLAME_PAL, 6);
-        text(a, id.slice(6), cx, 48, { color: PAL.white, scale: 3, align: 'center' });
+        drawMask(a, FIRE, cx - 32, 12, FP, 5);
+        text(a, id.slice(6), cx, withCaption ? 52 : 48, { color: PAL.white, scale: withCaption ? 3 : 4, align: 'center' });
       }
   }
   // подпись: до 2 строк; до 9 знаков — крупно (длиннее — помельче; test/locale.test.ts следит)
-  const lines = (d.sticker[id] ?? '').split('\n');
+  const lines = withCaption ? (d.sticker[id] ?? '').split('\n').filter(Boolean) : [];
   const scale: 1 | 2 = lines.some((l) => [...l].length > 9) ? 1 : 2;
   const lh = scale === 2 ? 18 : 11;
   const red = id === 'blunder' || id === 'tilt' || id === 'resign';

@@ -41,8 +41,9 @@ export const STICKERS: readonly StickerDef[] = [
 /**
  * Версия рисунков пака. Выросла — бот перерисует уже собранные паки игроков (replaceStickerInSet).
  * 2 — «Стикеры 2.0» (декабрь 2026): персонажи с лицами и фразы из жизни вместо шахматных терминов.
+ * 3 — доводка 2.0: круглые головы, крупные глаза, ровные позы без поворота, новые голубь, молния, огонь, будильник.
  */
-export const STICKER_ART = 2;
+export const STICKER_ART = 3;
 
 export const stickerDef = (id: string) => STICKERS.find((s) => s.id === id);
 

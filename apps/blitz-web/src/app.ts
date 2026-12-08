@@ -18,7 +18,7 @@ import type { Net } from './net';
 import { cardJpeg, drawResultCard } from './card';
 import { BH, BW } from './pieces';
 import type { PieceType } from './pieces';
-import { STICKER, drawBadge, drawSticker } from './stickers';
+import { STICKER, drawBadge, drawSticker, drawStickerTile } from './stickers';
 import { backButton, canShareCard, inTelegram, guardClose, haptic, openLink, setStatus, share, shareCard, sourceTag, startParam } from './tg';
 import { UI } from './ui';
 import { closeReplay, openReplay } from './replay-view';
@@ -1508,7 +1508,7 @@ export class App {
           const k2 = Math.min(1, (el - at) / 260);
           const jump = Math.round(Math.sin(k2 * Math.PI) * 14);
           const bob = k2 >= 1 ? Math.round(Math.sin(now / 200 + i) * 2) : 0;
-          g.drawImage(this.sticker(id), 0, 0, STICKER, STICKER, 12 + i * 68, y - jump + bob, 68, 68);
+          g.drawImage(this.stickerTile(id, 68), 12 + i * 68, y - jump + bob);
         });
         y += 74;
       }
@@ -1698,6 +1698,19 @@ export class App {
     return c;
   }
 
+  /** Плитка стикера для сетки: подпись — родным шрифтом, читается на телефоне. */
+  private stickerTile(id: string, size: number): HTMLCanvasElement {
+    const key = `${id}@${size}`;
+    let c = this.stickerCache.get(key);
+    if (!c) {
+      const cv = canvas(size, size);
+      drawStickerTile(cv.g, id, this.t, size);
+      c = cv.c;
+      this.stickerCache.set(key, c);
+    }
+    return c;
+  }
+
   private badge(id: string): HTMLCanvasElement {
     let c = this.badgeCache.get(id);
     if (!c) {
@@ -1726,7 +1739,7 @@ export class App {
     list.forEach((id, i) => {
       const x = 20 + (i % 4) * size;
       const y = 60 + Math.floor(i / 4) * size;
-      g.drawImage(this.sticker(id), 0, 0, STICKER, STICKER, x, y, 76, 76);
+      g.drawImage(this.stickerTile(id, 76), x, y);
     });
     const pack = this.pack;
     if (pack) this.ui.button(gx, 'pack', 20, gx.h - 50, W - 40, 34, this.t.openPack, () => openLink(`https://t.me/addstickers/${pack}`), 'main', 1);

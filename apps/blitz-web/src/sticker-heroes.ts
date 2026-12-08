@@ -85,15 +85,17 @@ export function piece(t: PieceType, pal: Shade = IVORY): HTMLCanvasElement {
 // ——— тело «чиби» ———
 const HALF = 12;
 const row = (h: number, ch = '#'): string => '.'.repeat(HALF - h) + ch.repeat(h);
-const ball = (r: number): string[] =>
-  Array.from({ length: 2 * r }, (_, i) => {
-    const dy = i - r + 0.5;
-    return row(Math.max(1, Math.round(Math.sqrt(r * r - dy * dy))));
+/** Голова — овал шире, чем выше (rx × ry): круглая «чиби», а не яйцо. */
+const head = (rx: number, ry: number): string[] =>
+  Array.from({ length: 2 * ry }, (_, i) => {
+    // суперэллипс: бока полнее круга, низ головы широкий — голова отделяется от тонкой шеи, а не «яйцо»
+    const dy = Math.abs((i - ry + 0.5) / ry);
+    return row(Math.max(1, Math.round(rx * Math.pow(Math.max(0, 1 - Math.pow(dy, 2.6)), 1 / 2.6))));
   });
 const mir = (half: string[]): string[] => half.map((l) => l + [...l].reverse().join(''));
 const taper = (n: number, a: number, b: number): string[] => Array.from({ length: n }, (_, i) => row(Math.round(a + ((b - a) * i) / Math.max(1, n - 1))));
-/** Голова r=9 (x 3..20, y 0..17), воротник, шея, подставка — 24×29. */
-const CHIBI = mir([...ball(9), row(6), row(7, '='), ...taper(4, 4, 6), row(8), row(9, '='), row(10), row(10)]);
+/** Голова 22×18 (x 1..22, y 0..17), воротник, короткая шея, подставка — 24×27. */
+const CHIBI = mir([...head(11, 9), row(4), row(7, '='), ...taper(2, 5, 6), row(8), row(9, '='), row(10), row(10)]);
 /** Лицо — маска 18×18 от левого верхнего угла головы. */
 const HEAD_X = 3;
 
@@ -111,9 +113,9 @@ export const CROWN: Hat = {
 };
 /** Корона ферзя — зубцы с жемчужинами. */
 export const TIARA: Hat = {
-  mask: ['..oo.....oo.....oo..', '.owwo...owwo...owwo.', '..oo.....oo.....oo..', '..oyo...oyyo...oyo..', '..oyyo.oyyyyo.oyyo..', '..oyyyyyyRRyyyyyyo..', '..oyayyyyyyyyyyayo..', '..oooooooooooooooo..'],
+  mask: ['..oo.....oo.....oo..', '.oyyo...oyyo...oyyo.', '..oyo...oyyo...oyo..', '..oyyo.oyyyyo.oyyo..', '..oyyyyyyccyyyyyyo..', '..oyayyyyyyyyyyayo..', '..oooooooooooooooo..'],
   dx: 2,
-  dy: -6,
+  dy: -5,
 };
 
 /**
@@ -173,57 +175,56 @@ const face = (rows: Record<number, string>): string[] => Array.from({ length: 18
 export const FACE = {
   /** Испуг на бегу: брови домиком, глаза навыкате, рот «а». */
   worry: face({
-    3: '...oo........oo...',
-    4: '.....o......o.....',
-    6: '...ooo......ooo...',
-    7: '..owwwo....owwwo..',
-    8: '..owwwo....owwwo..',
-    9: '..owoowo..owoowo..',
-    10: '..owoowo..owoowo..',
-    11: '...ooo......ooo...',
+    3: '.....o......o.....',
+    4: '...oo........oo...',
+    6: '..ooooo....ooooo..',
+    7: '.owwwwwo..owwwwwo.',
+    8: '.owwoowo..owoowwo.',
+    9: '.owwoowo..owoowwo.',
+    10: '.owwwwwo..owwwwwo.',
+    11: '..ooooo....ooooo..',
     13: '.......oooo.......',
-    14: '......owwwwo......',
+    14: '......oRRRRo......',
     15: '......oRRRRo......',
     16: '.......oooo.......',
   }),
-  /** Слёзы: глаза щёлочкой, ручьи по щекам, губа дрожит. */
+  /** Слёзы: веки опущены, ручьи по щекам, губа дрожит. */
   sad: face({
     3: '.....oo....oo.....',
     4: '...oo........oo...',
-    7: '...ooooo..ooooo...',
-    8: '...owwwo..owwwo...',
-    9: '....ooo....ooo....',
-    10: '....c........c....',
-    11: '...cc........cc...',
-    12: '...c..........c...',
-    13: '.......oooo.......',
-    14: '......o....o......',
+    7: '.ooooooo..ooooooo.',
+    8: '.owwwwwo..owwwwwo.',
+    9: '..owwwo....owwwo..',
+    10: '..cooo......oooc..',
+    11: '..c............c..',
+    12: '..cc..........cc..',
+    13: '..c...oooooo...c..',
+    14: '.....o......o.....',
   }),
   /** Злость: брови «V», оскал. */
   mad: face({
-    3: '..oo..........oo..',
-    4: '...ooo......ooo...',
-    5: '.....oo....oo.....',
-    7: '...ooo......ooo...',
-    8: '..owwwo....owwwo..',
-    9: '..owwoo....oowwo..',
-    10: '...ooo......ooo...',
-    12: '.....oooooooo.....',
-    13: '....owowowowwo....',
-    14: '....owwowowowo....',
-    15: '.....oooooooo.....',
-  }),
-  /** Шок: точки-зрачки, рот «О». */
-  shock: face({
-    3: '...oo........oo...',
-    4: '..o............o..',
-    6: '...ooo......ooo...',
-    7: '..owwwo....owwwo..',
-    8: '..owowo....owowo..',
+    3: '.oo............oo.',
+    4: '..ooo........ooo..',
+    5: '....ooo....ooo....',
+    7: '..ooooo....ooooo..',
+    8: '..owwoo....oowwo..',
     9: '..owwwo....owwwo..',
     10: '...ooo......ooo...',
-    12: '.......oooo.......',
-    13: '......oRRRRo......',
+    12: '....oooooooooo....',
+    13: '....owwowwowwo....',
+    14: '....owwowwowwo....',
+    15: '....oooooooooo....',
+  }),
+  /** Шок: точки-зрачки, брови на лбу, рот «О». */
+  shock: face({
+    3: '..oooo......oooo..',
+    6: '..ooooo....ooooo..',
+    7: '.owwwwwo..owwwwwo.',
+    8: '.owwwwwo..owwwwwo.',
+    9: '.owwowwo..owwowwo.',
+    10: '.owwwwwo..owwwwwo.',
+    11: '..ooooo....ooooo..',
+    13: '.......oooo.......',
     14: '......oRRRRo......',
     15: '......oRRRRo......',
     16: '.......oooo.......',
@@ -235,74 +236,76 @@ export const FACE = {
     8: '....o........o....',
     9: '...o.o......o.o...',
     10: '..o...o....o...o..',
-    12: '......oooooo......',
-    13: '.......oRRo.......',
-    14: '........oo........',
+    13: '.....oooooooo.....',
+    14: '.........oRRo.....',
+    15: '..........oo......',
   }),
   /** Счастье: глаза-дужки, улыбка до ушей, румянец. */
   happy: face({
-    7: '....o........o....',
-    8: '...o.o......o.o...',
-    9: '..o...o....o...o..',
-    11: '.rr............rr.',
-    12: '.rr..oooooooo..rr.',
-    13: '.....owwwwwwo.....',
-    14: '......oRRRRo......',
-    15: '.......oooo.......',
+    7: '...ooo......ooo...',
+    8: '..o...o....o...o..',
+    9: '.o.....o..o.....o.',
+    11: '.rr.oooooooooo.rr.',
+    12: '.rr.owwwwwwwwo.rr.',
+    13: '.....oRRRRRRo.....',
+    14: '......oooooo......',
   }),
   /** Самодовольство: веки прикрыты, ухмылка набок. */
   smug: face({
-    5: '..ooooo....ooooo..',
-    6: '..owwoo....owwoo..',
-    7: '..owwoo....owwoo..',
-    8: '...ooo......ooo...',
-    11: '............oo....',
-    12: '......oooooo......',
+    6: '.ooooooo..ooooooo.',
+    7: '.owwwooo..owwwooo.',
+    8: '..ooooo....ooooo..',
+    12: '...........oo.....',
+    13: '......ooooo.......',
   }),
   /** Смущение: взгляд в сторону, румянец, улыбочка. */
   shy: face({
-    6: '...ooo......ooo...',
-    7: '..owwoo....owwoo..',
-    8: '..owwoo....owwoo..',
-    9: '...ooo......ooo...',
-    10: '.rrr..........rrr.',
-    11: '.rrr...o..o...rrr.',
-    12: '........oo........',
+    6: '..ooooo....ooooo..',
+    7: '.owwwwwo..owwwwwo.',
+    8: '.owwwooo..owwwooo.',
+    9: '.owwwooo..owwwooo.',
+    10: '..ooooo....ooooo..',
+    11: '.rrr..........rrr.',
+    12: '.rrr...o..o...rrr.',
+    13: '........oo........',
   }),
   /** Отвага: брови вниз, боевой клич. */
   brave: face({
-    4: '..oo..........oo..',
-    5: '....oo......oo....',
-    7: '...ooo......ooo...',
+    4: '.oo............oo.',
+    5: '...ooo......ooo...',
+    7: '..ooooo....ooooo..',
     8: '..owwoo....oowwo..',
-    9: '...ooo......ooo...',
-    11: '.....oooooooo.....',
-    12: '.....owwwwwwo.....',
-    13: '.....oRRRRRRo.....',
-    14: '......oRRRRo......',
-    15: '.......oooo.......',
+    9: '..owwwo....owwwo..',
+    10: '...ooo......ooo...',
+    12: '.....oooooooo.....',
+    13: '.....owwwwwwo.....',
+    14: '.....oRRRRRRo.....',
+    15: '......oRRRRo......',
+    16: '.......oooo.......',
   }),
   /** Невинность: большие блестящие глаза, рот «о», румянец. */
   innocent: face({
-    5: '...ooo......ooo...',
-    6: '..oowoo....oowoo..',
-    7: '..ooooo....ooooo..',
-    8: '..ooooo....ooooo..',
-    9: '...ooo......ooo...',
-    10: '.rr............rr.',
-    11: '.rr.....oo.....rr.',
-    12: '.......o..o......',
-    13: '........oo........',
+    5: '..ooooo....ooooo..',
+    6: '.ooowooo..ooowooo.',
+    7: '.oowwooo..oowwooo.',
+    8: '.ooooooo..ooooooo.',
+    9: '.ooooooo..ooooooo.',
+    10: '..ooooo....ooooo..',
+    11: '.rr............rr.',
+    12: '.rr.....oo.....rr.',
+    13: '.......o..o.......',
+    14: '........oo........',
   }),
   /** Раздумье: бровь вверх, взгляд в угол, рот набок. */
   think: face({
-    3: '............ooo...',
-    4: '..ooooo....o...o..',
-    6: '...ooo......ooo...',
-    7: '..owwoo....owwoo..',
-    8: '..owwwo....owwwo..',
-    9: '...ooo......ooo...',
-    12: '.......ooooo......',
-    13: '............o.....',
+    3: '.............ooo..',
+    4: '..ooooo.....o...o.',
+    6: '..ooooo....ooooo..',
+    7: '.owwwooo..owwwooo.',
+    8: '.owwwwwo..owwwwwo.',
+    9: '.owwwwwo..owwwwwo.',
+    10: '..ooooo....ooooo..',
+    13: '.......ooooo......',
+    14: '............o.....',
   }),
 };
