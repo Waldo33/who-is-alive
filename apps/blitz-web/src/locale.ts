@@ -72,7 +72,7 @@ const ru = {
     right: 'Premium 24.12 >',
     rightBefore: 'с 10.12 >',
     rightAfter: 'итоги 24.12 >',
-    prize: '6 Telegram Premium. Жеребьёвка 24 декабря, с 10 по 23 декабря копим билеты:',
+    prize: '3 Telegram Premium: на год и два на полгода. Жеребьёвка 24 декабря, с 10 по 23 декабря копим билеты:',
     rules: ['Задачник дня: +1', 'весь План на день: +2', 'с 17.12 — вдвое больше', '3 дня подряд: +3, 7 дней: +7', 'друг пришёл по твоему столу или вызову и сыграл 3 раза: +5'],
     entry: 'В розыгрыше — у кого 5+ билетов и подписка на канал. Шанс растёт с билетами. Билеты не продаются.',
     have: (n: number, need: number) =>
@@ -418,7 +418,7 @@ const en: Dict = {
     right: 'Premium Dec 24 >',
     rightBefore: 'from Dec 10 >',
     rightAfter: 'results Dec 24 >',
-    prize: '6 Telegram Premium. Draw on Dec 24; collect tickets Dec 10–23:',
+    prize: '3 Telegram Premium: one for a year, two for 6 months. Draw on Dec 24; collect tickets Dec 10–23:',
     rules: ['Daily puzzles: +1', 'whole Today’s plan: +2', 'from Dec 17 — double', '3 days in a row: +3, 7 days: +7', 'a friend joins via your table or challenge and plays 3 times: +5'],
     entry: 'In the draw: 5+ tickets and joined the channel. More tickets, better odds. Tickets can’t be bought.',
     have: (n, need) => (need > 0 ? `You have ${n} ticket${n === 1 ? '' : 's'}. ${need} more to enter` : `You have ${n} ticket${n === 1 ? '' : 's'}. You’re in the draw!`),

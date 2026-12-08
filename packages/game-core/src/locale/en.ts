@@ -918,7 +918,7 @@ export const en: Dict = {
     before: 'starts Dec 10',
     after: 'Ticket season is over',
     tickets: { one: 'ticket', other: 'tickets' },
-    blitz: '6 Telegram Premium: giveaway in Blitz Club ›',
+    blitz: 'Telegram Premium giveaway: in Blitz Club ›',
     tabs: { day: 'Today', week: 'Week', friends: 'Crew' },
     double: 'Week two: daily tasks ×2',
     tasks: {

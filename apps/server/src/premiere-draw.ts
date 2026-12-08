@@ -57,14 +57,11 @@ export async function blitzEntrants(
   throw new Error('blitz_unreachable');
 }
 
-/** Призы по порядку вытягивания: первый — 12 месяцев, затем пять по 3 месяца (7500 ⭐: 2500 + 5×1000). */
+/** Призы по порядку вытягивания (решение владельца 09.12.2026): первый — 12 месяцев, затем два по 6 (5500 ⭐: 2500 + 2×1500). */
 export const PRIZES: readonly { months: 3 | 6 | 12; stars: number }[] = [
   { months: 12, stars: 2500 },
-  { months: 3, stars: 1000 },
-  { months: 3, stars: 1000 },
-  { months: 3, stars: 1000 },
-  { months: 3, stars: 1000 },
-  { months: 3, stars: 1000 },
+  { months: 6, stars: 1500 },
+  { months: 6, stars: 1500 },
 ];
 
 /** Канонический текст списка: его хеш публикуется заранее. */

@@ -78,7 +78,7 @@ describe('жеребьёвка: шаги на сервере', () => {
     await shop.premiereAdmin({ action: 'gift' }, drandTime(round) + 3000);
     const gifts = calls.filter((c) => c.m === 'giftPremiumSubscription');
     expect(gifts).toHaveLength(2);
-    expect(gifts.map((g) => g.b.month_count)).toEqual([12, 3]);
+    expect(gifts.map((g) => g.b.month_count)).toEqual([12, 6]);
     expect(gifts.map((g) => g.b.user_id)).not.toContain(7);
     // после розыгрыша список не пересобрать
     expect((await shop.premiereAdmin({ action: 'freeze' }, drandTime(round) + 4000)).status).toBe(409);

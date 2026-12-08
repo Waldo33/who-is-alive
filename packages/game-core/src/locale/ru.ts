@@ -1033,7 +1033,7 @@ export const ru = {
     before: 'старт 10 декабря',
     after: 'Приём контрамарок закрыт',
     tickets: { one: 'контрамарка', few: 'контрамарки', many: 'контрамарок', other: 'контрамарки' } as string | Plural,
-    blitz: '6 Telegram Premium разыгрываем в Блиц-клубе ›',
+    blitz: 'Telegram Premium разыгрываем в Блиц-клубе ›',
     tabs: { day: 'Сегодня', week: 'Неделя', friends: 'Компания' },
     double: 'Вторая неделя: задания дня ×2',
     tasks: {
