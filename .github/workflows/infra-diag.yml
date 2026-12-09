@@ -1,5 +1,5 @@
 # Диагностика серверов (Европа и Нидерланды): службы, наблюдение, сторож и журналы (без секретов и личных данных:
-# лог публичный, весь вывод идёт через infra/redact.py; строки из базы о конкретных игроках сюда не печатать). Запуск — правкой этого файла (28.11 19:30).
+# лог публичный, весь вывод идёт через infra/redact.py; строки из базы о конкретных игроках сюда не печатать). Запуск — правкой этого файла (09.12 карточки Блиц-клуба).
 name: infra-diag
 
 on:
@@ -35,6 +35,23 @@ jobs:
       - id: infra
         env: { SERVER_NAME: massovka-infra }
         run: /tmp/py/bin/python infra/game/provision.py
+      - name: Карточки Блиц-клуба (09.12) — целы ли JPEG на диске и по ссылке
+        env:
+          GAME: ${{ steps.game.outputs.ip }}
+        run: |
+          ssh $SSH_OPTS root@$GAME 'bash -s' <<'SH'
+          cd /var/lib/blitz/cards 2>/dev/null || { echo "нет папки карточек"; exit 0; }
+          echo "карточек: $(ls | wc -l)"
+          i=0
+          for f in $(ls -t *.jpg | head -12); do
+            i=$((i+1))
+            size=$(stat -c %s "$f"); tail2=$(tail -c 2 "$f" | xxd -p)
+            dims=$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height,pix_fmt -of csv=p=0 "$f" 2>&1 | head -1)
+            dec=$(ffmpeg -v error -i "$f" -f null - 2>&1 | head -2 | tr '\n' ' ' | cut -c1-160)
+            got=$(curl -s -m20 --resolve blitz.benobody.app:443:127.0.0.1 -o /tmp/c.jpg -w '%{http_code} %{size_download} %{content_type}' "https://blitz.benobody.app/card/$f"; cmp -s /tmp/c.jpg "$f" && echo ' same' || echo ' DIFF')
+            echo "#$i $(date -r "$f" +%d.%m_%H:%M) size=$size end=$tail2 $dims dec=[${dec:-ok}] url=[$got]"
+          done
+          SH
       - name: Игроки Telegram (28.11) — только чтение
         env:
           GAME: ${{ steps.game.outputs.ip }}
