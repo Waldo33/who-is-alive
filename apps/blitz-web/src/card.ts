@@ -7,12 +7,12 @@ import type { Dict } from './locale';
 
 /**
  * Картинка результата для Telegram (Вызов, Задачник дня): 360×450 тем же пиксельным шрифтом и фигурами, что
- * экран, целым увеличением ×3 без сглаживания → JPEG 1080×1350 (4:5 — крупно в ленте чата). Цифры на картинке —
+ * экран, целым увеличением ×2 без сглаживания → JPEG 720×900 (4:5 — крупно в ленте чата). Цифры на картинке —
  * для красоты: подпись к фото с настоящими цифрами считает сервер.
  */
 export const CARD_W = 360;
 export const CARD_H = 450;
-const SCALE = 3;
+const SCALE = 2;
 
 type RunDone = Extract<ServerMsg, { t: 'runDone' }>;
 
@@ -80,7 +80,7 @@ export function drawResultCard(r: RunDone, nick: string, t: Dict, bot: string | 
   fit(g, t.big.beatIt, 338, PAL.yellow, 3);
   text(g, t.cardTagline, CARD_W / 2, 380, { color: PAL.mist, align: 'center' });
   if (bot) text(g, `@${bot}`, CARD_W / 2, 410, { scale: 2, color: PAL.slate, align: 'center' });
-  // ×3 целым масштабом
+  // ×2 целым масштабом (720×900): лёгкий файл Telegram догружает целиком — с ×3 на iPhone низ оставался серым
   const big = canvas(CARD_W * SCALE, CARD_H * SCALE);
   big.g.imageSmoothingEnabled = false;
   big.g.drawImage(c, 0, 0, CARD_W * SCALE, CARD_H * SCALE);
