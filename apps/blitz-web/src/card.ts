@@ -1,7 +1,7 @@
 import { PAL } from '@kto/assets';
 import type { ServerMsg } from '@kto/blitz-core';
 import { BOLT, BOLT_PAL, drawMask, pieceSprite } from './art';
-import { measure, para, text } from './font';
+import { measure, text, wrap } from './font';
 import { canvas } from './gfx';
 import type { Dict } from './locale';
 
@@ -25,6 +25,12 @@ function fit(g: CanvasRenderingContext2D, s: string, y: number, color: string, m
   text(g, s, CARD_W / 2, y, { color, scale: k, align: 'center' });
 }
 
+/** Тонкая разделительная линия пунктиром по центру. */
+function gx(g: CanvasRenderingContext2D, y: number): void {
+  g.fillStyle = PAL.dusk;
+  for (let x = 40; x < CARD_W - 40; x += 6) g.fillRect(x, y, 3, 2);
+}
+
 export function drawResultCard(r: RunDone, nick: string, t: Dict, bot: string | undefined): HTMLCanvasElement {
   const { c, g } = canvas(CARD_W, CARD_H);
   // сукно клубного стола, как фон игры
@@ -38,16 +44,23 @@ export function drawResultCard(r: RunDone, nick: string, t: Dict, bot: string | 
   g.fillRect(6, CARD_H - 9, CARD_W - 12, 3);
   g.fillRect(6, 6, 3, CARD_H - 12);
   g.fillRect(CARD_W - 9, 6, 3, CARD_H - 12);
-  text(g, t.big.title, CARD_W / 2, 24, { scale: 3, color: PAL.amber, align: 'center' });
-  text(g, (r.kind === 'daily' ? t.dailyTitle : t.challengeTitle).toUpperCase(), CARD_W / 2, 58, { scale: 2, color: PAL.mist, align: 'center' });
-  // король и ферзь по бокам времени
-  g.drawImage(pieceSprite('k', 'w', 2), 18, 112);
-  g.drawImage(pieceSprite('q', 'b', 2), CARD_W - 18 - 48, 112);
-  fit(g, nick, 98, PAL.white, 2);
-  text(g, fmtS(r.ms), CARD_W / 2, 124, { scale: 5, color: PAL.white, align: 'center' });
-  text(g, t.s, CARD_W / 2 + measure(fmtS(r.ms), 5) / 2 + 4, 148, { scale: 2, color: PAL.mist });
-  text(g, t.wrongs(r.wrongs), CARD_W / 2, 176, { scale: 1, color: r.wrongs ? PAL.coral : PAL.green, align: 'center' });
-  const y = 222;
+  // шапка
+  text(g, t.big.title, CARD_W / 2, 26, { scale: 3, color: PAL.amber, align: 'center' });
+  text(g, (r.kind === 'daily' ? t.dailyTitle : t.challengeTitle).toUpperCase(), CARD_W / 2, 60, { scale: 2, color: PAL.mist, align: 'center' });
+  gx(g, 96);
+  // имя, время крупно (секунды — у нижнего края цифр), ошибки; король и ферзь — по центру строки времени
+  fit(g, nick, 110, PAL.white, 2);
+  const tm = fmtS(r.ms);
+  const tw = measure(tm, 5) + 4 + measure(t.s, 2);
+  const tx = Math.round(CARD_W / 2 - tw / 2);
+  text(g, tm, tx, 136, { scale: 5, color: PAL.white });
+  text(g, t.s, tx + measure(tm, 5) + 4, 136 + 5 * 7 - 2 * 7, { scale: 2, color: PAL.mist });
+  g.drawImage(pieceSprite('k', 'w', 2), 20, 136 + 18 - 24);
+  g.drawImage(pieceSprite('q', 'b', 2), CARD_W - 20 - 48, 136 + 18 - 24);
+  text(g, t.wrongs(r.wrongs), CARD_W / 2, 186, { scale: 2, color: r.wrongs ? PAL.coral : PAL.green, align: 'center' });
+  gx(g, 216);
+  // середина: итог вызова, место в задачнике или правило вызова — всё по центру
+  const y = 238;
   if (r.vs) {
     const beat = r.ms < r.vs.ms;
     // картинку видит весь чат: не «ты быстрее», а чем кончился вызов
@@ -57,12 +70,16 @@ export function drawResultCard(r: RunDone, nick: string, t: Dict, bot: string | 
     drawMask(g, BOLT, CARD_W / 2 - 8, y - 6, BOLT_PAL, 2);
     fit(g, t.dailyDone(r.place, r.of), y + 30, PAL.amber, 2);
   } else {
-    para(g, t.challengeHint, 30, y, CARD_W - 60, { color: PAL.white, scale: 2, lh: 20, align: 'left' });
+    const lines = wrap(t.challengeHint, CARD_W - 48, 2);
+    // по центру полосы между пунктирами (длинный английский текст — 4 строки)
+    const top = 216 + Math.round((102 - lines.length * 20) / 2) + 3;
+    lines.forEach((l, i) => text(g, l, CARD_W / 2, top + i * 20, { color: PAL.white, scale: 2, align: 'center' }));
   }
+  gx(g, 318);
   // призыв и адрес бота
-  fit(g, t.big.beatIt, 330, PAL.yellow, 3);
-  text(g, t.cardTagline, CARD_W / 2, 372, { color: PAL.mist, align: 'center' });
-  if (bot) text(g, `@${bot}`, CARD_W / 2, 412, { color: PAL.slate, align: 'center' });
+  fit(g, t.big.beatIt, 338, PAL.yellow, 3);
+  text(g, t.cardTagline, CARD_W / 2, 380, { color: PAL.mist, align: 'center' });
+  if (bot) text(g, `@${bot}`, CARD_W / 2, 410, { scale: 2, color: PAL.slate, align: 'center' });
   // ×3 целым масштабом
   const big = canvas(CARD_W * SCALE, CARD_H * SCALE);
   big.g.imageSmoothingEnabled = false;
