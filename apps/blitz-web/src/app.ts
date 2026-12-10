@@ -22,7 +22,7 @@ import { STICKER, drawBadge, drawSticker, drawStickerTile } from './stickers';
 import { backButton, canShareCard, inTelegram, guardClose, haptic, openLink, setStatus, share, shareCard, sourceTag, startParam } from './tg';
 import { UI } from './ui';
 import { closeReplay, openReplay } from './replay-view';
-import { openGiveaway } from './giveaway-view';
+import { drawGiveaway } from './giveaway-view';
 
 /** Галочка и прочерк заданий 6×5. */
 const CHECK_MARK = ['.....o', '....o#', 'o..o#o', '#oo#o.', '.##o..'];
@@ -31,6 +31,7 @@ const DASH_MARK = ['......', '......', 'oooooo', '######', 'oooooo'];
 /** Доска — почти во всю ширину экрана (рамка 6 пикселей по краям). */
 /** Бот на проде — для ссылки «Открыть в Telegram», когда игра открыта вне Telegram и профиля ещё нет. */
 const BOT_FALLBACK = 'blitzclubchess_bot';
+const PM_CHANNEL = 'https://t.me/benobody_app';
 /** После розыгрыша строку в меню прячем (26.12 по Москве). */
 const PM_HIDE = Date.parse('2026-12-26T00:00:00+03:00');
 /** Задания дня про тему задач: кнопка в карточке сразу садит за стол с этой темой. */
@@ -129,7 +130,7 @@ export class App {
   /** Открытая карточка «как выполнить» задания дня (id задания). */
   taskCard: string | null = null;
   /** Открыта карточка «Новогоднего розыгрыша». */
-  private closeGiveaway: (() => void) | null = null;
+  private giveaway: 'main' | 'bonuses' | null = null;
   online = false;
   board = new BoardView();
   ui = new UI();
@@ -184,18 +185,23 @@ export class App {
   }
 
   go(s: Screen): void {
-    if (s !== 'menu') this.closeGiveaway?.();
+    if (s !== 'menu') this.giveaway = null;
     if (s !== this.screen && this.screen !== 'boot') {
       this.wipeAt = performance.now();
       audio().play('whoosh');
     }
     this.screen = s;
     guardClose(s === 'match' || s === 'run');
-    backButton(s === 'menu' || s === 'boot' || s === 'outside' ? null : () => this.back());
+    if (s === 'menu') this.setGiveaway(this.giveaway);
+    else backButton(s === 'boot' || s === 'outside' ? null : () => this.back());
     audio().music(s === 'match' || s === 'run' ? 'match' : s === 'boot' || s === 'outside' ? null : 'menu');
   }
 
   back(): void {
+    if (this.giveaway) {
+      this.setGiveaway(this.giveaway === 'bonuses' ? 'main' : null);
+      return;
+    }
     closeReplay();
     this.replay = null;
     // уйти со стола; сервер в ответ пришлёт свежий профиль (рейтинг, стикеры, план)
@@ -1036,7 +1042,7 @@ export class App {
       drawMask(g, TICKET, 20, y + 3, TICKET_PAL, 1);
       text(g, pm.phase === 'before' ? this.t.pm.soon : this.t.pm.tickets(pm.tickets), 36, y + 3, { color: PAL.amber });
       text(g, pm.phase === 'before' ? this.t.pm.rightBefore : pm.phase === 'after' ? this.t.pm.rightAfter : this.t.pm.right, W - 22, y + 3, { color: PAL.yellow, align: 'right' });
-      this.ui.add({ id: 'pm', x: 12, y: y - 4, w: W - 24, h: 22, on: () => this.showGiveaway(pm) });
+      this.ui.add({ id: 'pm', x: 12, y: y - 4, w: W - 24, h: 22, on: () => this.setGiveaway('main') });
       y += 26;
     }
     // нижний ряд
@@ -1046,6 +1052,8 @@ export class App {
     this.ui.button(gx, 'badges', 20 + third, by, third - 4, 30, this.t.badges, () => this.go('badges'), 'ghost', 1);
     this.ui.button(gx, 'settings', 20 + third * 2, by, third - 4, 30, this.t.settings, () => this.go('settings'), 'ghost', 1);
     if (this.taskCard) this.drawTaskCard(this.taskCard);
+    else if (this.giveaway && pm) this.drawGiveawayCard(pm);
+    else if (this.giveaway) this.setGiveaway(null);
     void now;
   }
 
@@ -1065,12 +1073,25 @@ export class App {
       }
   }
 
-  private showGiveaway(pm: PmView): void {
+  private setGiveaway(page: 'main' | 'bonuses' | null): void {
+    this.giveaway = page;
+    backButton(page ? () => this.back() : null);
+  }
+
+  private drawGiveawayCard(pm: PmView): void {
     const nextTask = this.me?.plan.find((task) => task.n < task.goal);
-    this.closeGiveaway = openGiveaway(pm, this.t.pm, {
-      daily: this.me?.daily ? undefined : () => this.send({ t: 'daily' }),
-      plan: nextTask ? () => (this.taskCard = nextTask.id) : undefined,
-      close: () => (this.closeGiveaway = null),
+    drawGiveaway(this.gx, this.ui, pm, this.t.pm, this.t.taskOk, this.giveaway === 'bonuses', {
+      channel: () => openLink(PM_CHANNEL),
+      daily: this.me?.daily ? undefined : () => {
+        this.setGiveaway(null);
+        this.send({ t: 'daily' });
+      },
+      plan: nextTask ? () => {
+        this.setGiveaway(null);
+        this.taskCard = nextTask.id;
+      } : undefined,
+      close: () => this.setGiveaway(null),
+      bonuses: () => this.setGiveaway(this.giveaway === 'bonuses' ? 'main' : 'bonuses'),
     });
   }
 
