@@ -22,6 +22,7 @@ import { STICKER, drawBadge, drawSticker, drawStickerTile } from './stickers';
 import { backButton, canShareCard, inTelegram, guardClose, haptic, openLink, setStatus, share, shareCard, sourceTag, startParam } from './tg';
 import { UI } from './ui';
 import { closeReplay, openReplay } from './replay-view';
+import { openGiveaway } from './giveaway-view';
 
 /** Галочка и прочерк заданий 6×5. */
 const CHECK_MARK = ['.....o', '....o#', 'o..o#o', '#oo#o.', '.##o..'];
@@ -30,8 +31,6 @@ const DASH_MARK = ['......', '......', 'oooooo', '######', 'oooooo'];
 /** Доска — почти во всю ширину экрана (рамка 6 пикселей по краям). */
 /** Бот на проде — для ссылки «Открыть в Telegram», когда игра открыта вне Telegram и профиля ещё нет. */
 const BOT_FALLBACK = 'blitzclubchess_bot';
-/** Канал, подписка на который — условие розыгрыша (его проверяет бот Массовки при заморозке списка). */
-const PM_CHANNEL = 'https://t.me/benobody_app';
 /** После розыгрыша строку в меню прячем (26.12 по Москве). */
 const PM_HIDE = Date.parse('2026-12-26T00:00:00+03:00');
 /** Задания дня про тему задач: кнопка в карточке сразу садит за стол с этой темой. */
@@ -130,7 +129,7 @@ export class App {
   /** Открытая карточка «как выполнить» задания дня (id задания). */
   taskCard: string | null = null;
   /** Открыта карточка «Новогоднего розыгрыша». */
-  pmCard = false;
+  private closeGiveaway: (() => void) | null = null;
   online = false;
   board = new BoardView();
   ui = new UI();
@@ -185,6 +184,7 @@ export class App {
   }
 
   go(s: Screen): void {
+    if (s !== 'menu') this.closeGiveaway?.();
     if (s !== this.screen && this.screen !== 'boot') {
       this.wipeAt = performance.now();
       audio().play('whoosh');
@@ -1036,7 +1036,7 @@ export class App {
       drawMask(g, TICKET, 20, y + 3, TICKET_PAL, 1);
       text(g, pm.phase === 'before' ? this.t.pm.soon : this.t.pm.tickets(pm.tickets), 36, y + 3, { color: PAL.amber });
       text(g, pm.phase === 'before' ? this.t.pm.rightBefore : pm.phase === 'after' ? this.t.pm.rightAfter : this.t.pm.right, W - 22, y + 3, { color: PAL.yellow, align: 'right' });
-      this.ui.add({ id: 'pm', x: 12, y: y - 4, w: W - 24, h: 22, on: () => (this.pmCard = true) });
+      this.ui.add({ id: 'pm', x: 12, y: y - 4, w: W - 24, h: 22, on: () => this.showGiveaway(pm) });
       y += 26;
     }
     // нижний ряд
@@ -1046,7 +1046,6 @@ export class App {
     this.ui.button(gx, 'badges', 20 + third, by, third - 4, 30, this.t.badges, () => this.go('badges'), 'ghost', 1);
     this.ui.button(gx, 'settings', 20 + third * 2, by, third - 4, 30, this.t.settings, () => this.go('settings'), 'ghost', 1);
     if (this.taskCard) this.drawTaskCard(this.taskCard);
-    else if (this.pmCard && pm) this.drawPmCard(pm);
     void now;
   }
 
@@ -1066,42 +1065,13 @@ export class App {
       }
   }
 
-  /** Карточка «Новогоднего розыгрыша»: приз, за что билеты, сколько у тебя; кнопка — канал (условие участия). */
-  private drawPmCard(pm: PmView): void {
-    const gx = this.gx;
-    const g = gx.g;
-    const t = this.t.pm;
-    const close = () => (this.pmCard = false);
-    g.save();
-    g.globalAlpha = 0.75;
-    gx.box(0, 0, W, gx.h, PAL.night);
-    g.restore();
-    this.ui.add({ id: 'pmBg', x: 0, y: 0, w: W, h: gx.h, on: close });
-    const tw = W - 56;
-    const status = pm.phase === 'before' ? t.before : pm.phase === 'after' ? t.after : t.have(pm.tickets, Math.max(0, pm.entry - pm.tickets));
-    const hTitle = wrap(t.title, tw, 2).length * 22;
-    const hPrize = wrap(t.prize, tw, 1).length * 12;
-    const hRules = t.rules.reduce((a, r) => a + wrap(r, tw - 14, 1).length * 12, 0);
-    const hEntry = wrap(t.entry, tw, 1).length * 12;
-    const hStatus = wrap(status, tw, 2).length * 18;
-    const ph = 12 + hTitle + 6 + hPrize + 6 + hRules + 6 + hEntry + 10 + hStatus + 12 + 44 + 12;
-    let y = Math.max(8, Math.round(gx.h / 2 - ph / 2));
-    gx.panel(16, y, W - 32, ph, PAL.navy, PAL.amber);
-    this.ui.add({ id: 'pmBox', x: 16, y, w: W - 32, h: ph, on: () => undefined });
-    const x = 28;
-    y += 12;
-    y += para(g, t.title, x, y, tw, { color: PAL.amber, scale: 2, lh: 22 }) + 6;
-    y += para(g, t.prize, x, y, tw, { color: PAL.white, lh: 12 }) + 6;
-    for (const r of t.rules) {
-      drawMask(g, TICKET, x, y + 1, TICKET_PAL, 1);
-      y += para(g, r, x + 14, y, tw - 14, { color: PAL.mist, lh: 12 });
-    }
-    y += 6;
-    y += para(g, t.entry, x, y, tw, { color: PAL.slate, lh: 12 }) + 10;
-    y += para(g, status, x, y, tw, { color: pm.tickets >= pm.entry ? PAL.green : PAL.yellow, scale: 2, lh: 18 }) + 12;
-    const half = Math.floor((W - 56 - 8) / 2);
-    this.ui.button(gx, 'pmChannel', x, y, half, 40, t.channel, () => openLink(PM_CHANNEL), 'second');
-    this.ui.button(gx, 'pmOk', x + half + 8, y, half, 40, this.t.taskOk, close, 'main');
+  private showGiveaway(pm: PmView): void {
+    const nextTask = this.me?.plan.find((task) => task.n < task.goal);
+    this.closeGiveaway = openGiveaway(pm, this.t.pm, {
+      daily: this.me?.daily ? undefined : () => this.send({ t: 'daily' }),
+      plan: nextTask ? () => (this.taskCard = nextTask.id) : undefined,
+      close: () => (this.closeGiveaway = null),
+    });
   }
 
   /** Карточка задания дня: что сделать, простыми словами, и кнопка прямо к делу. */
