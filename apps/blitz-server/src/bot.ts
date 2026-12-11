@@ -6,7 +6,7 @@ import { BOT_TEXT, fmtMs } from './bot-text';
 import type { BotLang } from './bot-text';
 import type { ReplayMeta } from './replays';
 import type { BotLike } from './server';
-import type { Store } from './store';
+import type { PlayerRec, Store } from './store';
 
 /**
  * Telegram-бот «Блиц-клуба» — свой (не бот Массовки), живёт в процессе сервера Блиц-клуба.
@@ -50,6 +50,9 @@ export const REMIND_FROM_UTC = 16;
 const REMIND_TO_UTC = 19;
 const PER_CHAT = 5;
 const WINDOW_MS = 10_000;
+const PACK_CHECK_MS = 60_000;
+const PACK_RETRIES = 2;
+const packGone = (e: unknown) => /STICKERSET_INVALID/i.test(String(e));
 
 export function botLang(code: string | undefined): BotLang {
   const c = code?.toLowerCase() ?? '';
@@ -68,8 +71,9 @@ export class BlitzBot implements BotLike {
   private readonly now: () => number;
   private readonly sent = new Map<number, number[]>();
   /** Очередь выдачи стикеров (по одному игроку за раз — у Telegram жёсткие лимиты). */
-  private queue = new Set<string>();
-  private busy = false;
+  private readonly queue = new Map<string, Promise<void>>();
+  private packTail = Promise.resolve();
+  private readonly packChecked = new Map<string, number>();
   /** Счётчики для /metrics (blitz_bot_<имя>_total). */
   readonly stats = { updates: 0, api_calls: 0, api_errors: 0, reminders: 0, packs: 0 };
 
@@ -140,7 +144,8 @@ export class BlitzBot implements BotLike {
   }
 
   packName(uid: string): string {
-    return `bc${uid.replace(/\D/g, '')}_by_${this.username}`;
+    const version = this.o.store.player(uid)?.packVersion ?? 1;
+    return `bc${uid.replace(/\D/g, '')}${version > 1 ? `_${version}` : ''}_by_${this.username}`;
   }
 
   async setup(): Promise<void> {
@@ -255,6 +260,7 @@ export class BlitzBot implements BotLike {
         case 'daily':
           return await this.say(msg.chat.id, t.inlineDesc, [[btn(t.play, 'daily')]]);
         case 'stickers': {
+          await this.stickers(uid, false);
           const rec = this.o.store.player(uid);
           if (!rec?.pack?.length) return await this.say(msg.chat.id, t.noPack, [[btn(t.play)]]);
           return await this.say(msg.chat.id, t.stickers(rec.pack.length - 1), [[{ text: t.addPack, url: `https://t.me/addstickers/${this.packName(uid)}` }]]);
@@ -439,26 +445,28 @@ export class BlitzBot implements BotLike {
     return n;
   }
 
-  /** Новые стикеры у игрока — поставить в очередь выдачи. */
-  stickers(uid: string): void {
-    if (!this.o.art || !this.username) return;
-    this.queue.add(uid);
-    if (!this.busy) void this.drainQueue();
-  }
-
-  private async drainQueue(): Promise<void> {
-    this.busy = true;
-    while (this.queue.size) {
-      const uid = this.queue.values().next().value as string;
-      this.queue.delete(uid);
+  /** Проверка и выдача идут через одну очередь, в том числе из игры и по /stickers. */
+  async stickers(uid: string, notify = true): Promise<void> {
+    if (!this.o.art || !this.username || !this.o.store.player(uid)?.stickers.length) return;
+    const pending = this.queue.get(uid);
+    if (pending) return pending;
+    const run = this.packTail.then(async () => {
       try {
-        await this.syncPack(uid);
-        this.stats.packs++;
+        let count: number | undefined;
+        do {
+          count = this.o.store.player(uid)?.stickers.length;
+          await this.syncPack(uid, notify);
+          this.stats.packs++;
+        } while (count !== this.o.store.player(uid)?.stickers.length);
       } catch (e) {
         this.fail('стикерпак не обновлён', e);
       }
-    }
-    this.busy = false;
+    }).finally(() => {
+      this.queue.delete(uid);
+    });
+    this.queue.set(uid, run);
+    this.packTail = run;
+    return run;
   }
 
   /** Картинка: сначала на языке игрока (art/<ru|en>/<id>.png), иначе общая (art/<sub>/<id>.png). */
@@ -468,61 +476,98 @@ export class BlitzBot implements BotLike {
     return null;
   }
 
-  /** Свести стикерпак с выданным: недостающие — добавить, приманку — в конец. */
-  async syncPack(uid: string): Promise<number> {
+  /** Восстановить удалённый пак из наград игрока, даже если Telegram ещё отдаёт его из кэша. */
+  async syncPack(uid: string, notify = true): Promise<number> {
     const rec = this.o.store.player(uid);
     if (!rec || !rec.stickers.length) return 0;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this.syncPackOnce(rec, notify);
+      } catch (e) {
+        if (!packGone(e)) throw e;
+        this.packChecked.delete(this.packName(uid));
+        rec.pack = undefined;
+        rec.packTitle = undefined;
+        rec.packArt = undefined;
+        rec.packVersion = (rec.packVersion ?? 1) + 1;
+        this.o.store.save();
+        if (attempt === PACK_RETRIES) throw e;
+      }
+    }
+  }
+
+  private async syncPackOnce(rec: PlayerRec, notify: boolean): Promise<number> {
+    const uid = rec.id;
     const want = packOrder(new Set(rec.stickers));
-    const have = rec.pack ?? [];
+    const have = new Set(rec.pack);
     const name = this.packName(uid);
-    const missing = want.filter((id) => !have.includes(id));
     const title = this.packTitle(rec);
-    if (have.length && rec.packTitle !== title) {
+    if (have.size && this.now() - (this.packChecked.get(name) ?? -Infinity) >= PACK_CHECK_MS) {
+      if (this.packChecked.size >= 10_000) this.packChecked.clear();
+      this.packChecked.set(name, this.now());
+      await this.api('getStickerSet', { name });
+    }
+    if (have.size && rec.packTitle !== title) {
       await this.api('setStickerSetTitle', { name, title });
       rec.packTitle = title;
       this.o.store.save();
     }
     const lang = botLang(rec.lang);
     const input = (id: string, k: string) => ({ sticker: `attach://${k}`, format: 'static', emoji_list: [stickerDef(id)?.emoji ?? '♟'] });
-    if (have.length && (rec.packArt ?? 1) < STICKER_ART) await this.redrawPack(uid, name, have, lang, input);
-    if (!missing.length) return 0;
+    if (have.size && (rec.packArt ?? 1) < STICKER_ART) await this.redrawPack(uid, name, [...have], lang, input);
+    const missing = new Map<string, Blob>();
+    for (const id of want) {
+      if (have.has(id)) continue;
+      const file = this.file(id, '', lang);
+      if (file) missing.set(id, file);
+    }
+    if (!missing.size) return 0;
     let added = 0;
-    if (!have.length) {
+    if (!have.size) {
       const form = new FormData();
-      const list = want.slice(0, 50);
-      list.forEach((id, i) => {
-        const b = this.file(id, '', lang);
-        if (b) form.append(`s${i}`, b, `${id}.png`);
-      });
+      const list = [...missing.keys()].slice(0, 50);
+      list.forEach((id, i) => form.append(`s${i}`, missing.get(id)!, `${id}.png`));
       form.append('user_id', uid);
       form.append('name', name);
       form.append('title', title);
-      form.append('stickers', JSON.stringify(list.filter((id) => this.file(id, '', lang)).map((id) => input(id, `s${list.indexOf(id)}`))));
-      await this.api('createNewStickerSet', form);
-      rec.pack = list;
-      rec.packTitle = title;
-      rec.packArt = STICKER_ART;
-      added = list.length - 1;
-    } else {
-      for (const id of missing) {
-        const b = this.file(id, '', lang);
-        if (!b) continue;
-        const form = new FormData();
-        form.append('s', b, `${id}.png`);
-        form.append('user_id', uid);
-        form.append('name', name);
-        form.append('sticker', JSON.stringify(input(id, 's')));
-        await this.api('addStickerToSet', form);
-        added++;
+      form.append('stickers', JSON.stringify(list.map((id, i) => input(id, `s${i}`))));
+      try {
+        await this.api('createNewStickerSet', form);
+        for (const id of list) have.add(id);
+        rec.pack = list;
+        rec.packTitle = title;
+        rec.packArt = STICKER_ART;
+        this.o.store.save();
+        added = list.filter((id) => id !== 'lure').length;
+      } catch (e) {
+        if (!/already occupied|SHORT_NAME_OCCUPIED/i.test(String(e))) throw e;
+        // Процесс мог успеть создать пак перед остановкой. Telegram пропускает дубликаты при докладке.
+        await this.api('getStickerSet', { name });
       }
+    }
+    const pending = [...missing].filter(([id]) => !have.has(id));
+    for (const [id, file] of pending) {
+      const form = new FormData();
+      form.append('s', file, `${id}.png`);
+      form.append('user_id', uid);
+      form.append('name', name);
+      form.append('sticker', JSON.stringify(input(id, 's')));
+      await this.api('addStickerToSet', form);
+      have.add(id);
+      if (id !== 'lure') added++;
+    }
+    if (pending.length) {
       // приманка «Собери свой пак!» — всегда последняя
       const set = await this.api<{ stickers: { file_id: string; emoji?: string }[] }>('getStickerSet', { name });
       const lure = set.stickers.find((s) => s.emoji === stickerDef('lure')!.emoji);
       if (lure) await this.api('setStickerPositionInSet', { sticker: lure.file_id, position: set.stickers.length - 1 });
-      rec.pack = want;
+      rec.packTitle ??= title;
+      rec.packArt ??= STICKER_ART;
     }
+    rec.pack = want.filter((id) => have.has(id));
+    this.packChecked.set(name, this.now());
     this.o.store.save();
-    if (rec.chat && added > 0) {
+    if (notify && rec.chat && added > 0) {
       const t = BOT_TEXT[lang];
       await this.say(uid, t.stickers(added), [[{ text: t.addPack, url: `https://t.me/addstickers/${name}` }]]).catch(() => undefined);
     }

@@ -41,6 +41,8 @@ export interface PlayerRec {
   reminded: number;
   /** Стикерпак у Telegram в порядке packOrder (для синхронизации). */
   pack?: string[];
+  /** Номер имени личного пака. У старых паков без номера это 1. */
+  packVersion?: number;
   /** Название пака в Telegram, с которым он сейчас (сменился формат или ник — переименовать). */
   packTitle?: string;
   /** Версия рисунков в паке (blitz-core › STICKER_ART); нет — первая. Отстала — бот перерисует пак. */

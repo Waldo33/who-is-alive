@@ -96,7 +96,7 @@ export interface BoardRow {
 /** Сервер → телефон. */
 export type ServerMsg =
   /** Профиль; bot — имя Telegram-бота (ссылки t.me/<бот>), emoji — статус → custom_emoji_id (setEmojiStatus), pack — имя стикерпака игрока. */
-  | { t: 'me'; p: Profile; bot?: string; emoji?: Record<string, string>; pack?: string }
+  | { t: 'me'; p: Profile; bot?: string; emoji?: Record<string, string>; pack?: string; packRefresh?: boolean }
   | { t: 'lobby'; code: string; you: number; host: number; seats: SeatView[]; settings: RoomSettings }
   /** in — мс до первого раунда, pauseMs — пауза между раундами (для отсчёта; у старого сервера нет). */
   | { t: 'start'; slot: number; players: MatchPlayerView[]; target: number; roundMs: number; newbie: boolean; in?: number; pauseMs?: number }
@@ -144,6 +144,7 @@ export type ClientMsgT =
   | { t: 'react'; r: number }
   | { t: 'again' }
   | { t: 'leave' }
+  | { t: 'stickers' }
   | { t: 'daily' }
   /** Таблица Задачника дня (после своего забега). */
   | { t: 'board' }

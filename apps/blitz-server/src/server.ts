@@ -75,8 +75,8 @@ export interface BotLike {
   packName(uid: string): string;
   verify(secret: unknown): boolean;
   onUpdate(u: unknown): Promise<void>;
-  /** Выдать новые стикеры в пак игрока. */
-  stickers(uid: string): void;
+  /** Проверить пак игрока и выдать новые стикеры. */
+  stickers(uid: string): Promise<void> | void;
   /** Владельцу вызова — результат друга. */
   challengeDone(owner: string, nick: string, ms: number, ownerMs: number): void;
   /** Готовая карточка «Позвать»/«Вызов» для WebApp.shareMessage. */
@@ -634,7 +634,16 @@ export function makeServer(o: ServerOpts): BlitzServer {
 
   const me = (c: Conn, uid: string) => {
     const rec = store.player(uid);
-    if (rec) c.send({ t: 'me', p: profileOf(rec, store, now()), bot: o.bot?.username || undefined, emoji: o.bot?.emoji, pack: rec.pack?.length && o.bot ? o.bot.packName(uid) : undefined });
+    if (!rec) return;
+    const bot = o.bot?.username || undefined;
+    c.send({
+      t: 'me',
+      p: profileOf(rec, store, now()),
+      bot,
+      emoji: o.bot?.emoji,
+      pack: rec.pack?.length && bot ? o.bot?.packName(uid) : undefined,
+      packRefresh: !!bot,
+    });
   };
 
   /** Задания дня по забегу: без ошибок (Задачник), быстрее 60 с (вызов), задача быстрее 5 с. true — выданы стикеры. */
@@ -931,6 +940,14 @@ export function makeServer(o: ServerOpts): BlitzServer {
           leaveRoom(true);
           runs.delete(uid);
           me(conn, uid);
+          return;
+        case 'stickers':
+          void Promise.resolve(o.bot?.stickers(uid)).then(
+            () => {
+              if (users.get(uid) === conn) me(conn, uid);
+            },
+            (e: unknown) => fail('не удалось проверить стикерпак', e),
+          );
           return;
         case 'daily': {
           leaveRoom(true);

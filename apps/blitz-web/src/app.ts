@@ -104,6 +104,7 @@ export class App {
   bot: string | undefined;
   /** Имя стикерпака в Telegram (есть после первой выдачи). */
   pack: string | undefined;
+  private packRefresh = false;
   emoji: Record<string, string> = {};
   lobby: { code: string; you: number; host: number; seats: SeatView[]; settings: RoomSettings } | null = null;
   match: MatchState | null = null;
@@ -191,6 +192,10 @@ export class App {
       audio().play('whoosh');
     }
     this.screen = s;
+    if (s === 'stickers' && this.packRefresh) {
+      this.pack = undefined;
+      this.send({ t: 'stickers' });
+    }
     guardClose(s === 'match' || s === 'run');
     if (s === 'menu') this.setGiveaway(this.giveaway);
     else backButton(s === 'boot' || s === 'outside' ? null : () => this.back());
@@ -228,6 +233,7 @@ export class App {
         this.me = m.p;
         this.bot = m.bot;
         this.pack = m.pack;
+        this.packRefresh = m.packRefresh ?? false;
         if (m.emoji) this.emoji = m.emoji;
         if (this.screen === 'boot') {
           this.go('menu');

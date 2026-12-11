@@ -20,6 +20,7 @@ export const ClientMsg = z.discriminatedUnion('t', [
   z.object({ t: z.literal('react'), r: z.number().int().min(0).max(REACTIONS - 1) }),
   z.object({ t: z.literal('again') }),
   z.object({ t: z.literal('leave') }),
+  z.object({ t: z.literal('stickers') }),
   z.object({ t: z.literal('daily') }),
   z.object({ t: z.literal('board') }),
   z.object({ t: z.literal('challenge'), code: z.string().regex(/^[A-Za-z0-9]{6}$/).optional() }),

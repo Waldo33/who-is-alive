@@ -10,13 +10,15 @@ import { Store } from '../src/store';
 const TOKEN = '123456:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
 
 /** Telegram понарошку: запоминает вызовы. */
-function fakeTg(opts: { noSet?: boolean; pack?: string[] } = {}) {
+function fakeTg(opts: { noSet?: boolean; pack?: string[]; error?: (method: string, name: string) => string | undefined } = {}) {
   const calls: { method: string; body: Record<string, unknown> | FormData }[] = [];
   const f = (async (url: string, init: { body: string | FormData }) => {
     const method = String(url).split('/').pop()!;
     const body = typeof init.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : init.body;
     calls.push({ method, body });
-    if (method === 'getStickerSet' && opts.noSet) return new Response(JSON.stringify({ ok: false, description: 'STICKERSET_INVALID' }));
+    const name = String(body instanceof FormData ? body.get('name') : body.name);
+    const error = opts.error?.(method, name) ?? (method === 'getStickerSet' && opts.noSet ? 'STICKERSET_INVALID' : undefined);
+    if (error) return new Response(JSON.stringify({ ok: false, description: error }));
     const result =
       method === 'getMe'
         ? { username: 'BlitzClubBot' }
@@ -268,6 +270,49 @@ describe('бот Блиц-клуба', () => {
     const n = tg.calls.length;
     expect(await bot.syncPack('42')).toBe(0);
     expect(tg.calls.slice(n).some((c) => c.method === 'replaceStickerInSet')).toBe(false);
+  });
+
+  it.each(['getStickerSet', 'addStickerToSet'])('пересобирает удалённый пак при %s и отдаёт новую ссылку по /stickers', async (method) => {
+    const old = 'bc42_by_BlitzClubBot';
+    const next = 'bc42_2_by_BlitzClubBot';
+    const tg = fakeTg({ error: (m, name) => (m === method && name === old ? 'STICKERSET_INVALID' : undefined) });
+    const art = mkdtempSync(join(tmpdir(), 'blitz-art-'));
+    for (const id of ['blunder', 'mate', 'lure']) writeFileSync(join(art, `${id}.png`), Buffer.from([137, 80, 78, 71]));
+    const store = new Store(null);
+    const p = store.touch('42', 'Аня', 'ru', 0);
+    p.stickers = ['blunder', 'mate'];
+    const bot = new BlitzBot({ token: TOKEN, site: 'https://blitz.example', store, fetch: tg.f, art });
+    await bot.setup();
+    p.pack = method === 'getStickerSet' ? ['blunder', 'mate', 'lure'] : ['blunder', 'lure'];
+    p.packTitle = bot.packTitle(p);
+    p.packArt = STICKER_ART;
+
+    await bot.onUpdate(msg('/stickers'));
+
+    expect(bot.packName('42')).toBe(next);
+    expect(p.pack).toEqual(['blunder', 'mate', 'lure']);
+    expect(p.stickers).toEqual(['blunder', 'mate']);
+    const creates = tg.calls.filter((c) => c.method === 'createNewStickerSet');
+    expect(creates.map((c) => (c.body as FormData).get('name'))).toEqual([next]);
+    const messages = tg.calls.filter((c) => c.method === 'sendMessage');
+    expect(messages).toHaveLength(1);
+    expect(JSON.stringify(messages[0].body)).toContain(`https://t.me/addstickers/${next}`);
+  });
+
+  it('при временной ошибке Telegram сохраняет существующий пак', async () => {
+    const tg = fakeTg({ error: (m, name) => (m === 'getStickerSet' && name.startsWith('bc') ? 'Too Many Requests' : undefined) });
+    const store = new Store(null);
+    const bot = new BlitzBot({ token: TOKEN, site: 'https://blitz.example', store, fetch: tg.f, art: tmpdir(), log: () => undefined });
+    await bot.setup();
+    const p = store.touch('42', 'Аня', 'ru', 0);
+    p.stickers = ['blunder'];
+    p.pack = ['blunder', 'lure'];
+
+    await bot.stickers('42');
+
+    expect(bot.packName('42')).toBe('bc42_by_BlitzClubBot');
+    expect(p.pack).toEqual(['blunder', 'lure']);
+    expect(tg.calls.some((c) => c.method === 'createNewStickerSet')).toBe(false);
   });
 
   it('старый пак без ссылки на бота переименовывается при запуске', async () => {
