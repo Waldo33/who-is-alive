@@ -23,9 +23,9 @@ ls -1dt "$BASE"/*/ 2>/dev/null | { grep -v -e "/$SHA/$" -e "/current" || true; }
 # сервер Блиц-клуба — синий/зелёный, как у Массовки (выкладка без обрыва матчей): blitz@blue :8291, blitz@green :8292.
 # Новая версия встаёт в свободном цвете, Caddy ведёт новые соединения к ней, старая по /internal/drain отдаёт
 # лобби соседу (телефоны переподключаются сами), доигрывает матчи и выходит (до 30 минут).
-# Лимиты: у экземпляра MemoryMax=512M, у обоих вместе (срез blitz.slice) — 768M и половина ядра: упадёт
-# или съест память — Массовку не заденет. 07.12.2026 подняты заранее, под взлёт (было 256M/384M и 200 игроков;
-# замер — docs/blitz.md › Взлёт): учёт игроков в памяти растёт с каждым новичком, 100 тыс. — ~465 МБ.
+# Блиц-клуб в приоритете на время розыгрыша: до 1,5 из 2 vCPU на оба цвета и больший вес при
+# конкуренции за CPU. Лимит не резервирует ядра: остальным достаётся и неиспользованное Блицем время.
+# Память оставляем 512 МБ на цвет и 768 МБ на оба: машина общая с Массовкой и Postgres.
 SRV=/opt/blitz/server
 port_of() { [ "$1" = green ] && echo 8292 || echo 8291; }
 if [ -s "$D/blitz-server.mjs" ]; then
@@ -48,7 +48,8 @@ Description=Блиц-клуб — общие лимиты обоих экзем�
 
 [Slice]
 MemoryMax=768M
-CPUQuota=50%
+CPUQuota=150%
+CPUWeight=400
 SLICE
   cat > /etc/systemd/system/blitz@.service.new <<'UNIT'
 [Unit]
@@ -154,6 +155,11 @@ UNIT
     sleep 1
   done
   [ -n "$ok" ] || { echo "::error::сервер Блиц-клуба ($new) не поднялся — Caddy ведёт к прежнему"; journalctl -u "blitz@$new" -n 30 --no-pager -o cat | cut -c1-200; exit 1; }
+  # Реальные параметры общего cgroup в логах: daemon-reload не требует перезапуска среза.
+  if [ -r /sys/fs/cgroup/blitz.slice/cpu.max ] && [ -r /sys/fs/cgroup/blitz.slice/cpu.weight ]; then
+    printf 'blitz.slice: cpu.max=%s; cpu.weight=%s\n' \
+      "$(cat /sys/fs/cgroup/blitz.slice/cpu.max)" "$(cat /sys/fs/cgroup/blitz.slice/cpu.weight)"
+  fi
   echo "$new" > /etc/blitz/active
   systemctl enable -q "blitz@$new"
   [ -n "$old" ] && systemctl disable -q "blitz@$old" 2>/dev/null || true
