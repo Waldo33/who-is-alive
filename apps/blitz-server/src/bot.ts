@@ -374,7 +374,7 @@ export class BlitzBot implements BotLike {
     } else return null;
     const r = await this.api<{ id: string }>('savePreparedInlineMessage', {
       user_id: Number(uid),
-      result: { type: 'photo', id: query, photo_url: photo, thumbnail_url: photo, caption, parse_mode: 'HTML', reply_markup: { inline_keyboard: [[button]] } },
+      result: { type: 'photo', id: query, photo_url: photo, thumbnail_url: photo, photo_width: 720, photo_height: 900, caption, parse_mode: 'HTML', reply_markup: { inline_keyboard: [[button]] } },
       allow_user_chats: true,
       allow_group_chats: true,
       allow_channel_chats: true,
