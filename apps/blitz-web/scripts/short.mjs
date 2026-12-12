@@ -15,6 +15,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 import { chromium } from 'playwright-core';
+import { readLoudnormMeasurements } from './loudnorm.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..');
@@ -108,7 +109,7 @@ const LN = 'I=-14:TP=-1.5:LRA=11';
 // синтез «пиковый» (щелчки, удары): сначала сжать пики, иначе линейная нормализация упирается в потолок
 execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-i', join(tmp, 'raw.wav'), '-af', 'acompressor=threshold=-24dB:ratio=4:attack=2:release=60:makeup=2,alimiter=limit=0.5:attack=1:release=30', join(tmp, 'pre.wav')]);
 const m = spawnSync('ffmpeg', ['-hide_banner', '-nostats', '-i', join(tmp, 'pre.wav'), '-af', `loudnorm=${LN}:print_format=json`, '-f', 'null', '-'], { encoding: 'utf8' });
-const ln = JSON.parse(m.stderr.slice(m.stderr.lastIndexOf('{')));
+const ln = readLoudnormMeasurements(m);
 execFileSync('ffmpeg', [
   '-y', '-loglevel', 'error', '-i', join(tmp, 'pre.wav'),
   '-af', `loudnorm=${LN}:measured_I=${ln.input_i}:measured_TP=${ln.input_tp}:measured_LRA=${ln.input_lra}:measured_thresh=${ln.input_thresh}:offset=${ln.target_offset}:linear=true,aresample=48000`,
