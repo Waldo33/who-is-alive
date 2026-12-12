@@ -1663,3 +1663,18 @@ describe('гардероб', () => {
   });
 });
 
+
+describe('подписка для карточки Блиц-клуба', () => {
+  it.each([
+    ['member', true], ['administrator', true], ['creator', true],
+    ['left', false], ['kicked', false], ['unknown', null],
+  ] as const)('%s', async (status, expected) => {
+    const { bot } = makeBot({ result: () => ({ status }) });
+    expect(await bot.shop.channelMembership(42)).toBe(expected);
+  });
+
+  it('ошибка Telegram не означает отписку', async () => {
+    const { bot } = makeBot({ fail: () => 'Bad Request: member list is inaccessible' });
+    expect(await bot.shop.channelMembership(42)).toBeNull();
+  });
+});

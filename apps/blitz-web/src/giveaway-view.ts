@@ -8,7 +8,17 @@ import type { Gfx } from './gfx';
 import type { Dict } from './locale';
 import type { UI } from './ui';
 
+export type Membership = boolean | null | 'checking';
+
+export function giveawayStatus(t: Dict['pm'], need: number, membership: Membership): string {
+  if (need) return t.remaining(need);
+  if (membership === true) return t.ready;
+  return membership === false ? t.enough : t.ticketsReady;
+}
+
 interface Actions {
+  membership: Membership;
+  check: () => void;
   close: () => void;
   bonuses: () => void;
   channel: () => void;
@@ -24,14 +34,17 @@ export function drawGiveaway(gx: Gfx, ui: UI, pm: PmView, t: Dict['pm'], ok: str
   const line = 13;
   const active = pm.phase === 'on';
   const need = Math.max(0, pm.entry - pm.tickets);
-  const status = need ? t.remaining(need) : t.enough;
+  const { membership } = actions;
+  const joined = membership === true;
+  const hint = joined ? t.stay : membership === false ? t.subscribeHint : membership === 'checking' ? t.checking : t.unavailable;
+  const status = giveawayStatus(t, need, membership);
   const rules = [t.double, t.streakBonus, t.friendBonus, t.odds];
   const phaseText = pm.phase === 'before' ? t.before : t.after;
   const lines = (s: string, width = w) => wrap(s, width).length * line;
   const bodyHeight = bonuses
     ? rules.reduce((height, rule) => height + lines(rule, w - 16) + 10, 0)
     : active
-      ? 232 + lines(t.subscribeHint) + lines(status)
+      ? 232 + lines(hint) + lines(status)
       : lines(phaseText) + (pm.phase === 'after' ? 22 : 0);
   const headerHeight = bonuses ? 42 : 52 + lines(t.prize) + lines(t.dates);
   const height = headerHeight + bodyHeight + 54;
@@ -66,9 +79,14 @@ export function drawGiveaway(gx: Gfx, ui: UI, pm: PmView, t: Dict['pm'], ok: str
       text(g, label, x + 24, y + 9);
       y += 24;
     };
-    step(1, t.subscribe);
-    y += para(g, t.subscribeHint, x, y, w, { lh: line, color: PAL.mist }) + 4;
-    ui.button(gx, 'pmChannel', x, y, w, 38, t.channel, actions.channel, 'main');
+    step(1, joined ? t.subscribed : membership === false ? t.subscribe : t.membership);
+    y += para(g, hint, x, y, w, { lh: line, color: joined ? PAL.green : PAL.mist }) + 4;
+    if (joined) {
+      ui.button(gx, 'pmChannel', x, y, w, 38, t.channel, actions.channel, 'second');
+    } else {
+      ui.button(gx, 'pmChannel', x, y, half, 38, t.channel, actions.channel, 'main', 1);
+      ui.button(gx, 'pmCheck', x + half + 8, y, half, 38, t.check, actions.check, 'second', 1, membership === 'checking');
+    }
     y += 49;
     step(2, t.earn);
     const reward = (id: string, label: string, points: number, earned: boolean, action?: () => void) => {
@@ -93,7 +111,7 @@ export function drawGiveaway(gx: Gfx, ui: UI, pm: PmView, t: Dict['pm'], ok: str
     y += 23;
     gx.box(x, y, w, 6, PAL.ink);
     gx.box(x + 1, y + 1, Math.round((w - 2) * Math.min(pm.tickets / pm.entry, 1)), 4, need ? PAL.amber : PAL.green);
-    para(g, status, x, y + 12, w, { lh: line, color: PAL.mist });
+    para(g, status, x, y + 12, w, { lh: line, color: joined && !need ? PAL.green : PAL.mist });
   } else {
     y += para(g, phaseText, x, y, w, { lh: line });
     if (pm.phase === 'after') text(g, t.tickets(pm.tickets), x, y + 4, { color: PAL.yellow, scale: 2 });

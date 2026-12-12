@@ -1740,14 +1740,21 @@ export class Shop {
   /** Подписка для жеребьёвки: не смогли проверить — не участник (в отличие от бесплатного пака). */
   private async subscribedStrict(id: number): Promise<boolean> {
     if (!this.d.channelId) return true;
+    return (await this.channelMembership(id)) === true;
+  }
+
+  /** Для карточки Блица отличаем отсутствие подписки от недоступности Telegram. */
+  async channelMembership(id: number): Promise<boolean | null> {
+    if (!this.d.channelId) return null;
     try {
       const m = await this.d.api<{ status?: string; is_member?: boolean }>('getChatMember', { chat_id: this.d.channelId, user_id: id });
       if (m?.status === 'left' || m?.status === 'kicked') return false;
       if (m?.status === 'restricted') return m.is_member === true;
-      return typeof m?.status === 'string';
+      if (m?.status === 'member' || m?.status === 'administrator' || m?.status === 'creator') return true;
+      return null;
     } catch (e) {
       this.d.log('warn', 'premiere_sub_check', { err: String(e).slice(0, 200) });
-      return false;
+      return null;
     }
   }
 

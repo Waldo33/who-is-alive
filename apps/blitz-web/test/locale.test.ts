@@ -1,3 +1,4 @@
+import { giveawayStatus } from '../src/giveaway-view';
 import { describe, expect, it } from 'vitest';
 import { BADGES, RANKS, STICKERS, TASKS } from '@kto/blitz-core';
 import { DICTS } from '../src/locale';
@@ -74,4 +75,16 @@ describe('тексты Блиц-клуба', () => {
     expect(d.streak(11)).toBe('11 дней подряд');
     expect(d.streak(21)).toBe('21 день подряд');
   });
+});
+
+describe('условия розыгрыша', () => {
+  for (const { pm } of Object.values(DICTS)) {
+    it(pm.title, () => {
+      expect(giveawayStatus(pm, 1, true)).toBe(pm.remaining(1));
+      expect(giveawayStatus(pm, 0, true)).toBe(pm.ready);
+      expect(giveawayStatus(pm, 0, false)).toBe(pm.enough);
+      expect(giveawayStatus(pm, 0, null)).toBe(pm.ticketsReady);
+      expect(giveawayStatus(pm, 0, 'checking')).toBe(pm.ticketsReady);
+    });
+  }
 });

@@ -4,7 +4,7 @@ import type { IncomingMessage, Server } from 'node:http';
 import { randomInt } from 'node:crypto';
 import { WebSocketServer } from 'ws';
 import type { RawData, WebSocket } from 'ws';
-import { PM_ENTRY, dailySet, dayOf, newPm, pmFriend, pmFriendReady } from '@kto/blitz-core';
+import { PM_ENTRY, dailySet, dayOf, newPm, pmFriend, pmFriendReady, pmPhase } from '@kto/blitz-core';
 import type { Bank, MatchSummary, MyResult, ServerMsg } from '@kto/blitz-core';
 import { CARD_ID, CARD_MAX_BYTES, Cards, isJpeg } from './cards';
 import { REPLAY_ID, Replays, metaOf, sendFile } from './replays';
@@ -117,7 +117,21 @@ export interface BlitzServer {
   close(): Promise<void>;
 }
 
+/** Подписку проверяет тот же бот Массовки, который проводит жеребьёвку. */
+async function channelMembership(id: number): Promise<boolean | null> {
+  const res = await fetch('http://127.0.0.1:8080/internal/tg/membership', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ id }),
+    signal: AbortSignal.timeout(5000),
+  });
+  if (!res.ok) return null;
+  const { subscribed } = await res.json() as { subscribed?: unknown };
+  return typeof subscribed === 'boolean' ? subscribed : null;
+}
+
 export interface ServerOpts {
+  membership?: (id: number) => Promise<boolean | null>;
   bank: Bank;
   store: Store;
   /** Ключ бота: им проверяем initData. */
@@ -416,6 +430,18 @@ export function makeServer(o: ServerOpts): BlitzServer {
       res.statusCode = 200;
       return res.end(buf);
     }
+    if (req.method === 'POST' && url.pathname === '/v1/membership') {
+      const t = now();
+      const init = req.headers['x-init'];
+      const user = typeof init === 'string' && verifyInitData(init, o.token, Math.floor(t / 1000));
+      if (!user) return send(401, { error: 'auth' });
+      if (pmPhase(t) !== 'on') return send(200, { subscribed: null });
+      if (!membershipRate.hit(user.id, t)) return send(429, { error: 'rate_limited' });
+      return void (o.membership ?? channelMembership)(Number(user.id)).then(
+        (subscribed) => send(200, { subscribed }),
+        () => send(200, { subscribed: null }),
+      );
+    }
     // картинка результата с телефона → готовое сообщение с фото для shareMessage. Вход — initData в заголовке;
     // делиться можно только своим (свой вызов, свой ответ на вызов, свой задачник), подпись считает бот из учёта
     if (req.method === 'POST' && url.pathname === '/v1/card') {
@@ -538,6 +564,7 @@ export function makeServer(o: ServerOpts): BlitzServer {
     };
   };
   const errRate = perMinute(ERRORS_PER_MIN);
+  const membershipRate = perMinute(12);
   const cardRate = perMinute(CARDS_PER_MIN);
   /** Роликов на игрока в час (монтаж — секунды процессора). */
   const replayHits = new Map<string, number[]>();

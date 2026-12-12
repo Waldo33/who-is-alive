@@ -16,9 +16,9 @@ import { bank } from './helpers';
 const TOKEN = '123456:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
 let srv: BlitzServer | null = null;
 
-async function up(o: { token?: string; devAuth?: boolean; now?: () => number } = {}) {
+async function up(o: { membership?: (id: number) => Promise<boolean | null>; token?: string; devAuth?: boolean; now?: () => number } = {}) {
   const store = new Store(null);
-  srv = makeServer({ bank: bank(), store, token: o.token ?? TOKEN, devAuth: o.devAuth, now: o.now });
+  srv = makeServer({ bank: bank(), store, membership: o.membership, token: o.token ?? TOKEN, devAuth: o.devAuth, now: o.now });
   await new Promise<void>((r) => srv!.http.listen(0, '127.0.0.1', r));
   const port = (srv.http.address() as AddressInfo).port;
   return { store, port };
@@ -652,4 +652,19 @@ describe('«Видео партии»', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+});
+
+it('подписка проверяется только для владельца подписанного initData', async () => {
+  const at = Date.parse('2026-12-12T12:00:00Z');
+  const ids: number[] = [];
+  const { port } = await up({ now: () => at, membership: async (id) => {
+    ids.push(id);
+    return true;
+  } });
+  const check = (data: string) => fetch(`http://127.0.0.1:${port}/v1/membership?id=999`, {
+    method: 'POST', headers: { 'x-init': data },
+  });
+  expect((await check('dev:999')).status).toBe(401);
+  expect(await (await check(init(12, 'Аня', undefined, at))).json()).toEqual({ subscribed: true });
+  expect(ids).toEqual([12]);
 });

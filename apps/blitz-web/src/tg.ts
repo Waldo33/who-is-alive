@@ -193,6 +193,19 @@ export function share(query: string, bot: string | undefined, text: string): boo
   }
 }
 
+export function onResume(cb: () => void): void {
+  // При возврате из канала Telegram и браузер могут сообщить об этом одновременно.
+  let timer: number | undefined;
+  const resume = () => {
+    window.clearTimeout(timer);
+    timer = window.setTimeout(cb, 100);
+  };
+  app?.onEvent('activated', resume);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) resume();
+  });
+}
+
 export function openLink(url: string): void {
   if (app && /^https:\/\/t\.me\//.test(url)) app.openTelegramLink(url);
   else window.open(url, '_blank', 'noopener');

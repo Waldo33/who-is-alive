@@ -19,9 +19,10 @@ import { cardJpeg, drawResultCard } from './card';
 import { BH, BW } from './pieces';
 import type { PieceType } from './pieces';
 import { STICKER, drawBadge, drawSticker, drawStickerTile } from './stickers';
-import { backButton, canShareCard, inTelegram, guardClose, haptic, openLink, setStatus, share, shareCard, sourceTag, startParam } from './tg';
+import { backButton, canShareCard, inTelegram, guardClose, haptic, onResume, openLink, setStatus, share, shareCard, sourceTag, startParam } from './tg';
 import { UI } from './ui';
 import { closeReplay, openReplay } from './replay-view';
+import type { Membership } from './giveaway-view';
 import { drawGiveaway } from './giveaway-view';
 
 /** Галочка и прочерк заданий 6×5. */
@@ -130,6 +131,8 @@ export class App {
   private shownRating: { from: number; to: number; at: number } | null = null;
   /** Открытая карточка «как выполнить» задания дня (id задания). */
   taskCard: string | null = null;
+  private membership: Membership = null;
+  private membershipRequest = 0;
   /** Открыта карточка «Новогоднего розыгрыша». */
   private giveaway: 'main' | 'bonuses' | null = null;
   online = false;
@@ -147,6 +150,9 @@ export class App {
     readonly net: Net,
     lang: Lang,
   ) {
+    onResume(() => {
+      if (this.giveaway === 'main') void this.checkMembership();
+    });
     this.lang = lang;
     this.t = DICTS[lang];
     this.board.onMove = (uci) => this.myMove(uci);
@@ -1081,12 +1087,32 @@ export class App {
 
   private setGiveaway(page: 'main' | 'bonuses' | null): void {
     this.giveaway = page;
+    if (page === 'main') void this.checkMembership();
     backButton(page ? () => this.back() : null);
+  }
+
+  private async checkMembership(): Promise<void> {
+    if (this.me?.pm?.phase !== 'on') return;
+    const request = ++this.membershipRequest;
+    this.membership = 'checking';
+    try {
+      const res = await fetch(apiUrl('/v1/membership'), {
+        method: 'POST',
+        headers: { 'x-init': this.net.init() },
+        signal: AbortSignal.timeout(7000),
+      });
+      const value: unknown = res.ok ? (await res.json()).subscribed : null;
+      if (request === this.membershipRequest) this.membership = typeof value === 'boolean' ? value : null;
+    } catch {
+      if (request === this.membershipRequest) this.membership = null;
+    }
   }
 
   private drawGiveawayCard(pm: PmView): void {
     const nextTask = this.me?.plan.find((task) => task.n < task.goal);
     drawGiveaway(this.gx, this.ui, pm, this.t.pm, this.t.taskOk, this.giveaway === 'bonuses', {
+      membership: this.membership,
+      check: () => void this.checkMembership(),
       channel: () => openLink(PM_CHANNEL),
       daily: this.me?.daily ? undefined : () => {
         this.setGiveaway(null);

@@ -61,6 +61,12 @@ $(proxy_opts)
 $(proxy_opts)
 		}
 	}
+	# Подписка на канал розыгрыша (вход по initData)
+	handle /v1/membership {
+		reverse_proxy $BLITZ_ACTIVE $BLITZ_OTHER {
+$(proxy_opts)
+		}
+	}
 	# картинка результата с телефона (вход — initData, делиться только своим; лимиты — на сервере)
 	handle /v1/card {
 		request_body {

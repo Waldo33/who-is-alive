@@ -568,6 +568,12 @@ export class GameServer {
       const r = await this.o.bot.shop.gift(await readJson(req, 4096));
       return this.reply(res, r.status, r.body);
     }
+    if (p === '/internal/tg/membership' && req.method === 'POST') {
+      const id = (await readJson(req, 256) as { id?: unknown } | null)?.id;
+      if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0) return this.reply(res, 400, { error: 'bad_user' });
+      const subscribed = this.o.bot ? await this.o.bot.shop.channelMembership(id) : null;
+      return this.reply(res, 200, { subscribed });
+    }
     // жеребьёвка «Новогодней премьеры» (руками, по SSH, кнопка premiere-draw): freeze → draw → gift
     if (p === '/internal/premiere' && req.method === 'POST') {
       if (!this.o.bot) return this.reply(res, 503, { error: 'no_bot' });
