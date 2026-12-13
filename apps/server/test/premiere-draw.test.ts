@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { newPremiere } from '@kto/game-core';
+import { describe, expect, it, vi } from 'vitest';
+import { newPremiere, PREMIERE } from '@kto/game-core';
 import { silentLogger } from '../src/log';
 import { Shop, localLedger } from '../src/shop';
 import { MemoryStore } from '../src/store';
@@ -82,6 +82,64 @@ describe('жеребьёвка: шаги на сервере', () => {
     expect(gifts.map((g) => g.b.user_id)).not.toContain(7);
     // после розыгрыша список не пересобрать
     expect((await shop.premiereAdmin({ action: 'freeze' }, drandTime(round) + 4000)).status).toBe(409);
+  });
+});
+
+describe('жеребьёвка: проверка подписки перед freeze', () => {
+  const after = Date.parse('2026-12-24T10:00:00+03:00');
+  const candidates = [
+    { tg: 1, tickets: 5 }, { tg: 2, tickets: 5 }, { tg: 3, tickets: 5 },
+  ];
+  function setup(result: (id: number) => { status: string; is_member?: boolean }, channelId?: string) {
+    const store = new MemoryStore();
+    const save = vi.spyOn(store, 'premiereDrawSave');
+    const entrants = vi.fn(async () => candidates);
+    const check = vi.fn(result);
+    const api = async <T>(method: string, body: Record<string, unknown> | FormData): Promise<T> => {
+      expect(method).toBe('getChatMember');
+      return check(Number((body as Record<string, unknown>).user_id)) as T;
+    };
+    const shop = new Shop({
+      api, username: async () => 'b', ledger: localLedger(store), log: silentLogger,
+      stickersDir: '', channel: 'https://t.me/x', channelId, entrants,
+    });
+    return { store, save, entrants, check, freeze: () => shop.premiereAdmin({ action: 'freeze' }, after) };
+  }
+
+  it.each([false, true])('два сбоя не записывают неполный список (прежний список: %s)', async (prior) => {
+    let unavailable = false;
+    const { store, save, check, freeze } = setup((id) => {
+      if (id === 3 && unavailable) throw new Error('Telegram недоступен');
+      return { status: id === 2 ? 'left' : 'member' };
+    }, '-100');
+    if (prior) expect((await freeze()).status).toBe(200);
+    const previous = await store.premiereDraw(PREMIERE.draw);
+    save.mockClear();
+    check.mockClear();
+    unavailable = true;
+    expect(await freeze()).toEqual({ status: 502, body: { error: 'subscription_unavailable' } });
+    expect(check.mock.calls.flat()).toEqual([1, 2, 3, 3]);
+    expect(save).not.toHaveBeenCalled();
+    expect(await store.premiereDraw(PREMIERE.draw)).toEqual(previous);
+  });
+
+  it('повтор включает подтверждённого подписчика; явная отписка не перепроверяется', async () => {
+    let attempts = 0;
+    const { check, freeze, save } = setup((id) => {
+      if (id === 3 && attempts++ === 0) return { status: 'restricted' }; // неполный ответ, не отписка
+      return { status: id === 2 ? 'left' : 'member' };
+    }, '-100');
+    expect(await freeze()).toMatchObject({ status: 200, body: { count: 2, tickets: 10, digest: sha256('1 5\n3 5') } });
+    expect(check.mock.calls.flat()).toEqual([1, 2, 3, 3]);
+    expect(save).toHaveBeenCalledOnce();
+  });
+
+  it('без настроенного канала freeze не начинается', async () => {
+    const { entrants, check, save, freeze } = setup(() => ({ status: 'member' }));
+    expect(await freeze()).toEqual({ status: 503, body: { error: 'no_channel' } });
+    expect(entrants).not.toHaveBeenCalled();
+    expect(check).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
   });
 });
 
