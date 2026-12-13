@@ -110,7 +110,7 @@ export function profileOf(rec: PlayerRec, store: Store, now: number): Profile {
     planDone: rec.plan?.day === day && rec.plan.done,
     daily: rec.daily?.day === day ? { ms: rec.daily.ms, wrongs: rec.daily.wrongs, place: place + 1, of: rows.length } : null,
     newbie: rec.matches === 0,
-    stickers: [...rec.stickers],
+    stickers: [...new Set(rec.stickers)].filter(id => id !== 'lure'),
     badges: badgesOf({ rating: rec.rating, bolts: rec.bolts, dayBest, bestStreak: rec.streak.best }),
     rivals: Object.values(rec.rivals)
       .sort((a, b) => b.at - a.at)

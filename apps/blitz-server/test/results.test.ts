@@ -108,3 +108,10 @@ it('у старого профиля сохраняется рейтинг, а �
   expect(result).not.toHaveProperty('puzzleRating');
   expect(profileOf(p, new Store(null), T0)).not.toHaveProperty('puzzleRating');
 });
+
+it('в профиле каждая награда одна, приманку добавляет сам клиент', () => {
+  const store = new Store(null);
+  const rec = store.touch('1', 'Аня', 'ru', T0);
+  rec.stickers = ['blunder', 'blunder', 'lure', 'streak3', 'streak7'];
+  expect(profileOf(rec, store, T0).stickers).toEqual(['blunder', 'streak3', 'streak7']);
+});

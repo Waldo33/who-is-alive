@@ -43,6 +43,30 @@ interface TgUpdate {
   inline_query?: { id: string; query: string; from: TgFrom };
 }
 
+interface PackSticker {
+  file_id: string;
+  emoji?: string;
+}
+
+const bare = (emoji?: string) => (emoji ?? '').replace(/\uFE0F/g, '');
+
+/** По одному месту на награду. Все четыре серии идут с 🔥, поэтому важен порядок. */
+function matchPack(want: string[], stickers: PackSticker[]) {
+  const found = new Map<string, PackSticker>();
+  const rest = new Set(stickers);
+  for (const id of want) {
+    for (const emoji of [stickerDef(id)?.emoji, EMOJI_V1[id]]) {
+      if (!emoji) continue;
+      const item = stickers.find(s => rest.has(s) && bare(s.emoji) === bare(emoji));
+      if (!item) continue;
+      found.set(id, item);
+      rest.delete(item);
+      break;
+    }
+  }
+  return { found, rest };
+}
+
 type Button = { text: string; web_app: { url: string } } | { text: string; url: string };
 
 /** Напоминание о серии — с 19:00 по Москве (16 UTC) до 22:00. */
@@ -509,19 +533,26 @@ export class BlitzBot implements BotLike {
     const have = new Set(rec.pack);
     const name = this.packName(uid);
     const title = this.packTitle(rec);
-    if (have.size && this.now() - (this.packChecked.get(name) ?? -Infinity) >= PACK_CHECK_MS) {
-      if (this.packChecked.size >= 10_000) this.packChecked.clear();
-      this.packChecked.set(name, this.now());
-      await this.api('getStickerSet', { name });
-    }
-    if (have.size && rec.packTitle !== title) {
-      await this.api('setStickerSetTitle', { name, title });
-      rec.packTitle = title;
-      this.o.store.save();
-    }
     const lang = botLang(rec.lang);
     const input = (id: string, k: string) => ({ sticker: `attach://${k}`, format: 'static', emoji_list: [stickerDef(id)?.emoji ?? '♟'] });
-    if (have.size && (rec.packArt ?? 1) < STICKER_ART) await this.redrawPack(uid, name, [...have], lang, input);
+    const check = async () => {
+      const set = await this.api<{ stickers: PackSticker[] }>('getStickerSet', { name });
+      const { found } = matchPack(want, set.stickers);
+      // Telegram мог принять файл до обрыва связи. Его повторная загрузка создаёт копию.
+      for (const id of found.keys()) have.add(id);
+      if (rec.packTitle !== title) {
+        await this.api('setStickerSetTitle', { name, title });
+        rec.packTitle = title;
+      }
+      if ((rec.packArt ?? 1) < STICKER_ART) await this.redrawPack(uid, name, found, lang, input);
+      rec.pack = want.filter(id => have.has(id));
+      this.o.store.save();
+      if (this.packChecked.size >= 10_000) this.packChecked.clear();
+      this.packChecked.set(name, this.now());
+    };
+    // Перед изменением состава сверяемся даже в течение минуты после предыдущей проверки.
+    if (have.size && (want.some(id => !have.has(id)) || rec.packTitle !== title ||
+        this.now() - (this.packChecked.get(name) ?? -Infinity) >= PACK_CHECK_MS)) await check();
     const missing = new Map<string, Blob>();
     for (const id of want) {
       if (have.has(id)) continue;
@@ -548,8 +579,8 @@ export class BlitzBot implements BotLike {
         added = list.filter((id) => id !== 'lure').length;
       } catch (e) {
         if (!/already occupied|SHORT_NAME_OCCUPIED/i.test(String(e))) throw e;
-        // Процесс мог успеть создать пак перед остановкой. Telegram пропускает дубликаты при докладке.
-        await this.api('getStickerSet', { name });
+        // Процесс мог создать набор до остановки, не успев записать его на диск.
+        await check();
       }
     }
     const pending = [...missing].filter(([id]) => !have.has(id));
@@ -561,12 +592,14 @@ export class BlitzBot implements BotLike {
       form.append('sticker', JSON.stringify(input(id, 's')));
       await this.api('addStickerToSet', form);
       have.add(id);
+      rec.pack = want.filter(key => have.has(key));
+      this.o.store.save();
       if (id !== 'lure') added++;
     }
     if (pending.length) {
       // приманка «Собери свой пак!» — всегда последняя
-      const set = await this.api<{ stickers: { file_id: string; emoji?: string }[] }>('getStickerSet', { name });
-      const lure = set.stickers.find((s) => s.emoji === stickerDef('lure')!.emoji);
+      const set = await this.api<{ stickers: PackSticker[] }>('getStickerSet', { name });
+      const lure = set.stickers.find((s) => bare(s.emoji) === bare(stickerDef('lure')!.emoji));
       if (lure) await this.api('setStickerPositionInSet', { sticker: lure.file_id, position: set.stickers.length - 1 });
       rec.packTitle ??= title;
       rec.packArt ??= STICKER_ART;
@@ -581,27 +614,17 @@ export class BlitzBot implements BotLike {
     return added;
   }
 
-  /**
-   * Перерисовать собранный пак (выросла STICKER_ART): каждый стикер — replaceStickerInSet на том же месте.
-   * Стикер в паке узнаём по эмодзи — старому (EMOJI_V1) или новому: перерисовка могла оборваться на полпути.
-   * Серии (одинаковый 🔥) идут в паке по возрастанию — как в `have`.
-   */
-  private async redrawPack(uid: string, name: string, have: string[], lang: BotLang, input: (id: string, k: string) => object): Promise<void> {
+  /** Обновляем рисунки на тех же местах, в том числе после частичной замены. */
+  private async redrawPack(uid: string, name: string, found: Map<string, PackSticker>, lang: BotLang, input: (id: string, k: string) => object): Promise<void> {
     const rec = this.o.store.player(uid)!;
-    const set = await this.api<{ stickers: { file_id: string; emoji?: string }[] }>('getStickerSet', { name });
-    const bare = (e?: string) => (e ?? '').replace(/\uFE0F/g, '');
-    const used = new Set<number>();
-    for (const id of have) {
-      const want = new Set([EMOJI_V1[id], stickerDef(id)?.emoji].map(bare));
-      const i = set.stickers.findIndex((s, j) => !used.has(j) && want.has(bare(s.emoji)));
+    for (const [id, sticker] of found) {
       const b = this.file(id, '', lang);
-      if (i < 0 || !b) continue;
-      used.add(i);
+      if (!b) continue;
       const form = new FormData();
       form.append('s', b, `${id}.png`);
       form.append('user_id', uid);
       form.append('name', name);
-      form.append('old_sticker', set.stickers[i].file_id);
+      form.append('old_sticker', sticker.file_id);
       form.append('sticker', JSON.stringify(input(id, 's')));
       await this.retry(() => this.api('replaceStickerInSet', form));
     }
