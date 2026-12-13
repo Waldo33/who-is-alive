@@ -661,14 +661,16 @@ export class App {
     if (!p) return;
     const room = /^r_([A-Z]{4})$/.exec(p)?.[1];
     const ch = /^c_([A-Za-z0-9]{6})$/.exec(p)?.[1];
-    if (room) this.send({ t: 'join', code: room });
+    const table = /^i_([a-f0-9]{24})$/.exec(p)?.[1];
+    if (table) this.send({ t: 'create', table });
+    else if (room) this.send({ t: 'join', code: room });
     else if (ch) this.send({ t: 'challenge', code: ch });
     // задачник из ссылки: пройден — сразу таблица дня
     else if (p === 'daily') {
       if (this.me?.daily) this.openBoard();
       else this.send({ t: 'daily' });
     }
-    else if (p === 'friends') this.send({ t: 'create' });
+    else if (p === 'friends' || p === 'play') this.send({ t: 'create' });
   }
 
   private showPuzzle(v: PuzzleView, now: number, mode: 'move' | 'find'): void {

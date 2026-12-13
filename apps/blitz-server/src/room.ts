@@ -78,6 +78,7 @@ export class Room {
   phase: 'lobby' | 'match' | 'done' = 'lobby';
   /** Игра против ИИ: стол закрыт для кода, «Ещё» — сразу новый матч. */
   solo = false;
+  inlineTable?: string;
   emptySince = 0;
   /** Взятые раунды людей в этой партии — для «Видео партии» (данные сервера, не телефона). */
   wins = new Map<number, ReplayWin[]>();
@@ -438,13 +439,23 @@ export class Rooms {
     readonly maxRooms = 500,
   ) {}
 
-  create(lang: 'ru' | 'en'): Room | null {
+  // Карточка привязана к тому же столу и при реванше.
+  byInlineKey(table: string): Room | undefined {
+    for (const room of this.rooms.values()) {
+      if (room.inlineTable === table && (room.phase !== 'done' || room.online)) return room;
+    }
+  }
+
+  create(lang: 'ru' | 'en', table?: string): Room | null {
+    const existing = table && this.byInlineKey(table);
+    if (existing) return existing;
     if (this.rooms.size >= this.maxRooms) return null;
     for (let i = 0; i < 50; i++) {
       let code = '';
       for (let k = 0; k < 4; k++) code += CODE_ABC[randomInt(CODE_ABC.length)];
       if (this.rooms.has(code)) continue;
       const r = new Room(code, this.hooks, lang);
+      r.inlineTable = table;
       this.rooms.set(code, r);
       return r;
     }

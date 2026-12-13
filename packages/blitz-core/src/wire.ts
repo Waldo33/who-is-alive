@@ -140,7 +140,7 @@ export type ClientMsgT =
   | { t: 'learned'; stage: 'warm' | 'solo' }
   | { t: 'resume'; n: number }
   | { t: 'play'; theme?: Theme }
-  | { t: 'create' }
+  | { t: 'create'; table?: string }
   | { t: 'join'; code: string }
   | { t: 'set'; settings: Partial<RoomSettings> }
   | { t: 'start'; ai?: boolean }

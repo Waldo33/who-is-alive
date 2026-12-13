@@ -255,8 +255,9 @@ export function makeServer(o: ServerOpts): BlitzServer {
   /** Кто привёл новичка: хозяин стола `r_КОД` или автор вызова `c_КОД` из параметра запуска. */
   const refOf = (start: string | undefined, t: number): string | undefined => {
     const r = /^r_([A-Z]{4})$/.exec(start ?? '')?.[1];
-    if (r) {
-      const room = rooms.get(r);
+    const table = /^i_([a-f0-9]{24})$/.exec(start ?? '')?.[1];
+    if (r || table) {
+      const room = r ? rooms.get(r) : rooms.byInlineKey(table!);
       const h = room?.seats[room.host];
       return h && !h.ai ? h.uid : undefined;
     }
@@ -942,9 +943,15 @@ export function makeServer(o: ServerOpts): BlitzServer {
           return;
         }
         case 'create': {
-          leaveRoom(true);
-          const r = rooms.create(lang);
+          const r = rooms.create(lang, m.table);
           if (!r) return err('full');
+          if (room === r) {
+            if (r.phase === 'lobby') r.lobby();
+            return;
+          }
+          if (m.table && r.phase !== 'lobby') return err('started');
+          leaveRoom(true);
+          runs.delete(uid);
           return enter(r, uid);
         }
         case 'join': {

@@ -107,7 +107,7 @@ describe('бот Блиц-клуба', () => {
     expect(tg.calls.length).toBe(n);
     await bot.onUpdate(msg('/play', { type: 'group', chat: -5 }));
     const rows = ((tg.calls.at(-1)!.body as Record<string, unknown>).reply_markup as { inline_keyboard: { url: string }[][] }).inline_keyboard;
-    expect(rows[0][0].url).toBe('https://t.me/BlitzClubBot?startapp=play');
+    expect(rows[0][0].url).toMatch(/^https:\/\/t\.me\/BlitzClubBot\?startapp=i_[a-f0-9]{24}$/);
   });
 
   it('не больше 5 ответов в чат за 10 секунд', async () => {
@@ -378,4 +378,18 @@ describe('бот Блиц-клуба', () => {
     expect(bot.stats).toMatchObject({ updates: 2, api_errors: 2 });
     expect(await bot.status()).toMatchObject({ webhook: true, pending: 3 });
   });
+});
+
+it('inline без кода даёт уникальную ссылку общего стола', async () => {
+  const tg = fakeTg();
+  const bot = new BlitzBot({ token: TOKEN, site: 'https://blitz.example', store: new Store(null), fetch: tg.f });
+  await bot.setup();
+  const link = async (id: string) => {
+    await bot.onUpdate({ inline_query: { id, query: '', from: { id: 42, language_code: 'ru' } } });
+    const answer = tg.calls.at(-1)!.body as { results: { reply_markup: { inline_keyboard: { url: string }[][] } }[] };
+    return answer.results[0].reply_markup.inline_keyboard[0][0].url;
+  };
+  const first = await link('q1');
+  expect(first).toMatch(/^https:\/\/t\.me\/BlitzClubBot\?startapp=i_[a-f0-9]{24}$/);
+  expect(await link('q2')).not.toBe(first);
 });

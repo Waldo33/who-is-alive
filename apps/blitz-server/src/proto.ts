@@ -13,7 +13,7 @@ export const ClientMsg = z.discriminatedUnion('t', [
   z.object({ t: z.literal('learned'), stage: z.enum(['warm', 'solo']) }),
   z.object({ t: z.literal('resume'), n: z.number().int().positive() }),
   z.object({ t: z.literal('play'), theme: z.enum(THEMES).optional() }),
-  z.object({ t: z.literal('create') }),
+  z.object({ t: z.literal('create'), table: z.string().regex(/^[a-f0-9]{24}$/).optional() }),
   z.object({ t: z.literal('join'), code }),
   z.object({ t: z.literal('set'), settings: z.object({ target: z.union([z.literal(5), z.literal(7), z.literal(10)]).optional(), handicap: z.boolean().optional(), theme: z.enum(THEMES).optional() }) }),
   z.object({ t: z.literal('start'), ai: z.boolean().optional() }),

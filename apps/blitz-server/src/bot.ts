@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BADGES, STICKER_ART, dayOf, packOrder, stickerDef, streakAtRisk } from '@kto/blitz-core';
@@ -254,8 +254,10 @@ export class BlitzBot implements BotLike {
           return await this.say(msg.chat.id, t.start, [[btn(t.play, src)], [btn(t.friends, 'friends')]]);
         }
         case 'play':
+          if (!priv) return await this.say(msg.chat.id, t.inlineText, [[{ text: t.join, url: this.tableLink() }]]);
           return await this.say(msg.chat.id, t.start, [[btn(t.play)]]);
         case 'friends':
+          if (!priv) return await this.say(msg.chat.id, t.inlineText, [[{ text: t.join, url: this.tableLink() }]]);
           return await this.say(msg.chat.id, t.inlineText, [[btn(t.friends, 'friends')]]);
         case 'daily':
           return await this.say(msg.chat.id, t.inlineDesc, [[btn(t.play, 'daily')]]);
@@ -271,6 +273,11 @@ export class BlitzBot implements BotLike {
     } catch (e) {
       this.fail('ответ не ушёл', e);
     }
+  }
+
+  // У каждой карточки свой ключ. Сам стол появляется лишь при первом входе.
+  private tableLink(): string {
+    return this.link('i_' + randomBytes(12).toString('hex'));
   }
 
   /** Карточки «Позвать» и «Вызов»: «c_КОД» — вызов, «r_КОД» — стол; в конце — общая «Играть». */
@@ -309,7 +316,7 @@ export class BlitzBot implements BotLike {
           parse_mode: 'HTML',
         },
         reply_markup: {
-          inline_keyboard: [[{ text: t.play, url: this.link() }]],
+          inline_keyboard: [[{ text: t.join, url: this.tableLink() }]],
         },
       });
     return results;

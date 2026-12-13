@@ -108,7 +108,7 @@ export const tgLang = () => app?.initDataUnsafe.user?.language_code ?? null;
 /** Параметр запуска: из SDK, из адреса Mini App или из кнопки бота (?start=). */
 export function startParam(): string | null {
   const q = new URLSearchParams(location.search);
-  const p = app?.initDataUnsafe.start_param ?? q.get('tgWebAppStartParam') ?? q.get('start');
+  const p = app?.initDataUnsafe.start_param || q.get('tgWebAppStartParam') || q.get('start') || q.get('startapp');
   return p && /^[A-Za-z0-9_]{1,64}$/.test(p) ? p : null;
 }
 

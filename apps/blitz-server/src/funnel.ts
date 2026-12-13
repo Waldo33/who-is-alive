@@ -47,7 +47,7 @@ export function sourceOf(start: string | undefined, hint: string | undefined): S
   if (start) {
     const s = /^s_([a-z0-9]{1,16})$/i.exec(start)?.[1];
     if (s) return knownSource(s) ?? 'other';
-    if (start.startsWith('r_')) return 'invite';
+    if (start.startsWith('r_') || start.startsWith('i_')) return 'invite';
     if (start.startsWith('c_')) return 'challenge';
   }
   return knownSource(hint) ?? 'direct';

@@ -693,3 +693,24 @@ it('разминка отдельна от зачёта, а в активном 
   expect((await c.wait('error')).error).toBe('started');
   c.ws.close();
 });
+
+it('первый клик по inline-карточке создаёт стол, второй сажает за тот же стол', async () => {
+  const { port } = await up();
+  const table = '0123456789abcdef01234567';
+  const open = async (id: number, key: string) => {
+    const c = await client(port);
+    c.send({ t: 'hello', init: init(id, 'Игрок', 'i_' + key) });
+    await c.wait('me');
+    c.send({ t: 'create', table: key });
+    return { c, lobby: await c.wait('lobby') };
+  };
+  const first = await open(301, table);
+  const second = await open(302, table);
+  expect(second.lobby.code).toBe(first.lobby.code);
+  expect(second.lobby.seats).toHaveLength(2);
+  const third = await open(303, 'a'.repeat(24));
+  expect(third.lobby.code).not.toBe(first.lobby.code);
+  first.c.send({ t: 'start' });
+  expect((await second.c.wait('start')).players).toHaveLength(2);
+  for (const p of [first, second, third]) p.c.ws.close();
+});
