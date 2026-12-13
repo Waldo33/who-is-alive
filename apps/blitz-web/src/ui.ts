@@ -43,7 +43,7 @@ export class UI {
   }
 
   /** Кнопка с подписью; scale 2 — крупный шрифт. */
-  button(gx: Gfx, id: string, x: number, y: number, w: number, h: number, label: string, on: () => void, kind: BtnKind = 'second', scale: 1 | 2 = 2, disabled = false): void {
+  button(gx: Gfx, id: string, x: number, y: number, w: number, h: number, label: string, on: () => void, kind: BtnKind = 'second', scale: 1 | 2 = 2, disabled = false, caption?: string): void {
     const s = STYLE[kind];
     const down = this.pressed === id && !disabled;
     // нажата — сплющена и ниже; отпущена — на миг шире и выше (пружина), потом на место
@@ -57,7 +57,11 @@ export class UI {
     const bh = h + spring * 2 - sq;
     gx.panel(bx, by, bw, bh, disabled ? PAL.night : s.fill, s.edge, down ? null : PAL.ink);
     if (!down && kind === 'main') gx.box(bx + 3, by + 2, bw - 6, 2, PAL.yellow);
-    text(gx.g, label, x + w / 2, by + Math.round((bh - 8 * scale) / 2), { color: disabled ? PAL.steel : s.text, outline: s.outline, scale, align: 'center' });
+    const labelY = by + Math.round((bh - 8 * scale - (caption ? 16 : 0)) / 2);
+    if (caption) text(gx.g, caption, x + w / 2, labelY + 8 * scale + 8, {
+      color: kind === 'main' ? PAL.ink : PAL.mist, outline: s.outline, align: 'center',
+    });
+    text(gx.g, label, x + w / 2, labelY, { color: disabled ? PAL.steel : s.text, outline: s.outline, scale, align: 'center' });
     if (!disabled) this.add({ id, x, y, w, h, on, kind });
   }
 

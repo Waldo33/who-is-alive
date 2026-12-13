@@ -1218,21 +1218,29 @@ export class App {
     const daily = me?.daily;
     const pm = me?.pm && Date.now() < PM_HIDE ? me.pm : null;
     const planH = me ? 26 + me.plan.length * 22 + (pm ? 26 : 0) : 0;
-    const row = Math.min(92, Math.floor((h - 48 - y - planH) / 3));
-    y += Math.max(4, Math.floor((h - 44 - y - planH - 3 * row) / 2));
-    const action = (id: string, label: string, x: number, width: number, on: () => void, main = false) =>
-      this.ui.button(gx, id, x, y, width, row - 26, label, on, main ? 'main' : 'second', measure(label, 2) > width - 10 ? 1 : 2);
-    const caption = (s: string) => text(g, s, W / 2, y + row - 19, { color: PAL.mist, align: 'center' });
-    action('play', ru ? 'БЛИЦ' : 'BLITZ', 16, 160, () => this.send({ t: 'play' }), true);
-    action('practice', ru ? 'РАЗМИНКА' : 'WARM-UP', 184, 160, () => this.startPractice(null));
-    caption(ru ? 'С ботами          Без спешки' : 'Race bots          Untimed');
+    const gap = 8;
+    const edge = 12;
+    const full = W - 2 * edge;
+    const half = (full - gap) / 2;
+    const right = edge + half + gap;
+    const row = Math.min(98, Math.floor((h - 48 - y - planH) / 3));
+    y += Math.max(2, Math.floor((h - 44 - y - planH - 3 * row) / 2));
+    const action = (id: string, title: string, caption: string, x: number, on: () => void) => {
+      const main = id === 'play';
+      this.ui.button(gx, id, x, y, main ? full : half, row - gap, title, on, main ? 'main' : 'second', 2, false, caption);
+    };
+    action('play', ru ? 'БЛИЦ' : 'BLITZ', ru ? 'Партия с ботами' : 'Race against bots', edge, () => this.send({ t: 'play' }));
+    const boltY = y + Math.round((row - gap - 22) / 2) + (this.ui.pressed === 'play' ? 1 : 0);
+    for (const x of [edge + 24, W - edge - 38]) drawMask(g, BOLT, x, boltY, BOLT_PAL, 2);
     y += row;
-    action('challenge', this.t.big.challenge, 16, 160, () => this.send({ t: 'challenge' }));
-    action('friends', ru ? 'ДРУЗЬЯ' : 'FRIENDS', 184, 160, () => this.send({ t: 'create' }));
-    caption(ru ? '5 задач на время     Стол на 2–4' : '5 timed puzzles     Table for 2–4');
+    action('practice', ru ? 'РАЗМИНКА' : 'WARM-UP', ru ? 'Без таймера' : 'Untimed', edge, () => this.startPractice(null));
+    action('friends', ru ? 'ДРУЗЬЯ' : 'FRIENDS', ru ? 'Стол на 2–4' : 'Table for 2–4', right, () => this.send({ t: 'create' }));
     y += row;
-    action('daily', daily ? this.t.big.table : this.t.big.daily, 16, 328, () => daily ? this.openBoard() : this.send({ t: 'daily' }));
-    caption(daily ? this.t.dailyDone(daily.place, daily.of) : this.t.menuHint.daily);
+    action('challenge', this.t.big.challenge, ru ? '5 задач на время' : '5 timed puzzles', edge, () => this.send({ t: 'challenge' }));
+    const place = daily && this.t.dailyDone(daily.place, daily.of);
+    const caption = place && daily ? (measure(place) <= half - 12 ? place : daily.place + ' / ' + daily.of) : ru ? '5 задач дня' : '5 daily puzzles';
+    const title = daily ? (ru ? 'ТОП ДНЯ' : 'TOP TODAY') : (ru ? 'ЗАДАЧНИК' : 'DAILY');
+    action('daily', title, caption, right, () => daily ? this.openBoard() : this.send({ t: 'daily' }));
     y += row;
     // план на день — задания по тем же трём делам; строка открывает карточку «как выполнить»
     if (me) {
@@ -1266,10 +1274,10 @@ export class App {
     }
     // нижний ряд
     const by = Math.max(y, h - 40);
-    const third = Math.floor((W - 40) / 3);
-    this.ui.button(gx, 'stickers', 20, by, third - 4, 30, this.t.stickers, () => this.go('stickers'), 'ghost', 1);
-    this.ui.button(gx, 'badges', 20 + third, by, third - 4, 30, this.t.badges, () => this.go('badges'), 'ghost', 1);
-    this.ui.button(gx, 'settings', 20 + third * 2, by, third - 4, 30, this.t.settings, () => this.go('settings'), 'ghost', 1);
+    const third = 106;
+    this.ui.button(gx, 'stickers', edge, by, third, 30, this.t.stickers, () => this.go('stickers'), 'ghost', 1);
+    this.ui.button(gx, 'badges', W / 2 - third / 2, by, third, 30, this.t.badges, () => this.go('badges'), 'ghost', 1);
+    this.ui.button(gx, 'settings', W - edge - third, by, third, 30, this.t.settings, () => this.go('settings'), 'ghost', 1);
     if (this.taskCard) this.drawTaskCard(this.taskCard);
     else if (this.giveaway && pm) this.drawGiveawayCard(pm);
     else if (this.giveaway) this.setGiveaway(null);
