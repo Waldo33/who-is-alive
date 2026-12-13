@@ -27,6 +27,19 @@ ls -1dt "$BASE"/*/ 2>/dev/null | { grep -v -e "/$SHA/$" -e "/current" || true; }
 # конкуренции за CPU. Лимит не резервирует ядра: остальным достаётся и неиспользованное Блицем время.
 # Память оставляем 512 МБ на цвет и 768 МБ на оба: машина общая с Массовкой и Postgres.
 SRV=/opt/blitz/server
+# Обход может занять дольше выкладки. Считываем итог с работающего экземпляра
+# до его остановки, пока счётчики не сбросились. В лог идут только три числа.
+sticker_summary() {
+  curl -fsS -m 2 "http://127.0.0.1:$1/metrics" | awk '
+    $1=="blitz_bot_pack_audits_total" { done_count=$2; enabled=1 }
+    $1=="blitz_bot_pack_duplicates_total" { removed=$2 }
+    $1=="blitz_bot_pack_errors_total" { errors=$2 }
+    END { if (enabled) printf "audits=%d removed=%d errors=%d", done_count, removed, errors }
+  '
+}
+previous=$(sticker_summary 8279 2>/dev/null || true)
+if [ -n "$previous" ]; then echo "Предыдущая сверка стикеров: $previous"; fi
+
 port_of() { [ "$1" = green ] && echo 8292 || echo 8291; }
 if [ -s "$D/blitz-server.mjs" ]; then
   id -u blitz >/dev/null 2>&1 || useradd --system --home-dir /nonexistent --shell /usr/sbin/nologin blitz
@@ -209,12 +222,7 @@ echo "Блиц-клуб $SHA выложена: https://$BLITZ_HOST/"
 # В журнал выкладки — только итог фоновой сверки, без имён, ссылок и содержимого наборов.
 if [ -n "${NEW_PORT:-}" ]; then
   for _ in $(seq 1 30); do
-    summary=$(curl -fsS -m 2 "http://127.0.0.1:$NEW_PORT/metrics" | awk '
-      $1=="blitz_bot_pack_audits_total" { done_count=$2; enabled=1 }
-      $1=="blitz_bot_pack_duplicates_total" { removed=$2 }
-      $1=="blitz_bot_pack_errors_total" { errors=$2 }
-      END { if (enabled) printf "audits=%d removed=%d errors=%d", done_count, removed, errors }
-    ') || break
+    summary=$(sticker_summary "$NEW_PORT") || break
     [ -n "$summary" ] || break
     [[ "$summary" == audits=0\ * ]] || break
     sleep 2
