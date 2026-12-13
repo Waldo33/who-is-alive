@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { DICTS, tp, EMOJI_PACK, emojiIssued, emojiWanted, isRewardId, openRewards, rewardMark, STARTER_DRIP, MY_SLOT_EVERY, mySlots, mySlotIn, packGames, starterOpen, EFFECTS, EARN_PER_DAY, EARN_NOW, NO_STATS, badgesOf, EARN_PER_MATCH, MY_FIGS, MY_ISSUED, MY_MARKS, MY_MAX, MY_POSE_EMOJI, RETIRED_STICKERS, SHOP_ITEMS, STICKER_LIST, TEST_ITEM, buyItem, shopItem, priceOf, priceOk, canDrop, colMark, fmt, fxMark, isEffect, lookIssued, stdLook, MY_COLORS, issuedBase, stickerFx, isSkin, isStickerId, myFigOpen, myIssued, offSticker, parseMySticker, pickEarned, skinOf, wearItems, auraOf, auraItems, CAREER_STEPS, STEP_STICKER_EVENT, careerMark, careerOf, reachedSteps, takenSteps } from '@kto/game-core';
 import { SKIN_BADGE_EMOJI } from '@kto/game-core';
 import { PREMIERE, PREMIERE_BADGE, PREMIERE_ENTRY, premierePhase } from '@kto/game-core';
@@ -1606,6 +1607,7 @@ export class Shop {
     if (b?.action === 'freeze') {
       if (premierePhase(now) !== 'after') return { status: 409, body: { error: 'season_on' } };
       if (rec?.winners) return { status: 409, body: { error: 'already_drawn', ...brief(rec) } };
+      if (!this.d.channelId?.trim()) return { status: 503, body: { error: 'no_channel' } };
       const at = typeof b.at === 'number' && b.at > now ? b.at : Date.parse(`${PREMIERE.draw}T18:00:00+03:00`);
       // Premium — только за Блиц-клуб (решение владельца 08.12.2026): контрамарки Массовки в список не идут
       let raw: Entrant[];
@@ -1616,7 +1618,17 @@ export class Shop {
         return { status: 502, body: { error: 'no_blitz' } };
       }
       const list: Entrant[] = [];
-      for (const e of raw) if (await this.subscribedStrict(e.tg)) list.push({ tg: e.tg, tickets: e.tickets });
+      for (const e of raw) {
+        let subscribed = await this.channelMembership(e.tg);
+        if (subscribed === null) {
+          // Один повтор при сбое Telegram. Если ответ всё ещё неизвестен, список неполный:
+          // оставляем предыдущий freeze нетронутым, новый хеш не публикуем.
+          await delay(1000);
+          subscribed = await this.channelMembership(e.tg);
+          if (subscribed === null) return { status: 502, body: { error: 'subscription_unavailable' } };
+        }
+        if (subscribed) list.push({ tg: e.tg, tickets: e.tickets });
+      }
       const text = entrantsText(list);
       const next: DrawRecord = { frozenAt: now, list, digest: sha256(text), round: drandRound(Math.max(at, now + 60_000)) };
       await l.premiereDrawSave(season, next);
@@ -1737,19 +1749,13 @@ export class Shop {
     return run;
   }
 
-  /** Подписка для жеребьёвки: не смогли проверить — не участник (в отличие от бесплатного пака). */
-  private async subscribedStrict(id: number): Promise<boolean> {
-    if (!this.d.channelId) return true;
-    return (await this.channelMembership(id)) === true;
-  }
-
-  /** Для карточки Блица отличаем отсутствие подписки от недоступности Telegram. */
+  /** Для карточки Блица и жеребьёвки отличаем отписку от недоступности Telegram. */
   async channelMembership(id: number): Promise<boolean | null> {
     if (!this.d.channelId) return null;
     try {
       const m = await this.d.api<{ status?: string; is_member?: boolean }>('getChatMember', { chat_id: this.d.channelId, user_id: id });
       if (m?.status === 'left' || m?.status === 'kicked') return false;
-      if (m?.status === 'restricted') return m.is_member === true;
+      if (m?.status === 'restricted') return typeof m.is_member === 'boolean' ? m.is_member : null;
       if (m?.status === 'member' || m?.status === 'administrator' || m?.status === 'creator') return true;
       return null;
     } catch (e) {
