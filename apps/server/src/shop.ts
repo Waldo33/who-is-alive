@@ -1749,6 +1749,12 @@ export class Shop {
     return run;
   }
 
+  /** Для бонуса в гардеробе требуется подтверждённая подписка. */
+  private async subscribedStrict(id: number): Promise<boolean> {
+    if (!this.d.channelId) return true;
+    return (await this.channelMembership(id)) === true;
+  }
+
   /** Для карточки Блица и жеребьёвки отличаем отписку от недоступности Telegram. */
   async channelMembership(id: number): Promise<boolean | null> {
     if (!this.d.channelId) return null;
