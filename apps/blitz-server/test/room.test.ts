@@ -212,3 +212,49 @@ describe('стол', () => {
     expect(r.replayData(0)).toBeNull();
   });
 });
+
+it('до старта видно только условие, после победы бота можно дорешать без изменения счёта', () => {
+  const r = new Room('ABCD', hooks());
+  r.solo = true;
+  const c = fakeConn();
+  c.coach = true;
+  r.join(c, joiner('a'));
+  r.start(c, true, 0, true);
+  r.tick(1500);
+  expect(c.of('round')[0].brief).toMatchObject({ n: 1, mate: true });
+  expect(c.of('round')[0].brief).not.toHaveProperty('fen');
+  expect(c.of('show')).toHaveLength(0);
+  r.move(c, 'a1a8', 1700);
+  r.tick(3500);
+  expect(c.of('show')).toHaveLength(1);
+  const m = r.match!;
+  expect([...m.round!.ai.values()].every(t => t < 0 || t >= 25000)).toBe(true);
+  m.round!.ai.set(1, 25000);
+  r.tick(10500);
+  expect(c.of('hint')).toHaveLength(1);
+  r.tick(28500);
+  expect(c.of('won')[0].review?.moves).toContain('a1a8');
+  r.resume(c, 2, 29000);
+  r.tick(90000);
+  expect(m.rounds).toBe(1);
+  r.move(c, 'a1a8', 90100);
+  expect(m.players.map(p => p.score)).toEqual([0, 1, 0, 0]);
+  r.resume(c, 1, 90200);
+  r.tick(90200);
+  expect(m.rounds).toBe(2);
+  expect(c.of('show')).toHaveLength(1);
+});
+
+it('за общим столом дорешивание не задерживает следующий раунд', () => {
+  const r = new Room('ABCD', hooks());
+  const c = fakeConn();
+  c.coach = true;
+  r.join(c, joiner('a'));
+  r.join(fakeConn(), joiner('b'));
+  r.start(c, false, 0);
+  const t = toShow(r, 0);
+  r.tick(t + 30000);
+  expect(c.of('timeout')[0].review).toBeUndefined();
+  r.tick(t + 31000);
+  expect(c.of('round')).toHaveLength(2);
+});

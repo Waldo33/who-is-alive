@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Bank, THEMES, themeFilter } from '../src/bank';
-import { BlitzMatch, HINT_MS } from '../src/match';
+import { BlitzMatch, GUIDED_CFG, HINT_MS } from '../src/match';
 import type { MatchEvent, PlayerSpec } from '../src/match';
 import { fakeBank } from './fixtures';
 
@@ -256,4 +256,25 @@ describe('матч', () => {
     expect(s.fastest).toBe(2000);
     expect(s.humans).toBe(1);
   });
+});
+
+it('вторая ступень: короткая тактика, секундный лёд и подсказка через 10 секунд', () => {
+  const m = new BlitzMatch(bank, [human('Н'), ai('Б', 3000)], 7, 0, GUIDED_CFG);
+  const { t } = toShow(m);
+  expect(m.round!.puzzles[0].moves.length).toBeLessThanOrEqual(4);
+  expect(m.round!.ai.get(1)).toBeGreaterThanOrEqual(15000);
+  expect(m.move(0, 'a2a3', t + 10)).toMatchObject([{ e: 'wrong', until: t + 1010 }]);
+  expect(m.tick(t + 9999)).toEqual([]);
+  expect(m.tick(t + 10000)).toMatchObject([{ e: 'hint' }]);
+  for (const move of solution(m)) m.move(0, move, t + 11000);
+  expect(m.summary(0).independent).toBe(0);
+});
+
+it('матч записывается сразу, даже если последний раунд забрал бот', () => {
+  const m = new BlitzMatch(bank, [human('Н'), ai('Б')], 1, 0, { ...GUIDED_CFG, review: true, target: 1 });
+  const { t } = toShow(m);
+  m.round!.ai.set(1, 15000);
+  expect(m.tick(t + 15000).at(-1)).toMatchObject({ e: 'end', winner: 1 });
+  expect(m.resume(1, t + 20000)).toEqual([]);
+  expect(m.phase).toBe('end');
 });

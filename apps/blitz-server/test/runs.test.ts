@@ -35,3 +35,17 @@ describe('забеги: Задачник дня и вызов', () => {
     expect(challengeSet(bank(), 900, 7).map((p) => p.id)).toEqual(a.map((p) => p.id));
   });
 });
+
+it('условие отдельно от позиции, чтение не входит в результат даже после переноса', () => {
+  const b = bank();
+  const ps = b.list.filter(p => p.themes.includes('mateIn1')).slice(0, 5);
+  const r = new Run('challenge', ps, 0, undefined, undefined, true);
+  expect(r.msg(0)).toEqual({ t: 'prepare', brief: { color: 'w', mate: true, n: 1 }, ms: 2000 });
+  expect(r.move('a1a8', 1000)).toEqual([]);
+  expect(r.tick(1999)).toEqual([]);
+  const back = Run.fromSnap(r.snap(1400), b, 3000)!;
+  expect(back.msg(3000)).toMatchObject({ t: 'prepare', ms: 600 });
+  expect(back.tick(3600)).toMatchObject([{ t: 'run', i: 0, ms: 0 }]);
+  expect(back.move('a1a8', 4800)).toMatchObject([{ t: 'prepare' }]);
+  expect(back.tick(6800)).toMatchObject([{ t: 'run', i: 1, ms: 1200 }]);
+});

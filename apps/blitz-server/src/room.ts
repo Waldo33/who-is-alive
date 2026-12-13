@@ -1,5 +1,5 @@
 import { randomInt } from 'node:crypto';
-import { BlitzMatch, NEWBIE_CFG, REACTIONS, Solve, pickMoments, rankOf, viewOf } from '@kto/blitz-core';
+import { BlitzMatch, briefOf, GUIDED_CFG, NEWBIE_CFG, REACTIONS, Solve, pickMoments, rankOf, viewOf } from '@kto/blitz-core';
 import type { Bank, MatchCfg, MatchEvent, MyResult, ReplayData, ReplayWin, RoomSettings, ServerMsg } from '@kto/blitz-core';
 
 /**
@@ -12,6 +12,7 @@ export interface Conn {
   close(): void;
   /** Круг до телефона и обратно, мс (замер сервера, не слова телефона). */
   rtt: number;
+  coach?: boolean;
 }
 
 export interface Seat {
@@ -133,7 +134,10 @@ export class Room {
         this.lobby();
       }
     }
-    if (!this.online) this.emptySince = Date.now();
+    if (!this.online) {
+      this.emptySince = Date.now();
+      if (leave && this.solo) this.phase = 'done';
+    }
   }
 
   private unseat(i: number): void {
@@ -166,19 +170,21 @@ export class Room {
   }
 
   /** Начать матч. `ai` — добить пустые места ИИ (для стола меньше двух людей — всегда). */
-  start(conn: Conn | null, ai: boolean, now: number, newbie = false): string | null {
+  start(conn: Conn | null, ai: boolean, now: number, newbie = false, guided = false): string | null {
     if (conn && this.slotOf(conn) !== this.host) return 'not_host';
     if (this.phase === 'match') return 'started';
     const humans = this.humans;
     if (!humans.length) return 'no_room';
-    if (ai || humans.length < 2) this.fillAi(Math.min(...humans.map((s) => s.rating)), newbie);
+    if (ai || humans.length < 2) this.fillAi(Math.min(...humans.map((s) => s.rating)), newbie || guided);
     const cfg: Partial<MatchCfg> = newbie
-      ? NEWBIE_CFG
+      ? { ...NEWBIE_CFG }
+      : guided ? { ...GUIDED_CFG }
       : {
           target: this.settings.target,
           handicap: this.settings.handicap,
           theme: this.settings.theme,
         };
+    cfg.review = this.solo && !!humans[0].conn?.coach && (newbie || guided);
     this.match = new BlitzMatch(
       this.hooks.bank,
       this.seats.map((s) => ({ nick: s.nick, ai: s.ai, rating: s.rating, games: s.games })),
@@ -202,7 +208,7 @@ export class Room {
       players: m.players.map((p) => ({ nick: p.nick, ai: p.ai, rank: rankOf(p.rating0), delay: p.delay })),
       target: m.cfg.target,
       roundMs: m.cfg.roundMs,
-      newbie: m.cfg.newbie,
+      newbie: m.cfg.newbie || !!m.cfg.guided,
       in: m.nextIn(Date.now()),
       pauseMs: m.cfg.pauseMs,
     });
@@ -214,15 +220,25 @@ export class Room {
     if (!m) return;
     this.sendStart(slot);
     const r = m.round;
+    if (!this.seats[slot].conn?.coach) m.cfg.review = false;
+    if (m.reviewing && r) {
+      if (!m.cfg.review) return this.route(m.resume(r.n, Date.now()));
+      this.to(slot, { t: 'round', n: r.n, kind: r.kind, in: 0, who: r.who });
+      const review = r.puzzles[r.lanes.get(slot)?.idx ?? 0];
+      if (r.winner === -1) this.to(slot, { t: 'timeout', n: r.n, review, solution: [] });
+      else this.to(slot, { t: 'won', n: r.n, slot: r.winner, ms: r.ms, points: 1, bonus: [], solution: [], scores: m.players.map(p => p.score), review });
+      return;
+    }
     if (m.phase === 'round' && r && !r.over) {
       const now = Date.now();
-      this.seats[slot].conn?.send({ t: 'round', n: r.n, kind: r.kind, in: Math.max(0, r.at - now), who: r.who });
+      this.seats[slot].conn?.send({ t: 'round', brief: this.brief(), theme: m.cfg.theme, n: r.n, kind: r.kind, in: Math.max(0, r.at - now), who: r.who });
       const lane = r.lanes.get(slot);
       if (lane?.shown) {
         const left = r.at + m.players[slot].delay + m.cfg.roundMs - now;
         // позиция с начала задачи: проще и безопаснее, чем пересылать ход за ходом
         lane.solve = new Solve(r.puzzles[lane.idx]);
-        this.seats[slot].conn?.send({ t: 'show', n: r.n, idx: lane.idx, view: viewOf(r.puzzles[lane.idx]), left });
+        this.to(slot, { t: 'show', n: r.n, idx: lane.idx, view: viewOf(r.puzzles[lane.idx]), left });
+        if (lane.hinted) this.to(slot, { t: 'hint', sq: lane.solve.from });
       }
     }
   }
@@ -248,14 +264,14 @@ export class Room {
   }
 
   /** «Ещё партию»: стол снова в лобби с теми же людьми; против ИИ — сразу новый матч. */
-  again(conn: Conn, now: number): string | null {
+  again(conn: Conn, now: number, training = 2): string | null {
     if (this.phase !== 'done') return 'started';
     const slot = this.slotOf(conn);
     if (slot < 0) return 'no_room';
     if (this.solo) {
       this.seats = this.seats.filter((s) => !s.ai);
       this.phase = 'lobby';
-      return this.start(null, true, now);
+      return this.start(null, true, now, training === 0, training === 1);
     }
     const me = this.seats[slot];
     this.seats = this.seats.filter((s) => !s.ai && s.conn);
@@ -293,12 +309,29 @@ export class Room {
     }
   }
 
+  resume(conn: Conn, n: number, now: number): void {
+    if (this.solo && this.match && this.slotOf(conn) >= 0) this.route(this.match.resume(n, now));
+  }
+
+  private brief() {
+    const m = this.match!;
+    return briefOf(m.round!.puzzles[0], m.cfg.newbie || m.cfg.guided || (!!m.cfg.theme && m.cfg.theme !== 'mix'));
+  }
+
+  private review() {
+    const m = this.match;
+    if (!m?.cfg.review || !m.round || (!m.reviewing && m.phase !== 'end')) return;
+    if (m.round.winner >= 0 && !m.players[m.round.winner].ai) return;
+    const slot = m.players.findIndex(p => !p.ai);
+    return m.round.puzzles[m.round.lanes.get(slot)?.idx ?? 0];
+  }
+
   private route(evs: MatchEvent[]): void {
     const now = Date.now();
     for (const ev of evs) {
       switch (ev.e) {
         case 'round':
-          this.broadcast({ t: 'round', n: ev.n, kind: ev.kind, in: Math.max(0, ev.at - now), who: ev.who });
+          this.broadcast({ t: 'round', brief: this.brief(), theme: this.match?.cfg.theme, n: ev.n, kind: ev.kind, in: Math.max(0, ev.at - now), who: ev.who });
           break;
         case 'show':
           this.to(ev.slot, { t: 'show', n: ev.n, idx: ev.idx, view: ev.view, left: Math.max(0, ev.until - now) });
@@ -324,11 +357,11 @@ export class Room {
             list.push({ n: ev.n, kind: r.kind, puzzles: r.puzzles, ms: ev.ms, bonus: ev.bonus, before });
             this.wins.set(ev.slot, list);
           }
-          this.broadcast({ t: 'won', n: ev.n, slot: ev.slot, ms: ev.ms, points: ev.points, bonus: ev.bonus, solution: ev.solution, scores: ev.scores });
+          this.broadcast({ t: 'won', n: ev.n, slot: ev.slot, ms: ev.ms, points: ev.points, bonus: ev.bonus, review: this.review(), solution: ev.solution, scores: ev.scores });
           break;
         }
         case 'timeout':
-          this.broadcast({ t: 'timeout', n: ev.n, solution: ev.solution });
+          this.broadcast({ t: 'timeout', n: ev.n, review: this.review(), solution: ev.solution });
           break;
         case 'end':
           this.finish();

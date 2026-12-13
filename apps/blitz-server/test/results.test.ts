@@ -83,3 +83,18 @@ describe('таблица Задачника дня', () => {
     expect(dailyBoard(newPlayer('p1', 'Вера', 'ru', T0), store, T0).top).toHaveLength(BOARD_TOP);
   });
 });
+
+it('обучение повторяется без самостоятельных решений и ускоряется после серии', () => {
+  const p = newPlayer('1', 'Аня', 'ru', T0);
+  applyMatch(p, sum({ newbie: true, independent: 0 }), T0, []);
+  expect(p.training).toBe(0);
+  applyMatch(p, sum({ newbie: true, independent: 1 }), T0, []);
+  expect(p.training).toBe(1);
+  applyMatch(p, sum({ guided: true, independent: 0 }), T0, []);
+  expect(p.training).toBe(1);
+  applyMatch(p, sum({ guided: true, independent: 1 }), T0, []);
+  expect(p.training).toBe(2);
+  const fast = newPlayer('2', 'Боря', 'ru', T0);
+  applyMatch(fast, sum({ newbie: true, independent: 5 }), T0, []);
+  expect(fast.training).toBe(2);
+});

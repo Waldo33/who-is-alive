@@ -4,7 +4,7 @@ import type { IncomingMessage, Server } from 'node:http';
 import { randomInt } from 'node:crypto';
 import { WebSocketServer } from 'ws';
 import type { RawData, WebSocket } from 'ws';
-import { PM_ENTRY, dailySet, dayOf, newPm, pmFriend, pmFriendReady, pmPhase } from '@kto/blitz-core';
+import { PM_ENTRY, Rng, isMate1, dailySet, dayOf, newPm, pmFriend, pmFriendReady, pmPhase } from '@kto/blitz-core';
 import type { Bank, MatchSummary, MyResult, ServerMsg } from '@kto/blitz-core';
 import { CARD_ID, CARD_MAX_BYTES, Cards, isJpeg } from './cards';
 import { REPLAY_ID, Replays, metaOf, sendFile } from './replays';
@@ -281,6 +281,10 @@ export function makeServer(o: ServerOpts): BlitzServer {
       const t = now();
       for (const s of room.seats) {
         const f = s.ai ? undefined : store.player(s.uid)?.fun;
+        if (f?.done && !f.second) {
+          f.second = t;
+          store.save();
+        }
         if (f && !f.start) {
           f.start = t;
           store.save();
@@ -750,6 +754,7 @@ export function makeServer(o: ServerOpts): BlitzServer {
 
   function onConn(ws: WebSocket, ip: string): void {
     perIp.set(ip, (perIp.get(ip) ?? 0) + 1);
+    const practiced = new Set<string>();
     let user: TgUser | null = null;
     let sec = 0;
     let count = 0;
@@ -802,6 +807,7 @@ export function makeServer(o: ServerOpts): BlitzServer {
       if (m.t === 'ping') return conn.send({ t: 'pong', n: m.n });
       if (m.t === 'hello') {
         if (user) return;
+        conn.coach = m.coach;
         user = verifyInitData(m.init, o.token, Math.floor(t / 1000)) ?? devUser(m.init, { devAuth: !!o.devAuth, token: o.token });
         if (!user) {
           err('auth');
@@ -907,6 +913,21 @@ export function makeServer(o: ServerOpts): BlitzServer {
           store.save();
           return me(conn, uid);
         }
+        case 'practice': {
+          if (room || runs.has(uid)) return err('started');
+          if (practiced.size >= 100) practiced.clear();
+          const puzzle = bank.pick(m.lesson ? 450 : rec.rating, new Rng(randomInt(2 ** 31)), practiced, m.lesson ? isMate1 : undefined);
+          practiced.add(puzzle.id);
+          return conn.send({ t: 'practice', puzzle });
+        }
+        case 'learned':
+          // Клиентские события влияют только на обучение и воронку, никогда на результат.
+          if (m.stage === 'warm') rec.warmed = true;
+          if (rec.fun) rec.fun[m.stage] ??= t;
+          store.save();
+          return;
+        case 'resume':
+          return room?.resume(conn, m.n, t);
         case 'play': {
           leaveRoom(true);
           runs.delete(uid);
@@ -916,7 +937,8 @@ export function makeServer(o: ServerOpts): BlitzServer {
           // из карточки задания дня («Реши 2 вилки») — сразу стол с этой темой
           if (m.theme) r.settings.theme = m.theme;
           enter(r, uid);
-          r.start(conn, true, t, rec.matches === 0);
+          const level = m.theme ? 2 : rec.training ?? Math.min(2, rec.matches);
+          r.start(conn, true, t, level === 0, level === 1);
           return;
         }
         case 'create': {
@@ -959,7 +981,7 @@ export function makeServer(o: ServerOpts): BlitzServer {
           room?.react(conn, m.r, t);
           return;
         case 'again': {
-          const e = room ? room.again(conn, t) : 'no_room';
+          const e = room ? room.again(conn, t, room.settings.theme === 'mix' ? rec.training ?? Math.min(2, rec.matches) : 2) : 'no_room';
           if (e) err(e);
           return;
         }
@@ -982,7 +1004,7 @@ export function makeServer(o: ServerOpts): BlitzServer {
           if (rec.daily?.day === day) return err('daily_done');
           let run = runs.get(uid);
           if (!run || run.kind !== 'daily') {
-            run = new Run('daily', dailySet(bank, day), t);
+            run = new Run('daily', dailySet(bank, day), t, undefined, undefined, conn.coach);
             runs.set(uid, run);
           }
           conn.send(run.msg(t));
@@ -999,12 +1021,12 @@ export function makeServer(o: ServerOpts): BlitzServer {
             if (ch.tries[uid] !== undefined) return err('challenge_done');
             const ps = ch.ids.map((id) => bank.get(id)).filter((x) => !!x);
             if (ps.length !== ch.ids.length) return err('no_challenge');
-            const run = new Run('challenge', ps, t, ch.times, ch.code);
+            const run = new Run('challenge', ps, t, ch.times, ch.code, conn.coach);
             runs.set(uid, run);
             conn.send(run.msg(t));
             return;
           }
-          const run = new Run('challenge', challengeSet(bank, rec.rating, randomInt(2 ** 31)), t);
+          const run = new Run('challenge', challengeSet(bank, rec.rating, randomInt(2 ** 31)), t, undefined, undefined, conn.coach);
           runs.set(uid, run);
           conn.send(run.msg(t));
           return;

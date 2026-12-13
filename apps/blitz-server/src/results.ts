@@ -21,6 +21,12 @@ export function applyMatch(rec: PlayerRec, m: MatchSummary, now: number, rivals:
   const firstMatch = rec.matches === 0;
   rec.rating = m.rating;
   rec.games = Math.max(rec.games, m.roundsPlayed);
+  if (m.newbie || m.guided) {
+    // Без самостоятельных решений повторяем ступень. Три победы подряд без подсказок — выпуск.
+    const solved = m.independent ?? 0;
+    rec.training = !solved ? (m.newbie ? 0 : 1) : m.guided || (m.bestStreak >= 3 && solved === m.wins) ? 2 : 1;
+  }
+  if (rec.fun && m.independent && !rec.fun.solo) rec.fun.solo = now;
   rec.matches++;
   if (rec.fun && !rec.fun.done) rec.fun.done = now;
   if (m.won) rec.wins++;
@@ -94,6 +100,7 @@ export function profileOf(rec: PlayerRec, store: Store, now: number): Profile {
     rank: rankOf(rec.rating),
     rankP: rankProgress(rec.rating),
     matches: rec.matches,
+    warmed: rec.warmed,
     wins: rec.wins,
     streak: streakNow(rec.streak, day),
     spare: rec.streak.spare,

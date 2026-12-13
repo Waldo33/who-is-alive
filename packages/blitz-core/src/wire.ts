@@ -1,5 +1,5 @@
 import type { RoundKind } from './match';
-import type { PuzzleView } from './puzzle';
+import type { Brief, Puzzle, PuzzleView } from './puzzle';
 import type { Theme } from './bank';
 import type { PmView } from './premiere';
 
@@ -16,6 +16,7 @@ export interface Profile {
   /** 0..1 до следующего разряда. */
   rankP: number;
   matches: number;
+  warmed?: boolean;
   wins: number;
   streak: number;
   spare: number;
@@ -100,15 +101,17 @@ export type ServerMsg =
   | { t: 'lobby'; code: string; you: number; host: number; seats: SeatView[]; settings: RoomSettings }
   /** in — мс до первого раунда, pauseMs — пауза между раундами (для отсчёта; у старого сервера нет). */
   | { t: 'start'; slot: number; players: MatchPlayerView[]; target: number; roundMs: number; newbie: boolean; in?: number; pauseMs?: number }
-  | { t: 'round'; n: number; kind: RoundKind; in: number; who: number[] }
+  | { t: 'practice'; puzzle: Puzzle }
+  | { t: 'prepare'; brief: Brief; ms: number }
+  | { t: 'round'; brief?: Brief; theme?: Theme; n: number; kind: RoundKind; in: number; who: number[] }
   | { t: 'show'; n: number; idx: number; view: PuzzleView; left: number }
   | { t: 'reply'; reply: string; fen: string }
   | { t: 'wrong'; slot: number; ms: number; out: boolean }
   /** Удар по льду засчитан: заморозка ещё ms (0 — лёд разбит). */
   | { t: 'thaw'; ms: number }
   | { t: 'hint'; sq: string }
-  | { t: 'won'; n: number; slot: number; ms: number; points: number; bonus: string[]; solution: string[]; scores: number[] }
-  | { t: 'timeout'; n: number; solution: string[] }
+  | { t: 'won'; review?: Puzzle; n: number; slot: number; ms: number; points: number; bonus: string[]; solution: string[]; scores: number[] }
+  | { t: 'timeout'; review?: Puzzle; n: number; solution: string[] }
   | { t: 'end'; winner: number; rows: ResultRow[]; mine: MyResult | null }
   | { t: 'react'; slot: number; r: number }
   /** Задачник дня / вызов: задача i из 5. */
@@ -132,7 +135,10 @@ export type ServerMsg =
 /** Телефон → сервер. */
 export type ClientMsgT =
   /** src — метка источника для воронки (кнопка бота `?start=s_<метка>`, сайт `?src=`), funnel.ts сервера. */
-  | { t: 'hello'; init: string; lang?: string; src?: string }
+  | { t: 'hello'; coach?: boolean; init: string; lang?: string; src?: string }
+  | { t: 'practice'; lesson?: boolean }
+  | { t: 'learned'; stage: 'warm' | 'solo' }
+  | { t: 'resume'; n: number }
   | { t: 'play'; theme?: Theme }
   | { t: 'create' }
   | { t: 'join'; code: string }

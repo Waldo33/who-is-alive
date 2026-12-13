@@ -24,7 +24,7 @@ describe('воронка Блиц-клуба', () => {
 
   it('этапы: открыл → начал → доиграл → вернулся назавтра; D1 считается только у тех, у кого завтра уже было', () => {
     const a = newPlayer('1', 'Аня', 'ru', T0);
-    a.fun = { src: 'shorts', start: T0 + 1000, done: T0 + 300_000 };
+    a.fun = { src: 'shorts', start: T0 + 1000, warm: T0 + 500, solo: T0 + 600, done: T0 + 300_000, second: T0 + 301_000 };
     const b = newPlayer('2', 'Боря', 'ru', T0);
     b.fun = { src: 'shorts' };
     const old = newPlayer('3', 'Вера', 'ru', T0); // до замера — без fun, не считается
@@ -39,6 +39,7 @@ describe('воронка Блиц-клуба', () => {
     expect(v('opened')).toBe(2);
     expect(v('started')).toBe(1);
     expect(v('finished')).toBe(1);
+    for (const stage of ['warm', 'solo', 'second', 'solo_second']) expect(v(stage)).toBe(1);
     expect(v('d1_ready')).toBe(2);
     expect(v('d1')).toBe(1);
     expect(v('d7_ready')).toBe(0);

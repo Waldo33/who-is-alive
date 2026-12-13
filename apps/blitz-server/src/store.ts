@@ -22,6 +22,8 @@ export interface PlayerRec {
   /** Раундов сыграно (коэффициент рейтинга). */
   games: number;
   matches: number;
+  training?: 0 | 1 | 2;
+  warmed?: boolean;
   wins: number;
   streak: Streak;
   plan?: Plan;

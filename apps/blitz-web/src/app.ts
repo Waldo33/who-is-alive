@@ -1,3 +1,5 @@
+import { Practice, objective } from './coach';
+import type { Brief, Puzzle } from '@kto/blitz-core';
 import { PAL, PLAYER_COLORS } from '@kto/assets';
 import { RANKS, REACTIONS, THEMES, rankProgress } from '@kto/blitz-core';
 import type { ClientMsgT, MatchPlayerView, MyResult, PmView, Profile, PuzzleView, RoomSettings, RoundKind, SeatView, ServerMsg, Theme } from '@kto/blitz-core';
@@ -44,7 +46,7 @@ const BX = (W - BOARD_PX) / 2;
  * статусы. Каждый кадр экран рисуется заново (canvas 360×H), кнопки объявляются заново (ui.ts).
  * Всё решает сервер: телефон только показывает и шлёт ходы.
  */
-type Screen = 'boot' | 'outside' | 'menu' | 'lobby' | 'match' | 'result' | 'run' | 'runDone' | 'stickers' | 'badges' | 'board' | 'settings';
+type Screen = 'practice' | 'boot' | 'outside' | 'menu' | 'lobby' | 'match' | 'result' | 'run' | 'runDone' | 'stickers' | 'badges' | 'board' | 'settings';
 
 interface Banner {
   title: string;
@@ -57,6 +59,11 @@ interface Banner {
 }
 
 interface MatchState {
+  brief?: Brief;
+  theme?: Theme;
+  independent: number;
+  firstMate: boolean;
+  assisted: boolean;
   slot: number;
   players: MatchPlayerView[];
   target: number;
@@ -188,6 +195,10 @@ export class App {
   }
 
   send(m: ClientMsgT): void {
+    if (!this.skipped && this.screen === 'menu' && this.me?.newbie && !this.me.warmed &&
+        (m.t === 'play' || m.t === 'daily' || (m.t === 'challenge' && !m.code))) {
+      return this.startPractice(m);
+    }
     this.net.send(m);
   }
 
@@ -217,6 +228,9 @@ export class App {
     this.replay = null;
     // уйти со стола; сервер в ответ пришлёт свежий профиль (рейтинг, стикеры, план)
     if (['match', 'lobby', 'run', 'result', 'runDone'].includes(this.screen)) this.send({ t: 'leave' });
+    this.practice = null;
+    this.pendingEnd = null;
+    this.preparing = null;
     this.match = null;
     this.run = null;
     this.clearSolution();
@@ -269,10 +283,23 @@ export class App {
         if (this.screen !== 'lobby') this.go('lobby');
         return;
       }
+      case 'practice':
+        if (this.screen === 'practice') this.exercise(m.puzzle, now);
+        return;
+      case 'prepare':
+        this.runMsgAt = now;
+        this.clearSolution();
+        this.board.mode = 'off';
+        this.preparing = m.brief;
+        this.go('run');
+        return;
       case 'start':
+        this.practice = null;
+        this.clearSolution();
         this.replay = null;
         closeReplay();
         this.match = {
+          independent: 0, firstMate: false, assisted: false,
           slot: m.slot,
           players: m.players,
           target: m.target,
@@ -292,7 +319,7 @@ export class App {
           pauseMs: m.pauseMs ?? 0,
           tick: '',
         };
-        // отсчёт до первой задачи: «3-2-1» поверх доски
+        // Начало матча до объявления первой задачи
         if (m.in) this.match.openAt = now + m.in + (m.players[m.slot]?.delay ?? 0);
         this.result = null;
         this.board.mode = 'off';
@@ -304,6 +331,9 @@ export class App {
         const ma = this.match;
         if (!ma) return;
         this.clearSolution();
+        ma.brief = m.brief;
+        ma.theme = m.theme;
+        ma.assisted = false;
         ma.n = m.n;
         ma.kind = m.kind;
         ma.who = m.who;
@@ -326,21 +356,23 @@ export class App {
         const ma = this.match;
         if (!ma) return;
         ma.view = m.view;
+        this.banner = null;
         ma.until = now + m.left;
         this.showPuzzle(m.view, now, ma.kind === 'find' ? 'find' : 'move');
         if (ma.kind === 'fog')
           setTimeout(() => {
+            if (this.match?.view !== m.view || ma.over) return;
             this.board.fog = true;
             audio().play('fog');
           }, 3000 + 400);
         return;
       }
       case 'reply':
-        setTimeout(() => {
+        this.solutionTimers.push(setTimeout(() => {
           this.board.play(m.reply, performance.now(), 200);
           audio().play('reply');
           if (this.board.chess.inCheck()) setTimeout(() => audio().play('check'), 120);
-        }, 250);
+        }, 250));
         return;
       case 'wrong': {
         const mine = this.screen === 'run' || (this.match && m.slot === this.match.slot);
@@ -384,6 +416,7 @@ export class App {
         if (this.board.frozenUntil > now) this.board.frozenUntil = now + m.ms;
         return;
       case 'hint':
+        if (this.match) this.match.assisted = true;
         this.board.hint = m.sq;
         return;
       case 'won': {
@@ -415,6 +448,11 @@ export class App {
         }
         if (ma.pauseMs) ma.openAt = now + ma.pauseMs + (ma.players[ma.slot]?.delay ?? 0);
         if (mine) {
+          if (!ma.assisted) ma.independent++;
+          if (ma.view?.mate && ma.kind !== 'find' && !ma.firstMate) {
+            ma.firstMate = true;
+            if (ma.newbie && this.me?.newbie) this.banner.title = this.lang === 'ru' ? 'ПЕРВЫЙ МАТ!' : 'FIRST MATE!';
+          }
           // мат — удар и падающий король, салют чуть позже (пауза на ударе)
           const hit = this.mateHit(now, true);
           const go = () => {
@@ -427,7 +465,8 @@ export class App {
         } else {
           haptic('warning');
           audio().play('rival');
-          this.playSolution(m.solution);
+          if (m.review) this.exercise(m.review, now, true);
+          else this.playSolution(m.solution);
         }
         return;
       }
@@ -444,10 +483,15 @@ export class App {
         this.board.fog = false;
         this.banner = { title: this.t.big.timeout, color: PAL.slate, at: now, until: now + 2600, low: true };
         audio().play('roundLose');
-        this.playSolution(m.solution);
+        if (m.review) this.exercise(m.review, now, true);
+        else this.playSolution(m.solution);
         return;
       }
       case 'end': {
+        if (this.practice?.review) {
+          this.pendingEnd = m;
+          return;
+        }
         if (this.match) this.match.openAt = 0;
         this.result = { winner: m.winner, rows: m.rows, mine: m.mine, at: now };
         // «Видео партии»: сервер монтирует, пока разворачиваются итоги (нет взятых раундов — ответит none)
@@ -471,6 +515,7 @@ export class App {
         this.match?.reacts.push({ slot: m.slot, r: m.r, at: now });
         return;
       case 'run': {
+        this.preparing = null;
         this.runMsgAt = now;
         const fresh = !this.run || this.run.i !== m.i || this.run.kind !== m.kind;
         this.run = {
@@ -526,6 +571,7 @@ export class App {
       }
       case 'error':
         this.say(this.t.err[m.error] ?? m.error);
+        if (this.screen === 'practice' && !this.practice) this.back();
         if (m.error === 'auth') this.go('outside');
         return;
       default:
@@ -651,6 +697,8 @@ export class App {
     audio().play(cap ? 'capture' : 'move');
     if (this.board.chess.inCheck() && !this.board.chess.isCheckmate()) setTimeout(() => audio().play('check'), 120);
     haptic('light');
+    if (this.practice) return this.practiceMove(this.practice, uci, performance.now());
+    this.board.hint = null;
     this.send({ t: 'move', uci });
   }
 
@@ -678,8 +726,7 @@ export class App {
     return true;
   }
 
-  private playSolution(sol: string[]): void {
-    const v = this.match?.view;
+  private playSolution(sol: string[], v = this.match?.view): void {
     if (!v) return;
     this.clearSolution();
     this.board.setPosition(v.fen, v.color as Side);
@@ -688,7 +735,7 @@ export class App {
         setTimeout(() => {
           this.board.play(mv, performance.now(), 220);
           audio().play('reply');
-          if (i === sol.length - 1) setTimeout(() => this.mateHit(performance.now(), false), 240);
+          if (i === sol.length - 1) this.solutionTimers.push(setTimeout(() => this.mateHit(performance.now(), false), 240));
         }, 300 + i * 550),
       ),
     );
@@ -705,7 +752,7 @@ export class App {
     const now = performance.now();
     const b = this.ui.hit(px, py);
     this.ui.pressed = b?.id ?? null;
-    if (!b && (this.screen === 'match' || this.screen === 'run')) this.board.down(px, py, now);
+    if (!b && (this.screen === 'match' || this.screen === 'run' || this.screen === 'practice')) this.board.down(px, py, now);
   }
 
   moveTo(px: number, py: number): void {
@@ -726,7 +773,7 @@ export class App {
       b.on();
       return;
     }
-    if (this.screen === 'match' || this.screen === 'run') this.board.up(px, py, now);
+    if (this.screen === 'match' || this.screen === 'run' || this.screen === 'practice') this.board.up(px, py, now);
   }
 
   // ——— кадр ———
@@ -740,6 +787,9 @@ export class App {
     gx.g.save();
     gx.g.translate(sh.x, sh.y);
     switch (this.screen) {
+      case 'practice':
+        this.drawPractice(now);
+        break;
       case 'boot':
         text(gx.g, this.t.big.title, W / 2, gx.h / 2 - 30, { scale: 3, color: PAL.amber, align: 'center' });
         text(gx.g, this.online ? '…' : this.t.connecting, W / 2, gx.h / 2 + 10, { color: PAL.slate, align: 'center' });
@@ -793,7 +843,7 @@ export class App {
     }
     // часы последних секунд раунда
     const ma = this.match;
-    if (this.screen === 'match' && ma?.view && !ma.over) {
+    if (this.screen === 'match' && ma?.view && !ma.newbie && !ma.over) {
       const left = Math.ceil((ma.until - now) / 1000);
       if (left <= 5 && left > 0 && left !== this.lastTick) {
         this.lastTick = left;
@@ -928,6 +978,175 @@ export class App {
     this.ui.button(this.gx, 'tg', 30, by, W - 60, 44, this.t.big.openTg, () => openLink(`https://t.me/${this.bot ?? BOT_FALLBACK}?startapp=s_${sourceTag() ?? 'site'}`), 'main');
   }
 
+  private pendingEnd: Extract<ServerMsg, { t: 'end' }> | null = null;
+  private practice: Practice | null = null;
+  private skipped = false;
+  private lesson = 0;
+  private solved = 0;
+  private afterLesson: ClientMsgT | null = null;
+  private preparing: Brief | null = null;
+
+  private startPractice(after: ClientMsgT | null): void {
+    this.afterLesson = after;
+    this.lesson = after ? 1 : 0;
+    this.solved = 0;
+    this.go('practice');
+    this.nextExercise();
+  }
+
+  private nextExercise(): void {
+    this.clearSolution();
+    this.board.mode = 'off';
+    this.practice = null;
+    this.send({ t: 'practice', lesson: !!this.lesson });
+  }
+
+  private finishLesson(): void {
+    const next = this.afterLesson;
+    this.afterLesson = null;
+    this.skipped = true;
+    this.back();
+    if (next) this.net.send(next);
+  }
+
+  private exercise(puzzle: Puzzle, now: number, review = false): void {
+    this.clearSolution();
+    this.practice = new Practice(puzzle, now + 2000, review ? 0 : this.lesson, review);
+    const v = this.practice.view;
+    this.board.setPosition(v.fen, v.color);
+    this.board.frozenUntil = 0;
+    this.board.fog = false;
+    this.board.mode = 'off';
+  }
+
+  private practiceMove(p: Practice, uci: string, now: number): void {
+    if (p.status !== 'playing') return;
+    const step = p.solve.step(uci);
+    this.board.hint = null;
+    if (step.r === 'wrong') {
+      this.board.setPosition(p.solve.chess.fen(), p.view.color);
+      if (p.assisted) this.board.hint = p.solve.from;
+      audio().play('wrong');
+      this.say(this.t.newbieWrong, 850);
+      return;
+    }
+    this.board.mode = 'off';
+    if (step.r === 'ok') {
+      this.solutionTimers.push(setTimeout(() => {
+        this.board.play(step.reply, performance.now(), 200);
+        audio().play('reply');
+        this.board.mode = 'move';
+      }, 300));
+      return;
+    }
+    p.status = 'solved';
+    p.spent = now - p.openAt;
+    this.solved++;
+    if (!p.assisted) this.send({ t: 'learned', stage: 'solo' });
+    if (p.lesson === 3) {
+      this.send({ t: 'learned', stage: 'warm' });
+      if (this.me) this.me.warmed = true;
+    }
+    audio().play('roundWin');
+    this.celebrate(now, 0, false, 0.65);
+    haptic('success');
+  }
+
+  private drawBrief(v: Brief, kind: RoundKind = 'normal', explain = false, theme?: Theme, label = ''): void {
+    const gx = this.gx;
+    const cy = Math.floor(gx.h / 2);
+    const { turn, goal, help, topic } = objective(this.t, this.lang, v, kind, explain, theme);
+    gx.panel(8, cy - 114, W - 16, 228, PAL.night, PAL.amber);
+    const line = (s: string, y: number, color: string, scale = 1) =>
+      text(gx.g, s, W / 2, cy + y, { color, scale, align: 'center' });
+    line([label, topic].filter(Boolean).join(' · '), -90, PAL.mist);
+    line(turn.toUpperCase(), -54, PAL.white, 2);
+    line(goal.toUpperCase(), -8, PAL.yellow, measure(goal, 3) <= W - 32 ? 3 : 2);
+    wrap(help, W - 48, 1).forEach((s, i) => line(s, 48 + i * 14, PAL.cyan));
+  }
+
+  private drawPractice(now: number): void {
+    const gx = this.gx;
+    const p = this.practice;
+    const ru = this.lang === 'ru';
+    const title = ru ? 'РАЗМИНКА' : 'WARM-UP';
+    if (!p) {
+      this.backBtn();
+      this.header(title);
+      return;
+    }
+    const label = p.review ? (ru ? 'БЕЗ ОЧКОВ' : 'UNSCORED') : p.lesson ? title + ' ' + p.lesson + '/3' : title;
+    if (p.status === 'brief') {
+      if (now < p.openAt) return this.drawBrief(p.view, 'normal', true, undefined, label);
+      p.status = 'playing';
+      this.board.mode = 'move';
+      if (p.lesson === 1) this.board.hint = p.solve.from;
+    }
+    const { turn, goal } = objective(this.t, this.lang, p.view, 'normal', true);
+    const top = Math.floor((gx.h - 520) / 2);
+    const line = (s: string, y: number, color: string = PAL.white) =>
+      text(gx.g, s, W / 2, y + top, { align: 'center', color });
+    line(label, 10, PAL.amber);
+    if (!p.review) this.backBtn();
+    if (p.lesson) this.ui.button(gx, 'skip', W - 94, 6, 86, 22, ru ? 'Пропустить' : 'Skip', () => this.finishLesson(), 'ghost', 1);
+    line(turn + ' · ' + goal, 34);
+    if (p.lesson === 3 && p.status === 'playing') {
+      const left = Math.ceil((p.openAt + 20000 - now) / 1000);
+      line(left > 0 ? (ru ? 'Цель — 20 с · Осталось ' : 'Target 20s · Left ') + left : (ru ? 'Продолжай без спешки' : 'Take your time'), 53, PAL.cyan);
+    } else if (p.review) line(this.banner?.title ?? '', 53, PAL.cyan);
+    else line(ru ? 'Без таймера и рейтинга' : 'Untimed · Unrated', 53, PAL.mist);
+    this.board.x = BX;
+    this.board.y = top + 76;
+    this.board.draw(gx, now);
+    const button = (id: string, s: string, x: number, width: number, action: () => void, main = false) =>
+      this.ui.button(gx, id, x, top + 460, width, 44, s, action, main ? 'main' : 'second', measure(s, 2) > width - 12 ? 1 : 2);
+    const resume = () => {
+      this.clearSolution();
+      this.practice = null;
+      this.board.mode = 'off';
+      if (this.pendingEnd) {
+        const end = this.pendingEnd;
+        this.pendingEnd = null;
+        this.onMsg(end);
+      } else this.send({ t: 'resume', n: this.match!.n });
+    };
+    if (p.status === 'solved' || p.status === 'demo') {
+      const msg = p.view.mate ? (ru ? 'Мат!' : 'Mate!') : (ru ? 'Верно!' : 'Solved!');
+      const time = fmtS(p.spent) + ' ' + this.t.s;
+      const count = !p.lesson && !p.review ? (ru ? 'Решено ' : 'Total ') + this.solved + ' · ' : '';
+      line(p.status === 'demo' ? (ru ? 'Решение' : 'Solution') : count + msg + (p.review ? '' : ' · ' + time), 438, PAL.green);
+      const next = () => {
+        if (p.review) return resume();
+        if (p.lesson && p.status === 'solved') this.lesson++;
+        this.nextExercise();
+      };
+      if (p.lesson === 3 && p.status === 'solved') button('blitz', ru ? 'НАЧАТЬ ИГРУ' : 'START', 12, 336, () => this.finishLesson(), true);
+      else if (!p.lesson && !p.review && this.solved >= 3) {
+        button('more', ru ? 'Ещё задачу' : 'More', 12, 164, next);
+        button('blitz', ru ? 'В БЛИЦ' : 'BLITZ', 184, 164, () => { this.back(); this.send({ t: 'play' }); }, true);
+      } else button('next', ru ? 'ДАЛЬШЕ' : 'NEXT', 12, 336, next, true);
+      return;
+    }
+    const offer = p.status === 'offer';
+    const hint = ru ? 'Коснись фигуры, затем клетки' : 'Tap a piece, then a square';
+    line(offer ? (ru ? 'Хочешь дорешать?' : 'Finish the puzzle?') : p.lesson === 1 ? hint : p.assisted ? (ru ? 'Ходи выделенной фигурой' : 'Move the highlighted piece') : '', 438, PAL.mist);
+    button('hint', offer ? (ru ? 'Дорешать' : 'Try it') : (ru ? 'Подсказка' : 'Hint'), 10, p.review ? 118 : 164, () => {
+      if (offer) {
+        p.status = 'playing';
+        this.board.mode = 'move';
+      } else {
+        p.assisted = true;
+        this.board.hint = p.solve.from;
+      }
+    }, true);
+    button('demo', ru ? 'Решение' : 'Solution', p.review ? 134 : 184, p.review ? 110 : 164, () => {
+      this.board.mode = 'off';
+      p.status = 'demo';
+      this.playSolution(p.puzzle.moves.slice(1), p.view);
+    });
+    if (p.review) button('resume', ru ? 'Дальше' : 'Next', 250, 100, resume);
+  }
+
   private drawMenu(now: number): void {
     const gx = this.gx;
     const g = gx.g;
@@ -993,40 +1212,26 @@ export class App {
       text(g, me.streak ? this.t.streak(me.streak) : this.t.noStreak, 64, y + 52, { color: me.streak ? PAL.orange : PAL.slate });
       y += 72 + k * 6;
     }
-    const bw = W - 40;
-    const tall = h >= 620 ? 8 : 0;
-    // три кнопки с подписями — посередине свободного места над нижним рядом
-    const pm = me?.pm && Date.now() < PM_HIDE ? me.pm : null;
-    const planH = me ? 16 + me.plan.length * 22 + 14 + (pm ? 26 : 0) : 0;
-    const block = 52 + 44 * 2 + tall * 3 + 3 * 18 + 2 * 14 + planH;
-    y = Math.max(y + 4, Math.round(y + (h - 48 - y - block) / 2));
-    const hint = (s: string, at: number) => text(g, s, W / 2, at, { color: PAL.mist, align: 'center' });
-    // меню — три дела: вызов (главная кнопка), игра с друзьями, задачник дня; партий с ботами из меню нет
-    this.ui.button(gx, 'challenge', 20, y, bw, 52 + tall, this.t.big.challenge, () => this.send({ t: 'challenge' }), 'main');
-    // блик по главной кнопке раз в 3 секунды
-    const sh = (now % 3000) / 600;
-    if (sh < 1 && this.ui.pressed !== 'challenge') {
-      const sx = 20 + Math.round(sh * (bw + 40)) - 20;
-      for (let i = 0; i < 6; i++) {
-        const bx = sx + i * 2 - (i >> 1);
-        if (bx > 22 && bx < 20 + bw - 4) gx.box(bx, y + 4, 2, 44 + tall - 6, i % 3 === 0 ? PAL.white : PAL.yellow);
-      }
-    }
-    hint(this.t.menuHint.challenge, y + 56 + tall);
-    y += 52 + tall + 18 + 14;
-    this.ui.button(gx, 'friends', 20, y, bw, 44 + tall, this.t.big.friends, () => this.send({ t: 'create' }), 'second');
-    hint(this.t.menuHint.friends, y + 48 + tall);
-    y += 44 + tall + 18 + 14;
+    const ru = this.lang === 'ru';
     const daily = me?.daily;
-    // пройден — кнопка открывает таблицу дня (место среди всех и среди друзей)
-    this.ui.button(gx, 'daily', 20, y, bw, 44 + tall, daily ? this.t.big.table : this.t.big.daily, () => (daily ? this.openBoard() : this.send({ t: 'daily' })), daily ? 'ghost' : 'second');
-    if (daily)
-      text(g, this.t.dailyDone(daily.place, daily.of), W / 2, y + 48 + tall, {
-        color: PAL.green,
-        align: 'center',
-      });
-    else hint(this.t.menuHint.daily, y + 48 + tall);
-    y += 44 + tall + 18 + 14;
+    const pm = me?.pm && Date.now() < PM_HIDE ? me.pm : null;
+    const planH = me ? 26 + me.plan.length * 22 + (pm ? 26 : 0) : 0;
+    const row = Math.min(92, Math.floor((h - 48 - y - planH) / 3));
+    y += Math.max(4, Math.floor((h - 44 - y - planH - 3 * row) / 2));
+    const action = (id: string, label: string, x: number, width: number, on: () => void, main = false) =>
+      this.ui.button(gx, id, x, y, width, row - 26, label, on, main ? 'main' : 'second', measure(label, 2) > width - 10 ? 1 : 2);
+    const caption = (s: string) => text(g, s, W / 2, y + row - 19, { color: PAL.mist, align: 'center' });
+    action('play', ru ? 'БЛИЦ' : 'BLITZ', 16, 160, () => this.send({ t: 'play' }), true);
+    action('practice', ru ? 'РАЗМИНКА' : 'WARM-UP', 184, 160, () => this.startPractice(null));
+    caption(ru ? 'С ботами          Без спешки' : 'Race bots          Untimed');
+    y += row;
+    action('challenge', this.t.big.challenge, 16, 160, () => this.send({ t: 'challenge' }));
+    action('friends', ru ? 'ДРУЗЬЯ' : 'FRIENDS', 184, 160, () => this.send({ t: 'create' }));
+    caption(ru ? '5 задач на время     Стол на 2–4' : '5 timed puzzles     Table for 2–4');
+    y += row;
+    action('daily', daily ? this.t.big.table : this.t.big.daily, 16, 328, () => daily ? this.openBoard() : this.send({ t: 'daily' }));
+    caption(daily ? this.t.dailyDone(daily.place, daily.of) : this.t.menuHint.daily);
+    y += row;
     // план на день — задания по тем же трём делам; строка открывает карточку «как выполнить»
     if (me) {
       const ph = 16 + me.plan.length * 22;
@@ -1309,6 +1514,7 @@ export class App {
   }
 
   private drawMatch(now: number): void {
+    if (this.practice?.review) return this.drawPractice(now);
     const ma = this.match;
     if (!ma) return;
     const gx = this.gx;
@@ -1319,31 +1525,40 @@ export class App {
     let y = 56 + top;
     // строка раунда и таймер
     const kindName = this.t.kind[ma.kind];
-    text(g, `${this.t.big.round} ${Math.max(1, ma.n)}${kindName ? ` · ${kindName}` : ''}`, 20, y, { color: ma.kind === 'normal' ? PAL.mist : PAL.yellow });
+    const label = [this.t.big.round + ' ' + ma.n, kindName].filter(Boolean).join(' · ');
+    const explain = ma.newbie || (!!ma.theme && ma.theme !== 'mix');
+    if (ma.brief && !ma.view && !ma.over && !ma.out) return this.drawBrief(ma.brief, ma.kind, explain, ma.theme, label);
+    if (ma.view && !ma.over) {
+      const o = objective(this.t, this.lang, ma.view, ma.kind, explain, ma.theme);
+      text(g, o.turn + ' · ' + o.goal, 12, y, { color: PAL.white });
+    } else text(g, `${this.t.big.round} ${Math.max(1, ma.n)}${kindName ? ` · ${kindName}` : ''}`, 20, y, { color: ma.kind === 'normal' ? PAL.mist : PAL.yellow });
     if (ma.view && !ma.over) {
       const left = Math.max(0, ma.until - now);
       const ball = ma.kind === 'matchball';
       // последние 5 секунд: полоса толстеет на каждом ударе сердца
-      const beat = left < 5000 && left % 1000 > 800 ? 2 : 0;
+      const beat = !ma.newbie && left < 5000 && left % 1000 > 800 ? 2 : 0;
       text(g, `${Math.ceil(left / 1000)}`, W - 20, y - (beat ? 2 : 0), {
-        color: left < 5000 ? PAL.red : ball ? PAL.yellow : PAL.white,
+        color: !ma.newbie && left < 5000 ? PAL.red : ball ? PAL.yellow : PAL.white,
         align: 'right',
         scale: beat ? 2 : 1,
       });
       gx.box(BX, y + 11 - beat, BOARD_PX, 3 + beat * 2, PAL.ink);
-      gx.box(BX, y + 11 - beat, Math.round((BOARD_PX * left) / ma.roundMs), 3 + beat * 2, left < 5000 ? PAL.red : ball ? PAL.yellow : PAL.amber);
+      gx.box(BX, y + 11 - beat, Math.round((BOARD_PX * left) / ma.roundMs), 3 + beat * 2, !ma.newbie && left < 5000 ? PAL.red : ball ? PAL.yellow : PAL.amber);
     } else if (ma.over && ma.openAt > now) {
       // между раундами: «дальше через 3…2…1» на месте таймера
       const s = Math.ceil((ma.openAt - now) / 1000);
       if (s <= 3) text(g, `${this.t.nextIn} ${s}`, W - 20, y, { color: PAL.amber, align: 'right' });
     }
-    this.countTick(now);
+    if (!ma.newbie && ma.n > 0) this.countTick(now);
     y += 24;
     this.board.x = BX;
     this.board.y = y;
     this.board.draw(gx, now);
     // фора / ожидание доски
-    if (!ma.view && ma.openAt > now && !(this.banner && now < this.banner.until)) this.drawCountdown(ma, y, now);
+    if (!ma.n) {
+      gx.box(BX, y, BOARD_PX, BOARD_PX, PAL.night);
+      text(g, this.t.getReady, W / 2, y + 160, { color: PAL.amber, align: 'center', scale: 2 });
+    } else if (!ma.view && ma.openAt > now && !(this.banner && now < this.banner.until)) this.drawCountdown(ma, y, now);
     if (now < this.board.frozenUntil) {
       gx.panel(80, y + 136, W - 160, 44, PAL.navy, PAL.cyan);
       text(g, this.t.big.frozen, W / 2, y + 144, { color: PAL.white, align: 'center' });
@@ -1357,8 +1572,8 @@ export class App {
       // подпись закрыта табличкой, реакции — под ней
     } else if (ma.out && !ma.over) text(g, this.t.big.out, W / 2, y, { color: PAL.slate, scale: 2, align: 'center' });
     else if (v) {
-      const goal = v.mate ? this.t.mateIn(v.n) : this.t.winIn(v.n);
-      text(g, `${v.color === 'w' ? this.t.moveW : this.t.moveB} · ${goal}`, W / 2, y, { color: PAL.white, align: 'center' });
+      const topic = ma.theme && ma.theme !== 'mix' ? this.t.themes[ma.theme] : '';
+      text(g, [label, topic].filter(Boolean).join(' · '), W / 2, y, { color: PAL.white, align: 'center' });
       if (ma.newbie && ma.n <= 2 && !ma.over) para(g, this.t.newbieHint, 24, y + 14, W - 48, { color: PAL.mist, lh: 13 });
     }
     y += ma.over ? 64 : 40;
@@ -1370,7 +1585,7 @@ export class App {
       for (let r = 0; r < REACTIONS; r++) this.ui.button(gx, `r${r}`, 20 + r * (rw + 2), ry, rw - 2, 22, this.t.reactions[r], () => this.send({ t: 'react', r }), 'ghost', 1);
     }
     this.drawBanner(now, lowBanner ? Math.min(this.board.y + BOARD_PX + 4, gx.h - 62) : this.board.y + 110);
-    this.drawPressure(ma, now);
+    if (!ma.newbie) this.drawPressure(ma, now);
   }
 
   /**
@@ -1502,7 +1717,17 @@ export class App {
       fx.burst(W / 2, y + 12, now, 50);
       fx.shake(now, 2, 220);
     }
-    y += 36;
+    if (ma.independent || (ma.firstMate && ma.newbie)) {
+      const ru = this.lang === 'ru';
+      const badge = ma.firstMate && ma.newbie ? (ru ? 'Мат!' : 'Mate!') : '';
+      const solved = ma.independent ? (ru ? 'Без подсказки — ' : 'Unaided — ') + ma.independent : '';
+      text(g, [badge, solved].filter(Boolean).join(' · '), W / 2, y + 26, { color: PAL.green, align: 'center' });
+    }
+    y += 40;
+    // Награды появляются позже кнопок. Оставляем кнопки на месте даже на экране 360×520.
+    const by = gx.h - 104;
+    const rowH = gx.h < 620 ? 30 : 40;
+    const pad = (rowH - 22) / 2;
     let t = 350;
     order.forEach((o, k) => {
       const at = t + k * 220;
@@ -1513,13 +1738,13 @@ export class App {
       }
       const slide = Math.round(Math.max(0, 1 - (el - at) / 180) * W);
       const x = 16 + slide;
-      gx.panel(x, y + k * 40, W - 32, 34, o.i === ma.slot ? PAL.dusk : PAL.night, PLAYER_COLORS[o.i] ?? PAL.white);
-      text(g, `${k + 1}`, x + 10, y + k * 40 + 9, { color: k === 0 ? PAL.yellow : PAL.amber, scale: 2 });
-      text(g, [...o.nick].slice(0, 10).join(''), x + 34, y + k * 40 + 9, { color: PAL.white, scale: 2 });
-      if (o.fastest) text(g, `${fmtS(o.fastest)} ${this.t.s}`, x + W - 82, y + k * 40 + 13, { color: PAL.slate, align: 'right' });
-      text(g, String(o.score), x + W - 42, y + k * 40 + 9, { color: PAL.white, scale: 2, align: 'right' });
+      gx.panel(x, y + k * rowH, W - 32, rowH - 5, o.i === ma.slot ? PAL.dusk : PAL.night, PLAYER_COLORS[o.i] ?? PAL.white);
+      text(g, `${k + 1}`, x + 10, y + k * rowH + pad, { color: k === 0 ? PAL.yellow : PAL.amber, scale: 2 });
+      text(g, [...o.nick].slice(0, 10).join(''), x + 34, y + k * rowH + pad, { color: PAL.white, scale: 2 });
+      if (o.fastest) text(g, `${fmtS(o.fastest)} ${this.t.s}`, x + W - 82, y + k * rowH + pad + 4, { color: PAL.slate, align: 'right' });
+      text(g, String(o.score), x + W - 42, y + k * rowH + pad, { color: PAL.white, scale: 2, align: 'right' });
     });
-    y += order.length * 40 + 6;
+    y += order.length * rowH + 6;
     t += order.length * 220 + 150;
     const m = r.mine;
     if (m && el >= t) {
@@ -1610,6 +1835,7 @@ export class App {
       if (m.stickers.length && el >= t) {
         text(g, this.t.newStickers, 20, y, { color: PAL.yellow });
         y += 12;
+        const size = Math.min(68, by - y - 6);
         m.stickers.slice(0, 5).forEach((id, i) => {
           const at = t + 200 + i * 260;
           if (el < at) return;
@@ -1620,12 +1846,10 @@ export class App {
           const k2 = Math.min(1, (el - at) / 260);
           const jump = Math.round(Math.sin(k2 * Math.PI) * 14);
           const bob = k2 >= 1 ? Math.round(Math.sin(now / 200 + i) * 2) : 0;
-          g.drawImage(this.stickerTile(id, 68), 12 + i * 68, y - jump + bob);
+          g.drawImage(this.stickerTile(id, 68), 12 + i * 68, y - jump + bob, size, size);
         });
-        y += 74;
       }
     }
-    const by = Math.max(y + 6, gx.h - 104);
     this.ui.button(gx, 'again', 16, by, W - 32, 48, this.t.big.again, () => this.send({ t: 'again' }), 'main');
     // «Видео партии» — рядом с «В меню», пока монтируется — неактивна с надписью «Монтаж…»
     const rp = this.replay;
@@ -1663,6 +1887,7 @@ export class App {
   }
 
   private drawRun(now: number): void {
+    if (this.preparing) return this.drawBrief(this.preparing);
     const r = this.run;
     if (!r) return;
     const gx = this.gx;
@@ -1686,13 +1911,12 @@ export class App {
       const pop = i === r.i - 1 && fresh < 500;
       gx.box(20 + i * 14 - (pop ? 1 : 0), y + 14 - (pop ? 2 : 0), 10 + (pop ? 2 : 0), 6 + (pop ? 2 : 0), pop && (fresh >> 6) % 2 === 0 ? PAL.white : i < r.i ? PAL.green : i === r.i ? PAL.amber : PAL.dusk);
     }
-    y += 30;
+    const o = objective(this.t, this.lang, r.view);
+    text(g, o.turn + ' · ' + o.goal, W / 2, y + 32, { color: PAL.white, align: 'center' });
+    y += 52;
     this.board.x = BX;
     this.board.y = y;
     this.board.draw(gx, now);
-    y += BOARD_PX + 12;
-    const v = r.view;
-    text(g, `${v.color === 'w' ? this.t.moveW : this.t.moveB} · ${v.mate ? this.t.mateIn(v.n) : this.t.winIn(v.n)}`, W / 2, y, { color: PAL.white, align: 'center' });
   }
 
   private drawRunDone(): void {

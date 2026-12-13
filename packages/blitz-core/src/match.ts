@@ -35,6 +35,8 @@ export interface MatchCfg {
   introMs: number;
   /** Заморозка доски после ошибки. */
   freezeMs: number;
+  guided?: boolean;
+  review?: boolean;
   /** Удар по льду сокращает заморозку на chipMs, но не короче thawMinMs от ошибки. */
   chipMs: number;
   thawMinMs: number;
@@ -71,9 +73,11 @@ export const DEFAULT_CFG: MatchCfg = {
 export const NEWBIE_CFG: Partial<MatchCfg> = { target: 5, maxRounds: 10, specialEvery: 0, newbie: true, handicap: false };
 
 /** Через сколько новичку подсвечивается нужная фигура. */
-export const HINT_MS = 10_000;
-/** ИИ в первых раундах первого матча новичка не решает быстрее. */
-export const NEWBIE_AI_MIN_MS = 15_000;
+export const HINT_MS = 7_000;
+export const BRIEF_MS = 2000;
+/** ИИ во всех раундах первого матча новичка не решает быстрее. */
+export const NEWBIE_AI_MIN_MS = 25_000;
+export const GUIDED_CFG: Partial<MatchCfg> = { target: 5, maxRounds: 10, guided: true, freezeMs: 1000, thawMinMs: 500, handicap: false };
 
 export interface PlayerSpec {
   nick: string;
@@ -90,6 +94,7 @@ export interface MPlayer extends PlayerSpec {
   streak: number;
   bestStreak: number;
   wins: number;
+  independent?: number;
   wrongs: number;
   /** Самое быстрое решение, мс. */
   fastest: number;
@@ -171,6 +176,7 @@ export class BlitzMatch {
   used = new Set<string>();
   winner = -1;
   timeouts = 0;
+  reviewing = false;
   private nextAt: number;
   private out: MatchEvent[] = [];
 
@@ -220,8 +226,8 @@ export class BlitzMatch {
 
   /** Сделать шаг времени: события, накопленные к `now`. */
   tick(now: number): MatchEvent[] {
-    if (this.phase === 'end') return this.flush();
-    if ((this.phase === 'intro' || this.phase === 'pause') && now >= this.nextAt) this.startRound(now);
+    if (this.phase === 'end' || this.reviewing) return this.flush();
+    if ((this.phase === 'intro' || this.phase === 'pause') && now >= this.nextAt - BRIEF_MS) this.startRound(now);
     const r = this.round;
     if (this.phase === 'round' && r) {
       for (const slot of r.who) {
@@ -229,7 +235,7 @@ export class BlitzMatch {
         const lane = r.lanes.get(slot)!;
         const shownAt = r.at + p.delay;
         if (!lane.shown && now >= shownAt) this.show(slot, lane);
-        if (this.cfg.newbie && !p.ai && !lane.hinted && lane.shown && now >= shownAt + HINT_MS) {
+        if ((this.cfg.newbie || this.cfg.guided) && !p.ai && !lane.out && !lane.hinted && lane.shown && now >= shownAt + (this.cfg.guided ? 10_000 : HINT_MS)) {
           lane.hinted = true;
           this.out.push({ e: 'hint', slot, sq: lane.solve.from });
         }
@@ -256,6 +262,7 @@ export class BlitzMatch {
 
   private target(): number {
     const r = this.rounds;
+    if (this.cfg.guided) return 550 + r * 35 - this.ease;
     if (this.cfg.newbie) return 450 + r * 40;
     return this.base - 150 + Math.min(r, 10) * 40 - this.ease;
   }
@@ -263,6 +270,8 @@ export class BlitzMatch {
   private kindFor(n: number): RoundKind {
     const leaders = this.leaders();
     if (n > this.cfg.maxRounds) return 'playoff';
+    if (this.cfg.newbie) return 'normal';
+    if (this.cfg.guided) return n % 4 === 0 ? 'lightning' : 'normal';
     if (this.players.some((p) => p.score === this.cfg.target - 1) && leaders.length < this.players.length) return 'matchball';
     if (this.cfg.specialEvery && n % this.cfg.specialEvery === 0) return this.rng.pick(['lightning', 'fog', 'find'] as const);
     return 'normal';
@@ -276,7 +285,9 @@ export class BlitzMatch {
   private startRound(now: number): void {
     const n = ++this.rounds;
     const kind = this.kindFor(n);
-    const kf: PuzzleFilter | undefined = this.cfg.newbie ? isMate1 : kind === 'lightning' ? isMate1 : kind === 'find' || kind === 'fog' ? isShort : undefined;
+    const kf: PuzzleFilter | undefined = this.cfg.newbie || kind === 'lightning'
+      ? isMate1
+      : this.cfg.guided || kind === 'find' || kind === 'fog' ? isShort : undefined;
     // тема стола — вместе с условием раунда; не сходится — тема важнее
     const tf = this.cfg.newbie ? undefined : themeFilter(this.cfg.theme);
     const filter: PuzzleFilter | undefined = kf && tf ? (p) => kf(p) && tf(p) : (kf ?? tf);
@@ -288,7 +299,7 @@ export class BlitzMatch {
       puzzles.push(p);
     }
     const who = kind === 'playoff' ? this.leaders() : this.players.map((p) => p.slot);
-    const intro = kind === 'normal' ? 0 : 1200;
+    const intro = BRIEF_MS;
     const r: Round = { n, kind, puzzles, at: now + intro, who, winner: -1, ms: 0, over: false, ai: new Map(), lanes: new Map() };
     for (const slot of who) {
       r.lanes.set(slot, { idx: 0, solve: new Solve(puzzles[0]), wrong: 0, frozenUntil: 0, frozenAt: 0, chipAt: 0, out: false, shown: false, hinted: false });
@@ -309,7 +320,7 @@ export class BlitzMatch {
     const steps = puzzles.reduce((s, x) => s + Math.ceil((x.moves.length - 1) / 2), 0);
     let t = 2500 + steps * 1500 + this.rng.next() * (6000 + Math.max(0, diff) * 12);
     if (kind === 'find') t *= 0.6;
-    if (this.cfg.newbie) t = Math.max(t, this.rounds <= 3 ? NEWBIE_AI_MIN_MS : 8000) + this.rng.next() * 6000;
+    if (this.cfg.newbie || this.cfg.guided) t = Math.min(this.cfg.roundMs - 100, Math.max(t, this.cfg.guided ? 15_000 : NEWBIE_AI_MIN_MS) + this.rng.next() * 4000);
     return Math.round(t);
   }
 
@@ -399,6 +410,7 @@ export class BlitzMatch {
     w.streak++;
     w.bestStreak = Math.max(w.bestStreak, w.streak);
     w.wins++;
+    if (!r.lanes.get(slot)?.hinted) w.independent = (w.independent ?? 0) + 1;
     w.score += points;
     if (!w.fastest || r.ms < w.fastest) w.fastest = r.ms;
     for (const pz of r.puzzles) for (const t of pz.themes) w.themes[t] = (w.themes[t] ?? 0) + 1;
@@ -445,6 +457,13 @@ export class BlitzMatch {
     return this.phase === 'intro' || this.phase === 'pause' ? Math.max(0, this.nextAt - now) : 0;
   }
 
+  resume(n: number, now: number): MatchEvent[] {
+    if (!this.reviewing || this.round?.n !== n) return [];
+    this.reviewing = false;
+    this.nextAt = now + BRIEF_MS;
+    return this.flush();
+  }
+
   private afterRound(now: number): void {
     const top = this.players.reduce((a, b) => (b.score > a.score ? b : a));
     const leaders = this.leaders();
@@ -455,6 +474,9 @@ export class BlitzMatch {
       this.out.push({ e: 'end', winner: top.slot, scores: this.players.map((p) => p.score) });
       return;
     }
+    // В последнем раунде результат уже записан, разбор остаётся только на телефоне.
+    const winner = this.round!.winner;
+    this.reviewing = !!this.cfg.review && (winner < 0 || this.players[winner].ai);
     this.phase = 'pause';
     this.nextAt = now + this.cfg.pauseMs;
   }
@@ -466,6 +488,8 @@ export class BlitzMatch {
       won: this.winner === slot,
       score: p.score,
       wins: p.wins,
+      independent: p.independent ?? 0,
+      guided: this.cfg.guided,
       wrongs: p.wrongs,
       fastest: p.fastest,
       bestStreak: p.bestStreak,
@@ -486,9 +510,11 @@ export class BlitzMatch {
 }
 
 export interface MatchSummary {
+  guided?: boolean;
   won: boolean;
   score: number;
   wins: number;
+  independent?: number;
   wrongs: number;
   fastest: number;
   bestStreak: number;

@@ -1,4 +1,4 @@
-import { Rng, Solve, viewOf } from '@kto/blitz-core';
+import { BRIEF_MS, briefOf, Rng, Solve, viewOf } from '@kto/blitz-core';
 import type { Bank, Puzzle, ServerMsg } from '@kto/blitz-core';
 
 /** Забег целиком — для передачи соседнему экземпляру при выкладке (задачи — по id банка). */
@@ -12,6 +12,8 @@ export interface RunSnap {
   cur: number;
   /** Сколько мс уже идёт текущая задача. */
   elapsed: number;
+  delay?: number;
+  coach?: boolean;
   ghost?: number[];
   code?: string;
 }
@@ -36,6 +38,7 @@ export class Run {
   /** Время по задачам, мс (со штрафами). */
   times: number[] = [];
   private cur = 0;
+  private preparing = false;
 
   constructor(
     readonly kind: RunKind,
@@ -45,13 +48,15 @@ export class Run {
     readonly ghost?: number[],
     /** Вызов: код (принимаем чужой) или пусто (создаём свой). */
     readonly code?: string,
+    readonly coach = false,
   ) {
     this.solve = new Solve(puzzles[0]);
-    this.shownAt = now;
+    this.preparing = this.coach;
+    this.shownAt = now + (this.coach ? BRIEF_MS : 0);
   }
 
   snap(now: number): RunSnap {
-    return { kind: this.kind, ids: this.puzzles.map((p) => p.id), i: this.i, total: this.total, wrongs: this.wrongs, times: [...this.times], cur: this.cur, elapsed: Math.max(0, now - this.shownAt), ghost: this.ghost, code: this.code };
+    return { kind: this.kind, ids: this.puzzles.map((p) => p.id), i: this.i, total: this.total, wrongs: this.wrongs, times: [...this.times], cur: this.cur, coach: this.coach, delay: Math.max(0, this.shownAt - now), elapsed: Math.max(0, now - this.shownAt), ghost: this.ghost, code: this.code };
   }
 
   /** Забег от соседа. null — снимок кривой или задач нет в этом банке. */
@@ -65,7 +70,9 @@ export class Run {
     if (s.code !== undefined && (typeof s.code !== 'string' || !/^[A-Za-z0-9]{6}$/.test(s.code))) return null;
     const ps = s.ids.map((id) => (typeof id === 'string' ? bank.get(id) : undefined));
     if (ps.some((p) => !p)) return null;
-    const r = new Run(s.kind, ps as Puzzle[], now - s.elapsed, s.ghost, s.code);
+    const r = new Run(s.kind, ps as Puzzle[], now - s.elapsed, s.ghost, s.code, s.coach === true);
+    r.preparing = r.coach && !!s.delay && num(s.delay, BRIEF_MS);
+    r.shownAt = now - s.elapsed + (r.preparing ? s.delay! : 0);
     r.i = s.i;
     r.total = s.total;
     r.wrongs = s.wrongs;
@@ -81,6 +88,8 @@ export class Run {
 
   /** Текущая задача (и при возвращении после обрыва — с начала задачи, время идёт). */
   msg(now: number): ServerMsg {
+    if (this.preparing && now < this.shownAt) return { t: 'prepare', brief: briefOf(this.puzzles[this.i]), ms: this.shownAt - now };
+    this.preparing = false;
     this.solve = new Solve(this.puzzles[this.i]);
     return { t: 'run', kind: this.kind, i: this.i, of: this.puzzles.length, view: viewOf(this.puzzles[this.i]), ms: this.total + this.cur + Math.max(0, now - this.shownAt), ghost: this.ghost };
   }
@@ -92,13 +101,14 @@ export class Run {
     this.i++;
     if (this.done) return null;
     this.solve = new Solve(this.puzzles[this.i]);
-    this.shownAt = now;
+    this.preparing = this.coach;
+    this.shownAt = now + (this.coach ? BRIEF_MS : 0);
     return this.msg(now);
   }
 
   /** Ход. Возвращает сообщения телефону; задача решена — следующая (или конец: done). */
   move(uci: string, now: number): ServerMsg[] {
-    if (this.done) return [];
+    if (this.done || this.preparing) return [];
     const r = this.solve.step(uci);
     if (r.r === 'wrong') {
       this.wrongs++;
@@ -112,6 +122,10 @@ export class Run {
 
   /** Минута прошла — задача не решена: штраф и следующая. */
   tick(now: number): ServerMsg[] {
+    if (this.preparing && now >= this.shownAt) {
+      this.shownAt = now;
+      return [this.msg(now)];
+    }
     if (this.done || now - this.shownAt < RUN_PUZZLE_MS) return [];
     this.wrongs++;
     const n = this.next(now, this.cur + RUN_PUZZLE_MS + WRONG_PENALTY_MS);

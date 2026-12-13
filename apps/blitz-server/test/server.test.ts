@@ -668,3 +668,28 @@ it('подписка проверяется только для владельц
   expect(await (await check(init(12, 'Аня', undefined, at))).json()).toEqual({ subscribed: true });
   expect(ids).toEqual([12]);
 });
+
+it('разминка отдельна от зачёта, а в активном забеге учебные позиции недоступны', async () => {
+  const { port, store } = await up();
+  const c = await client(port);
+  c.send({ t: 'hello', coach: true, init: init(71, 'Аня') });
+  const before = (await c.wait('me')).p;
+  const ids = new Set<string>();
+  for (let i = 0; i < 3; i++) {
+    c.send({ t: 'practice', lesson: true });
+    const { puzzle } = await c.wait('practice');
+    ids.add(puzzle.id);
+    expect(puzzle.themes).toContain('mateIn1');
+  }
+  expect(ids.size).toBe(3);
+  c.send({ t: 'learned', stage: 'warm' });
+  c.send({ t: 'learned', stage: 'solo' });
+  c.send({ t: 'challenge' });
+  const prepare = await c.wait('prepare');
+  expect(prepare.brief).not.toHaveProperty('fen');
+  expect(store.player('71')).toMatchObject({ matches: 0, warmed: true, rating: before.rating });
+  expect(store.player('71')?.fun?.solo).toBeTruthy();
+  c.send({ t: 'practice' });
+  expect((await c.wait('error')).error).toBe('started');
+  c.ws.close();
+});

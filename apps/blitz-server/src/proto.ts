@@ -8,7 +8,10 @@ import { REACTIONS, THEMES } from '@kto/blitz-core';
 const code = z.string().regex(/^[A-Z]{4}$/);
 
 export const ClientMsg = z.discriminatedUnion('t', [
-  z.object({ t: z.literal('hello'), init: z.string().min(1).max(4096), lang: z.enum(['ru', 'en']).optional(), src: z.string().regex(/^[a-z0-9]{1,16}$/).optional() }),
+  z.object({ t: z.literal('hello'), coach: z.boolean().optional(), init: z.string().min(1).max(4096), lang: z.enum(['ru', 'en']).optional(), src: z.string().regex(/^[a-z0-9]{1,16}$/).optional() }),
+  z.object({ t: z.literal('practice'), lesson: z.boolean().optional() }),
+  z.object({ t: z.literal('learned'), stage: z.enum(['warm', 'solo']) }),
+  z.object({ t: z.literal('resume'), n: z.number().int().positive() }),
   z.object({ t: z.literal('play'), theme: z.enum(THEMES).optional() }),
   z.object({ t: z.literal('create') }),
   z.object({ t: z.literal('join'), code }),

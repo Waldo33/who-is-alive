@@ -22,6 +22,9 @@ export interface Funnel {
   src: string;
   /** Начал первую партию (мс). */
   start?: number;
+  warm?: number;
+  solo?: number;
+  second?: number;
   /** Доиграл первую партию (мс). */
   done?: number;
   /** В какие дни после первого входа заходил: 1…7 (D1 — назавтра, D7 — через неделю). */
@@ -62,7 +65,7 @@ export function markBack(rec: PlayerRec, now: number): boolean {
   return true;
 }
 
-export const FUNNEL_STAGES = ['opened', 'started', 'finished', 'd1_ready', 'd1', 'd7_ready', 'd7'] as const;
+export const FUNNEL_STAGES = ['opened', 'warm', 'solo', 'started', 'finished', 'second', 'solo_second', 'd1_ready', 'd1', 'd7_ready', 'd7'] as const;
 const WINDOWS: [string, number][] = [
   ['1d', 1],
   ['7d', 7],
@@ -84,6 +87,10 @@ export function funnelMetrics(players: Iterable<PlayerRec>, now: number): string
     const age = now - p.created;
     const d0 = dayOf(p.created);
     const stages: string[] = ['opened'];
+    if (f.warm) stages.push('warm');
+    if (f.solo) stages.push('solo');
+    if (f.second) stages.push('second');
+    if (f.second && f.solo) stages.push('solo_second');
     if (f.start) stages.push('started');
     if (f.done) stages.push('finished');
     if (today > d0) stages.push('d1_ready');

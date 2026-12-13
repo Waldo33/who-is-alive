@@ -33,6 +33,14 @@ export interface PuzzleView {
   theme?: string;
 }
 
+/** Только условие. До открытия доски не передаём даже идентификатор позиции. */
+export type Brief = Pick<PuzzleView, 'color' | 'mate' | 'n' | 'theme'>;
+
+export function briefOf(p: Puzzle, explain = false): Brief {
+  const { color, mate, n, theme } = viewOf(p);
+  return { color, mate, n, theme: explain ? theme : undefined };
+}
+
 export const UCI = /^[a-h][1-8][a-h][1-8][qrbn]?$/;
 
 function apply(c: Chess, uci: string): boolean {
