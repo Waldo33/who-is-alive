@@ -19,7 +19,8 @@ export interface PlayerRec {
   nickDay?: { day: number; n: number };
   lang: string;
   rating: number;
-  /** Раундов сыграно (коэффициент рейтинга). */
+  puzzleRating?: number;
+  /** Попыток для коэффициента скрытого рейтинга. */
   games: number;
   matches: number;
   training?: 0 | 1 | 2;

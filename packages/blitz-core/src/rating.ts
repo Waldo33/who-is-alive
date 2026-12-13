@@ -1,14 +1,35 @@
-/**
- * Рейтинг решения задач (Эло против рейтинга задачи, как считает Lichess для задач — упрощённо).
- * Игроку показываем не число, а шахматный разряд (решение: тон «шахматный клуб»).
- */
+/** Одинаковое начальное значение для двух независимых рейтингов. */
 export const START_RATING = 700;
 
-/** Результат раунда для игрока: решил первым — 1, ошибся — 0, не успел — 0,5 (сведений нет). */
-export function rateRound(rating: number, games: number, puzzle: number, result: 0 | 0.5 | 1): number {
+interface Standing {
+  rating0: number;
+  score: number;
+}
+
+const clampRating = (rating: number) => Math.max(100, Math.min(3200, rating));
+const expected = (rating: number, other: number) => 1 / (1 + 10 ** ((other - rating) / 400));
+
+/** Один матч — один пересчёт. Усредняем попарные результаты, включая ничьи по очкам. */
+export function matchRatings(players: readonly Standing[]): number[] {
+  return players.map(({ rating0, score }, i) => {
+    if (players.length < 2) return rating0;
+    let sum = 0;
+    let first = true;
+    for (const [j, rival] of players.entries()) {
+      if (j === i) continue;
+      if (score <= rival.score) first = false;
+      const result = score === rival.score ? 0.5 : score > rival.score ? 1 : 0;
+      sum += result - expected(rating0, rival.rating0);
+    }
+    const change = Math.round(48 * sum / (players.length - 1));
+    return clampRating(rating0 + (first ? Math.max(1, change) : change));
+  });
+}
+
+/** Скрытая оценка тактики. Опоздание без ошибки пропускаем целиком. */
+export function rateRound(rating: number, games: number, puzzle: number, result: 0 | 1): number {
   const k = games < 30 ? 40 : games < 200 ? 24 : 16;
-  const e = 1 / (1 + 10 ** ((puzzle - rating) / 400));
-  return Math.max(100, Math.min(3200, Math.round(rating + k * (result - e))));
+  return clampRating(Math.round(rating + k * (result - expected(rating, puzzle))));
 }
 
 export interface Rank {

@@ -19,6 +19,8 @@ export function applyMatch(rec: PlayerRec, m: MatchSummary, now: number, rivals:
   const rating0 = rec.rating;
   const rank0 = rankOf(rating0);
   const firstMatch = rec.matches === 0;
+  // При переезде между версиями старая партия может прийти без скрытого рейтинга.
+  rec.puzzleRating = m.puzzleRating ?? rec.puzzleRating ?? rating0;
   rec.rating = m.rating;
   rec.games = Math.max(rec.games, m.roundsPlayed);
   if (m.newbie || m.guided) {

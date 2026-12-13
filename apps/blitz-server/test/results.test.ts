@@ -98,3 +98,13 @@ it('обучение повторяется без самостоятельны�
   applyMatch(fast, sum({ newbie: true, independent: 5 }), T0, []);
   expect(fast.training).toBe(2);
 });
+
+it('у старого профиля сохраняется рейтинг, а скрытая оценка не уходит на телефон', () => {
+  const p = newPlayer('5', 'Вера', 'ru', T0);
+  p.rating = 1036;
+  const result = applyMatch(p, sum({ rating0: 1036, rating: 1060, puzzleRating: 910 }), T0, []);
+  expect(result).toMatchObject({ rating0: 1036, rating: 1060 });
+  expect(p.puzzleRating).toBe(910);
+  expect(result).not.toHaveProperty('puzzleRating');
+  expect(profileOf(p, new Store(null), T0)).not.toHaveProperty('puzzleRating');
+});

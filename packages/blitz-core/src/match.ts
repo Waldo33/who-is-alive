@@ -2,7 +2,7 @@ import type { Bank, PuzzleFilter, Theme } from './bank';
 import { isMate1, isShort, themeFilter } from './bank';
 import { Solve, viewOf } from './puzzle';
 import type { Puzzle, PuzzleView } from './puzzle';
-import { rateRound } from './rating';
+import { matchRatings, rateRound } from './rating';
 import { Rng } from './rng';
 
 /**
@@ -83,11 +83,14 @@ export interface PlayerSpec {
   nick: string;
   ai: boolean;
   rating: number;
-  /** Сколько раундов сыграно всего (для коэффициента рейтинга). */
+  /** У старых профилей до первой партии равен открытому рейтингу. */
+  puzzleRating?: number;
+  /** Число учтённых попыток решения. */
   games: number;
 }
 
 export interface MPlayer extends PlayerSpec {
+  puzzleRating: number;
   slot: number;
   score: number;
   /** Раундов подряд взято сейчас. */
@@ -106,7 +109,7 @@ export interface MPlayer extends PlayerSpec {
   kinds: Partial<Record<RoundKind, number>>;
   /** Отставал на 2+ очка — для «камбэка». */
   behind2: boolean;
-  /** Рейтинг после матча (меняется по раундам). */
+  /** Открытый рейтинг до матча. */
   rating0: number;
 }
 
@@ -122,6 +125,7 @@ interface Lane {
   out: boolean;
   shown: boolean;
   hinted: boolean;
+  wrongAtIndex?: number;
 }
 
 export interface Round {
@@ -203,6 +207,7 @@ export class BlitzMatch {
       kinds: {},
       behind2: false,
       rating0: s.rating,
+      puzzleRating: s.puzzleRating ?? s.rating,
     }));
     this.setHandicap();
     this.nextAt = now + this.cfg.introMs;
@@ -211,13 +216,13 @@ export class BlitzMatch {
   /** Сложность — по самому слабому человеку в комнате (решение: казуальность). */
   get base(): number {
     const hs = this.players.filter((p) => !p.ai);
-    return Math.min(...(hs.length ? hs : this.players).map((p) => p.rating0));
+    return Math.min(...(hs.length ? hs : this.players).map((p) => p.puzzleRating));
   }
 
   private setHandicap(): void {
     const humans = this.players.filter((p) => !p.ai);
     if (!this.cfg.handicap || humans.length < 2) return;
-    const base = this.base;
+    const base = Math.min(...humans.map(p => p.rating0));
     for (const p of humans) {
       const d = p.rating0 - base;
       p.delay = d >= 400 ? Math.min(3000, 1000 + Math.round(((d - 400) / 400) * 1000)) : 0;
@@ -378,6 +383,7 @@ export class BlitzMatch {
       this.out.push({ e: 'wrong', slot, until: now, out: false });
       return;
     }
+    lane.wrongAtIndex = lane.idx;
     lane.wrong++;
     lane.out = lane.wrong >= 2;
     lane.frozenUntil = now + this.cfg.freezeMs;
@@ -415,7 +421,7 @@ export class BlitzMatch {
     if (!w.fastest || r.ms < w.fastest) w.fastest = r.ms;
     for (const pz of r.puzzles) for (const t of pz.themes) w.themes[t] = (w.themes[t] ?? 0) + 1;
     if (r.kind !== 'normal') w.kinds[r.kind] = (w.kinds[r.kind] ?? 0) + 1;
-    this.rate(slot);
+    this.ratePuzzles(slot);
     this.markBehind();
     this.ease = 0;
     this.out.push({ e: 'won', n: r.n, slot, ms: r.ms, points, bonus, solution: r.puzzles[r.puzzles.length - 1].moves.slice(1), fen: r.lanes.get(slot)?.solve.chess.fen() ?? '', scores: this.players.map((p) => p.score) });
@@ -427,23 +433,30 @@ export class BlitzMatch {
     r.over = true;
     this.timeouts++;
     for (const p of this.players) p.streak = 0;
-    this.rate(-1);
+    this.ratePuzzles(-1);
     this.ease += 100;
     const pz = r.puzzles[0];
     this.out.push({ e: 'timeout', n: r.n, solution: pz.moves.slice(1), fen: viewOf(pz).fen });
     this.afterRound(now);
   }
 
-  private rate(winner: number): void {
+  private ratePuzzles(winner: number): void {
     const r = this.round!;
-    const pr = Math.round(r.puzzles.reduce((s, p) => s + p.rating, 0) / r.puzzles.length);
+    // В «Найди фигуру» не требуется решить позицию.
+    if (r.kind === 'find') return;
     for (const slot of r.who) {
       const p = this.players[slot];
       if (p.ai) continue;
       const lane = r.lanes.get(slot)!;
-      const res = slot === winner ? 1 : lane.wrong > 0 ? 0 : 0.5;
-      p.rating = rateRound(p.rating, p.games, pr, res);
-      p.games++;
+      if (lane.hinted || !lane.shown) continue;
+      // В «Молнии» учитываем и законченные задачи проигравшего.
+      const solved = lane.idx + Number(slot === winner);
+      for (let i = 0; i < solved; i++) {
+        p.puzzleRating = rateRound(p.puzzleRating, p.games++, r.puzzles[i].rating, 1);
+      }
+      if (slot !== winner && lane.wrongAtIndex === lane.idx) {
+        p.puzzleRating = rateRound(p.puzzleRating, p.games++, r.puzzles[lane.idx].rating, 0);
+      }
     }
   }
 
@@ -471,6 +484,8 @@ export class BlitzMatch {
     if (done) {
       this.phase = 'end';
       this.winner = top.slot;
+      const ratings = matchRatings(this.players);
+      for (const p of this.players) p.rating = ratings[p.slot];
       this.out.push({ e: 'end', winner: top.slot, scores: this.players.map((p) => p.score) });
       return;
     }
@@ -502,6 +517,7 @@ export class BlitzMatch {
       timeouts: this.timeouts,
       rating: p.rating,
       rating0: p.rating0,
+      puzzleRating: p.puzzleRating,
       roundsPlayed: p.games,
       newbie: this.cfg.newbie,
       playoff: this.rounds > this.cfg.maxRounds,
@@ -510,6 +526,7 @@ export class BlitzMatch {
 }
 
 export interface MatchSummary {
+  puzzleRating?: number;
   guided?: boolean;
   won: boolean;
   score: number;

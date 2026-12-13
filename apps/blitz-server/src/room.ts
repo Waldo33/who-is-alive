@@ -20,6 +20,7 @@ export interface Seat {
   nick: string;
   ai: boolean;
   rating: number;
+  puzzleRating?: number;
   games: number;
   conn: Conn | null;
   /** Когда телефон пропал из лобби (0 — в сети): место держим LOBBY_TTL. */
@@ -62,6 +63,7 @@ export interface Joiner {
   uid: string;
   nick: string;
   rating: number;
+  puzzleRating?: number;
   games: number;
   lang: string;
 }
@@ -115,7 +117,7 @@ export class Room {
     if (this.solo && this.seats.some((s) => !s.ai)) return 'no_room';
     if (this.phase !== 'lobby') return 'started';
     if (this.seats.length >= MAX_SEATS) return 'full';
-    this.seats.push({ uid: j.uid, nick: j.nick, ai: false, rating: j.rating, games: j.games, conn, reactAt: 0 });
+    this.seats.push({ uid: j.uid, nick: j.nick, ai: false, rating: j.rating, puzzleRating: j.puzzleRating, games: j.games, conn, reactAt: 0 });
     this.emptySince = 0;
     if (!this.solo) this.lobby();
     return null;
@@ -187,7 +189,7 @@ export class Room {
     cfg.review = this.solo && !!humans[0].conn?.coach && (newbie || guided);
     this.match = new BlitzMatch(
       this.hooks.bank,
-      this.seats.map((s) => ({ nick: s.nick, ai: s.ai, rating: s.rating, games: s.games })),
+      this.seats.map((s) => ({ nick: s.nick, ai: s.ai, rating: s.rating, puzzleRating: s.puzzleRating, games: s.games })),
       randomInt(2 ** 31),
       now,
       cfg,
@@ -376,6 +378,7 @@ export class Room {
     const rows = m.players.map((p) => ({ nick: p.nick, ai: p.ai, score: p.score, wins: p.wins, fastest: p.fastest }));
     this.seats.forEach((s, i) => {
       s.rating = m.players[i].rating;
+      s.puzzleRating = m.players[i].puzzleRating;
       s.games = m.players[i].games;
     });
     const send = (mine: (MyResult | null)[]) => this.seats.forEach((s, i) => s.conn?.send({ t: 'end', winner: m.winner, rows, mine: mine[i] ?? null }));

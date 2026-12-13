@@ -782,7 +782,7 @@ export function makeServer(o: ServerOpts): BlitzServer {
     };
     const enter = (r: Room, uid: string) => {
       const rec = store.player(uid)!;
-      const e = r.join(conn, { uid, nick: rec.nick, rating: rec.rating, games: rec.games, lang: rec.lang });
+      const e = r.join(conn, { uid, nick: rec.nick, rating: rec.rating, puzzleRating: rec.puzzleRating, games: rec.games, lang: rec.lang });
       if (e) return err(e);
       roomOf.set(conn, r);
     };
@@ -916,7 +916,7 @@ export function makeServer(o: ServerOpts): BlitzServer {
         case 'practice': {
           if (room || runs.has(uid)) return err('started');
           if (practiced.size >= 100) practiced.clear();
-          const puzzle = bank.pick(m.lesson ? 450 : rec.rating, new Rng(randomInt(2 ** 31)), practiced, m.lesson ? isMate1 : undefined);
+          const puzzle = bank.pick(m.lesson ? 450 : rec.puzzleRating ?? rec.rating, new Rng(randomInt(2 ** 31)), practiced, m.lesson ? isMate1 : undefined);
           practiced.add(puzzle.id);
           return conn.send({ t: 'practice', puzzle });
         }
@@ -1026,7 +1026,7 @@ export function makeServer(o: ServerOpts): BlitzServer {
             conn.send(run.msg(t));
             return;
           }
-          const run = new Run('challenge', challengeSet(bank, rec.rating, randomInt(2 ** 31)), t, undefined, undefined, conn.coach);
+          const run = new Run('challenge', challengeSet(bank, rec.puzzleRating ?? rec.rating, randomInt(2 ** 31)), t, undefined, undefined, conn.coach);
           runs.set(uid, run);
           conn.send(run.msg(t));
           return;

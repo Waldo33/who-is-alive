@@ -233,13 +233,14 @@ describe('матч', () => {
     expect(br.points).toBe(2);
   });
 
-  it('рейтинг растёт у победителя раунда и падает у ошибившегося', () => {
+  it('раунд меняет только скрытый рейтинг и только при решении или ошибке', () => {
     const m = new BlitzMatch(bank, [human('А', 700), human('Б', 700)], 10, 0, { specialEvery: 0, handicap: false });
     const { t } = toShow(m);
     m.move(1, 'a1a1', t + 100);
     for (const mv of solution(m)) m.move(0, mv, t + 4000);
-    expect(m.players[0].rating).toBeGreaterThan(700);
-    expect(m.players[1].rating).toBeLessThan(700);
+    expect(m.players[0].puzzleRating).toBeGreaterThan(700);
+    expect(m.players[1].puzzleRating).toBeLessThan(700);
+    expect(m.players.map(p => p.rating)).toEqual([700, 700]);
   });
 
   it('сводка матча для заданий и стикеров', () => {
@@ -277,4 +278,30 @@ it('матч записывается сразу, даже если послед
   expect(m.tick(t + 15000).at(-1)).toMatchObject({ e: 'end', winner: 1 });
   expect(m.resume(1, t + 20000)).toEqual([]);
   expect(m.phase).toBe('end');
+});
+
+it('за победу дают рейтинг даже после ошибок, опоздание не меняет подбор задач', () => {
+  const m = new BlitzMatch(bank, [
+    { ...human('А', 1400), puzzleRating: 550 },
+    { ...human('Б', 1400), puzzleRating: 900 },
+  ], 42, 0, { target: 1 });
+  expect(m.base).toBe(550);
+  expect(m.players[1].delay).toBe(0);
+  const { t } = toShow(m);
+  m.move(0, 'a1a1', t + 10);
+  for (const move of solution(m)) m.move(0, move, t + 4100);
+  expect(m.phase).toBe('end');
+  expect(m.summary(0).rating).toBe(1424);
+  expect(m.summary(1)).toMatchObject({ rating: 1376, puzzleRating: 900, roundsPlayed: 0 });
+});
+
+it('тайм-аут без попытки и подсказка не меняют скрытый рейтинг', () => {
+  const m = new BlitzMatch(bank, [human('А'), human('Б')], 1, 0, { newbie: true });
+  const { t } = toShow(m);
+  m.tick(t + HINT_MS);
+  for (const move of solution(m)) m.move(0, move, t + HINT_MS + 100);
+  expect(m.players.map(p => p.puzzleRating)).toEqual([700, 700]);
+  const next = toShow(m, t + HINT_MS + 100).t;
+  m.tick(next + 30000);
+  expect(m.players.map(p => p.games)).toEqual([0, 0]);
 });
