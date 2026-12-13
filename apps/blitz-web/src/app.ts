@@ -1303,7 +1303,7 @@ export class App {
   private setGiveaway(page: 'main' | 'bonuses' | null): void {
     this.giveaway = page;
     if (page === 'main') void this.checkMembership();
-    backButton(page ? () => this.back() : null);
+    backButton(page || this.screen !== 'menu' ? () => this.back() : null);
   }
 
   private async checkMembership(): Promise<void> {
@@ -1323,6 +1323,25 @@ export class App {
     }
   }
 
+  private finalGiveaway(): PmView | null {
+    return Date.now() < PM_HIDE ? this.me?.pm ?? null : null;
+  }
+
+  private drawPrizeButton(pm: PmView, y: number, gain = 0): void {
+    const gx = this.gx;
+    const t = this.t.pm;
+    const title = this.lang === 'ru' ? 'Розыгрыш Telegram Premium' : 'Telegram Premium giveaway';
+    const progress = (gain ? '+' + gain + ' · ' : '') + pm.tickets + '/' + pm.entry + ' >';
+    const right = pm.phase === 'on' ? progress : pm.phase === 'before' ? t.rightBefore : t.rightAfter;
+    gx.panel(16, y, W - 32, 32, PAL.night, PAL.amber);
+    drawMask(gx.g, TICKET, 24, y + 12, TICKET_PAL, 1);
+    const label = measure(title + right) <= W - 72 ? title : t.soon;
+    text(gx.g, label, 40, y + 12, { color: PAL.yellow });
+    text(gx.g, right, W - 24, y + 12, { align: 'right', color: PAL.amber });
+    this.ui.add({ id: 'pmResult', x: 16, y, w: W - 32, h: 32, on: () => this.setGiveaway('main') });
+    if (this.giveaway) this.drawGiveawayCard(pm);
+  }
+
   private drawGiveawayCard(pm: PmView): void {
     const nextTask = this.me?.plan.find((task) => task.n < task.goal);
     drawGiveaway(this.gx, this.ui, pm, this.t.pm, this.t.taskOk, this.giveaway === 'bonuses', {
@@ -1331,10 +1350,12 @@ export class App {
       channel: () => openLink(PM_CHANNEL),
       daily: this.me?.daily ? undefined : () => {
         this.setGiveaway(null);
+        if (this.screen !== 'menu') this.back();
         this.send({ t: 'daily' });
       },
       plan: nextTask ? () => {
         this.setGiveaway(null);
+        if (this.screen !== 'menu') this.back();
         this.taskCard = nextTask.id;
       } : undefined,
       close: () => this.setGiveaway(null),
@@ -1735,7 +1756,10 @@ export class App {
     }
     y += 40;
     // Награды появляются позже кнопок. Оставляем кнопки на месте даже на экране 360×520.
-    const by = gx.h - 104;
+    const pm = this.finalGiveaway();
+    const compact = !!pm && gx.h < 620;
+    const by = gx.h - (compact ? 88 : 104);
+    const bottom = by - (pm ? 38 : 0);
     const rowH = gx.h < 620 ? 30 : 40;
     const pad = (rowH - 22) / 2;
     let t = 350;
@@ -1831,7 +1855,7 @@ export class App {
       y += m.plan.length * 18 + 4;
       t += m.plan.length * 280;
       // билеты «Новогоднего розыгрыша» за партию
-      if (m.pmGain && el >= t) {
+      if (!pm && m.pmGain && el >= t) {
         if (this.beat('pm', t, el)) {
           audio().ding(4);
           haptic('success');
@@ -1840,12 +1864,14 @@ export class App {
         text(g, this.t.pm.gain(m.pmGain), 46, y + 3, { color: PAL.amber });
         y += 20;
       }
-      if (m.pmGain) t += 300;
+      if (!pm && m.pmGain) t += 300;
       // стикеры выпрыгивают
       if (m.stickers.length && el >= t) {
-        text(g, this.t.newStickers, 20, y, { color: PAL.yellow });
-        y += 12;
-        const size = Math.min(68, by - y - 6);
+        if (bottom - y >= 54) {
+          text(g, this.t.newStickers, 20, y, { color: PAL.yellow });
+          y += 12;
+        }
+        const size = Math.min(68, bottom - y - 6);
         m.stickers.slice(0, 5).forEach((id, i) => {
           const at = t + 200 + i * 260;
           if (el < at) return;
@@ -1860,15 +1886,17 @@ export class App {
         });
       }
     }
-    this.ui.button(gx, 'again', 16, by, W - 32, 48, this.t.big.again, () => this.send({ t: 'again' }), 'main');
+    const secondY = gx.h - 48;
+    this.ui.button(gx, 'again', 16, by, W - 32, compact ? 34 : 48, this.t.big.again, () => this.send({ t: 'again' }), 'main');
     // «Видео партии» — рядом с «В меню», пока монтируется — неактивна с надписью «Монтаж…»
     const rp = this.replay;
     if (rp && (rp.state === 'making' || rp.state === 'ready')) {
       const hw = Math.floor((W - 40) / 2);
-      this.ui.button(gx, 'menu', 16, by + 56, hw, 40, this.t.big.menu, () => this.back());
+      this.ui.button(gx, 'menu', 16, secondY, hw, 40, this.t.big.menu, () => this.back());
       const ready = rp.state === 'ready' && !!rp.id;
-      this.ui.button(gx, 'video', W - 16 - hw, by + 56, hw, 40, ready ? this.t.replay.button : this.t.replay.making, () => this.showReplay(), ready ? 'main' : 'second', 2, !ready);
-    } else this.ui.button(gx, 'menu', 16, by + 56, W - 32, 40, this.t.big.menu, () => this.back());
+      this.ui.button(gx, 'video', W - 16 - hw, secondY, hw, 40, ready ? this.t.replay.button : this.t.replay.making, () => this.showReplay(), ready ? 'main' : 'second', 2, !ready);
+    } else this.ui.button(gx, 'menu', 16, secondY, W - 32, 40, this.t.big.menu, () => this.back());
+    if (pm) this.drawPrizeButton(pm, bottom, m?.pmGain);
   }
 
   /** Открыть «Видео партии»: окно с роликом и кнопками; музыка игры молчит, пока окно открыто. */
@@ -1936,14 +1964,15 @@ export class App {
     const g = gx.g;
     this.header(r.kind === 'daily' ? this.t.dailyTitle : this.t.challengeTitle);
     // всё крупно и по центру экрана: время — главное, под ним ошибки и итог
-    const body = 150 + (r.pmGain ? 18 : 0) + (r.vs || r.kind === 'daily' ? 64 : 0) + (r.kind === 'daily' ? 100 : r.vsCode ? 52 : 0) + (r.code ? 130 : 0);
+    const pm = this.finalGiveaway();
+    const body = 150 + (pm ? 42 : r.pmGain ? 18 : 0) + (r.vs || r.kind === 'daily' ? 64 : 0) + (r.kind === 'daily' ? 100 : r.vsCode ? 52 : 0) + (r.code ? 130 : 0);
     let y = Math.max(52, Math.floor((gx.h - 60 - body) / 2));
     gx.panel(16, y, W - 32, 120, PAL.night, PAL.dusk);
     text(g, this.t.yourTime, W / 2, y + 12, { color: PAL.mist, scale: 2, align: 'center' });
     text(g, `${fmtS(r.ms)} ${this.t.s}`, W / 2, y + 38, { color: PAL.white, scale: 4, align: 'center' });
     text(g, this.t.wrongs(r.wrongs), W / 2, y + 90, { color: r.wrongs ? PAL.coral : PAL.green, scale: 2, align: 'center' });
     y += 136;
-    if (r.pmGain) {
+    if (!pm && r.pmGain) {
       const s = this.t.pm.gain(r.pmGain);
       const sx = Math.round(W / 2 - (measure(s, 1) + 26) / 2);
       drawMask(g, TICKET, sx, y - 6, TICKET_PAL, 2);
@@ -1985,13 +2014,14 @@ export class App {
       }, 'main');
       y += 52;
     }
-    const my = Math.max(y + 12, gx.h - 60);
+    const my = Math.max(y + (pm ? 48 : 12), gx.h - 60);
     if (r.kind === 'challenge') {
       // вызов: сразу новый, без захода в меню; «В меню» — рядом
       const half = Math.floor((W - 32 - 8) / 2);
       this.ui.button(gx, 'runAgain', 16, my, half, 44, this.t.big.runAgain, () => this.send({ t: 'challenge' }), 'second');
       this.ui.button(gx, 'menu', 16 + half + 8, my, half, 44, this.t.big.menu, () => this.back(), 'ghost');
     } else this.ui.button(gx, 'menu', 16, my, W - 32, 44, this.t.big.menu, () => this.back());
+    if (pm) this.drawPrizeButton(pm, my - 40, r.pmGain);
   }
 
   /** Таблица дня: свежая — с сервера (место меняется, пока другие решают). */
