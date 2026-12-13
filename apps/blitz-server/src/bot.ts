@@ -99,7 +99,7 @@ export class BlitzBot implements BotLike {
   private packTail = Promise.resolve();
   private readonly packChecked = new Map<string, number>();
   /** Счётчики для /metrics (blitz_bot_<имя>_total). */
-  readonly stats = { updates: 0, api_calls: 0, api_errors: 0, reminders: 0, packs: 0 };
+  readonly stats = { updates: 0, api_calls: 0, api_errors: 0, reminders: 0, packs: 0, pack_duplicates: 0, pack_audits: 0, pack_errors: 0 };
 
   constructor(private readonly o: BotOptions) {
     this.f = o.fetch ?? fetch;
@@ -202,10 +202,16 @@ export class BlitzBot implements BotLike {
     }
     await soft('menu', () => this.api('setChatMenuButton', { menu_button: { type: 'web_app', text: BOT_TEXT.ru.menu, web_app: { url: this.url() } } }));
     await soft('статусы', () => this.setupEmoji());
-    // старые паки — с новым названием (ссылка на бота в заголовке) и новыми рисунками (STICKER_ART)
-    if (this.o.art)
-      for (const rec of Object.values(this.o.store.st.players))
-        if (rec.pack?.length && (rec.packTitle !== this.packTitle(rec) || (rec.packArt ?? 1) < STICKER_ART)) this.stickers(rec.id);
+    if (this.o.art) void this.auditPacks();
+  }
+
+  /** По одному набору, чтобы фоновые проверки не задерживали выдачу всем игрокам. */
+  private async auditPacks(): Promise<void> {
+    for (const rec of Object.values(this.o.store.st.players)) {
+      if (!rec.pack?.length || (rec.packAudited && rec.packTitle === this.packTitle(rec) && rec.packArt === STICKER_ART)) continue;
+      await this.stickers(rec.id, false, true);
+    }
+    this.stats.pack_audits++;
   }
 
   /** Название пака: ник, клуб и @бот — по названию видно, где взять такой же. До 64 знаков. */
@@ -477,7 +483,7 @@ export class BlitzBot implements BotLike {
   }
 
   /** Проверка и выдача идут через одну очередь, в том числе из игры и по /stickers. */
-  async stickers(uid: string, notify = true): Promise<void> {
+  async stickers(uid: string, notify = true, background = false): Promise<void> {
     if (!this.o.art || !this.username || !this.o.store.player(uid)?.stickers.length) return;
     const pending = this.queue.get(uid);
     if (pending) return pending;
@@ -486,10 +492,11 @@ export class BlitzBot implements BotLike {
         let count: number | undefined;
         do {
           count = this.o.store.player(uid)?.stickers.length;
-          await this.syncPack(uid, notify);
+          await this.syncPack(uid, notify, background);
           this.stats.packs++;
         } while (count !== this.o.store.player(uid)?.stickers.length);
       } catch (e) {
+        this.stats.pack_errors++;
         this.fail('стикерпак не обновлён', e);
       }
     }).finally(() => {
@@ -508,7 +515,7 @@ export class BlitzBot implements BotLike {
   }
 
   /** Восстановить удалённый пак из наград игрока, даже если Telegram ещё отдаёт его из кэша. */
-  async syncPack(uid: string, notify = true): Promise<number> {
+  async syncPack(uid: string, notify = true, background = false): Promise<number> {
     const rec = this.o.store.player(uid);
     if (!rec || !rec.stickers.length) return 0;
     for (let attempt = 0; ; attempt++) {
@@ -516,6 +523,8 @@ export class BlitzBot implements BotLike {
         return await this.syncPackOnce(rec, notify);
       } catch (e) {
         if (!packGone(e)) throw e;
+        // Удалённый самим игроком набор восстанавливаем только по обычному запросу.
+        if (background) return 0;
         this.packChecked.delete(this.packName(uid));
         rec.pack = undefined;
         rec.packTitle = undefined;
@@ -536,15 +545,33 @@ export class BlitzBot implements BotLike {
     const lang = botLang(rec.lang);
     const input = (id: string, k: string) => ({ sticker: `attach://${k}`, format: 'static', emoji_list: [stickerDef(id)?.emoji ?? '♟'] });
     const check = async () => {
-      const set = await this.api<{ stickers: PackSticker[] }>('getStickerSet', { name });
-      const { found } = matchPack(want, set.stickers);
+      const set = await this.retry(() => this.api<{ name: string; sticker_type?: string; stickers: PackSticker[] }>('getStickerSet', { name }));
+      if (set.name.toLowerCase() !== name.toLowerCase() || (set.sticker_type && set.sticker_type !== 'regular')) throw new Error('Telegram вернул другой набор');
+      const { found, rest } = matchPack(want, set.stickers);
+      // Не трогаем чужие рисунки и позиции с неясным идентификатором.
+      const keep = new Set([...found.values()].map(s => s.file_id));
+      const known = new Set([...found.keys()].flatMap(id => [bare(stickerDef(id)?.emoji), bare(EMOJI_V1[id])]));
+      known.delete('');
+      const extra = [...rest].filter(s => s.file_id && !keep.has(s.file_id) && known.has(bare(s.emoji)));
+      const redraw = (rec.packArt ?? 1) < STICKER_ART;
+      const fires = new Map([...found].filter(([, s]) => bare(s.emoji) === '🔥'));
+      // При лишнем огоньке первые N могут быть одной и той же серией. До удаления
+      // восстанавливаем все заработанные варианты на оставляемых местах.
+      if (redraw) await this.redrawPack(uid, name, found, lang, input);
+      else if (fires.size > 1 && extra.some(s => bare(s.emoji) === '🔥')) {
+        await this.redrawPack(uid, name, fires, lang, input);
+      }
+      for (const sticker of new Set(extra.map(s => s.file_id))) {
+        await this.retry(() => this.api('deleteStickerFromSet', { sticker }));
+        this.stats.pack_duplicates++;
+      }
+      rec.packAudited = true;
       // Telegram мог принять файл до обрыва связи. Его повторная загрузка создаёт копию.
       for (const id of found.keys()) have.add(id);
       if (rec.packTitle !== title) {
         await this.api('setStickerSetTitle', { name, title });
         rec.packTitle = title;
       }
-      if ((rec.packArt ?? 1) < STICKER_ART) await this.redrawPack(uid, name, found, lang, input);
       rec.pack = want.filter(id => have.has(id));
       this.o.store.save();
       if (this.packChecked.size >= 10_000) this.packChecked.clear();
@@ -573,6 +600,7 @@ export class BlitzBot implements BotLike {
         await this.api('createNewStickerSet', form);
         for (const id of list) have.add(id);
         rec.pack = list;
+        rec.packAudited = true;
         rec.packTitle = title;
         rec.packArt = STICKER_ART;
         this.o.store.save();
@@ -619,7 +647,7 @@ export class BlitzBot implements BotLike {
     const rec = this.o.store.player(uid)!;
     for (const [id, sticker] of found) {
       const b = this.file(id, '', lang);
-      if (!b) continue;
+      if (!b) throw new Error(`Нет рисунка стикера ${id}`);
       const form = new FormData();
       form.append('s', b, `${id}.png`);
       form.append('user_id', uid);

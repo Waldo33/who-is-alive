@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { vi, describe, expect, it } from 'vitest';
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -27,9 +27,9 @@ function fakeTg(opts: { noSet?: boolean; pack?: string[]; error?: (method: strin
           : method.startsWith('getMy')
             ? { name: '', description: '', short_description: '' }
             : method === 'getStickerSet' && opts.pack && String((body as Record<string, unknown>).name).startsWith('bc')
-              ? { stickers: opts.pack.map((emoji, i) => ({ file_id: `old${i}`, emoji })) }
+              ? { name, stickers: opts.pack.map((emoji, i) => ({ file_id: `old${i}`, emoji })) }
               : method === 'getStickerSet'
-              ? { stickers: BADGES.map((b, i) => ({ file_id: `f${i}`, emoji: b.emoji, custom_emoji_id: `ce${i}` })) }
+              ? { name, stickers: BADGES.map((b, i) => ({ file_id: `f${i}`, emoji: b.emoji, custom_emoji_id: `ce${i}` })) }
               : true;
     return new Response(JSON.stringify({ ok: true, result }));
   }) as unknown as typeof fetch;
@@ -283,6 +283,66 @@ describe('бот Блиц-клуба', () => {
     expect(tg.calls.some(c => c.method === 'addStickerToSet' || c.method === 'deleteStickerFromSet')).toBe(false);
   });
 
+  it('при запуске чистит существующий набор без смены ссылки и сообщений игроку', async () => {
+    const tg = fakeTg({ pack: ['😱', '😱', '🔥', '🔥', '🔥', '👑', '😴', '♟️', '♟', '🛸'] });
+    const store = new Store(null);
+    const p = store.touch('42', 'Аня', 'ru', 0);
+    p.chat = true;
+    p.stickers = ['blunder', 'mate', 'streak3', 'streak7'];
+    p.pack = packOrder(new Set(p.stickers));
+    p.packTitle = 'Аня · Блиц-клуб @BlitzClubBot';
+    p.packArt = STICKER_ART;
+    const bot = new BlitzBot({ token: TOKEN, site: 'https://blitz.example', store, fetch: tg.f, art: join(import.meta.dirname, '../stickers') });
+    await bot.setup();
+    await vi.waitFor(() => expect(p.packAudited).toBe(true));
+    const removed = () => tg.calls.filter(c => c.method === 'deleteStickerFromSet').map(c => (c.body as Record<string, string>).sticker);
+    expect(removed()).toEqual(['old1', 'old4', 'old5', 'old8']);
+    expect(tg.calls.filter(c => c.method === 'replaceStickerInSet').map(c =>
+      ((c.body as FormData).get('s') as File).name)).toEqual(['streak3.png', 'streak7.png']);
+    expect(tg.calls.some(c => ['createNewStickerSet', 'sendMessage', 'addStickerToSet'].includes(c.method))).toBe(false);
+    expect(bot.packName('42')).toBe('bc42_by_BlitzClubBot');
+    expect(bot.stats.pack_duplicates).toBe(4);
+    await bot.stickers('42');
+    expect(removed()).toHaveLength(4);
+  });
+
+  it('после сбоя очистки снова читает набор и удаляет только оставшийся дубль', async () => {
+    const pack = ['😱', '😱', '😱', '♟'];
+    let n = 0;
+    const tg = fakeTg({ pack, error: method => {
+      if (method === 'deleteStickerFromSet' && ++n === 2) return 'Internal Server Error';
+    } });
+    const store = new Store(null);
+    const bot = new BlitzBot({ token: TOKEN, site: 'https://blitz.example', store, fetch: tg.f, art: join(import.meta.dirname, '../stickers') });
+    await bot.setup();
+    const p = store.touch('42', 'Аня', 'ru', 0);
+    p.stickers = ['blunder'];
+    p.pack = ['blunder', 'lure'];
+    p.packArt = STICKER_ART;
+    await expect(bot.syncPack('42')).rejects.toThrow('Internal Server Error');
+    expect(p.packAudited).toBeFalsy();
+    pack.splice(1, 1);
+    expect(await bot.syncPack('42')).toBe(0);
+    expect(bot.stats.pack_duplicates).toBe(2);
+    expect(p.packAudited).toBe(true);
+    pack.splice(1, 1);
+    await bot.syncPack('42');
+    expect(n).toBe(3);
+  });
+
+  it('фоновая проверка не воссоздаёт удалённый игроком набор', async () => {
+    const tg = fakeTg({ error: (m, n) => m === 'getStickerSet' && n.startsWith('bc42_') ? 'STICKERSET_INVALID' : undefined });
+    const store = new Store(null);
+    const p = store.touch('42', 'Аня', 'ru', 0);
+    p.stickers = ['blunder'];
+    p.pack = ['blunder', 'lure'];
+    const bot = new BlitzBot({ token: TOKEN, site: 'https://blitz.example', store, fetch: tg.f, art: join(import.meta.dirname, '../stickers') });
+    await bot.setup();
+    await vi.waitFor(() => expect(bot.stats.pack_audits).toBe(1));
+    expect(tg.calls.some(c => ['createNewStickerSet', 'sendMessage', 'deleteStickerFromSet'].includes(c.method))).toBe(false);
+    expect(p.packVersion).toBeUndefined();
+  });
+
   it('Стикеры 2.0: собранный пак перерисовывается на тех же местах, серии — по порядку', async () => {
     // в Telegram пак лежит в порядке выдачи, эмодзи — старые (⚡️ — с невидимым селектором)
     const tg = fakeTg({ pack: ['😱', '👑', '🔥', '⚡\uFE0F', '🔥', '♟'] });
@@ -354,12 +414,13 @@ describe('бот Блиц-клуба', () => {
   });
 
   it('старый пак без ссылки на бота переименовывается при запуске', async () => {
-    const tg = fakeTg();
+    const tg = fakeTg({ pack: ['😱', '♟'] });
     const art = mkdtempSync(join(tmpdir(), 'blitz-art-'));
     const store = new Store(null);
     const p = store.touch('42', 'Очень-очень длинный ник шахматиста из клуба', 'en', 0);
     p.stickers = ['blunder', 'lure'];
     p.pack = ['blunder', 'lure'];
+    p.packArt = STICKER_ART;
     const bot = new BlitzBot({ token: TOKEN, site: 'https://blitz.example', store, fetch: tg.f, art });
     await bot.setup();
     await new Promise((r) => setTimeout(r, 20));

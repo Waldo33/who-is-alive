@@ -50,6 +50,8 @@ export interface PlayerRec {
   packTitle?: string;
   /** Версия рисунков в паке (blitz-core › STICKER_ART); нет — первая. Отстала — бот перерисует пак. */
   packArt?: number;
+  /** Существующий набор проверен на повторы при переходе на сверку с Telegram. */
+  packAudited?: boolean;
   created: number;
   /** Воронка новичка (funnel.ts): откуда пришёл и докуда дошёл. Нет — игрок пришёл до замера (07.12.2026). */
   fun?: Funnel;
