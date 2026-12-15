@@ -1,0 +1,9 @@
+{
+  "parts": [
+    {"kind":"dialogue","from":0,"to":59,"side":"w","piece":"n","lines":["ВЫ ЖЕ СКАЗАЛИ","БРАТЬ КОНЯ!"]},
+    {"kind":"board","from":59,"to":141},
+    {"kind":"dialogue","from":141,"to":180,"speaker":"Я","side":"w","piece":"k","lines":["МАТ!","ГОНИ ПИЦЦУ!"]},
+    {"kind":"dialogue","from":180,"to":227,"speaker":"ДРУГ","side":"b","piece":"k","lines":["ОПЯТЬ","НИЧЬЯ."]},
+    {"kind":"board","from":227,"to":297}
+  ]
+}

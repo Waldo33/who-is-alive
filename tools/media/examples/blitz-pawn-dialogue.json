@@ -1,0 +1,9 @@
+{
+  "parts": [
+    {"kind":"dialogue","from":0,"to":45,"speaker":"Я","side":"w","piece":"k","lines":["МАТ!","ПИЦЦА МОЯ!"]},
+    {"kind":"board","from":45,"to":138},
+    {"kind":"dialogue","from":138,"to":179,"speaker":"Я","side":"b","piece":"k","lines":["ГДЕ","ПЕШКА?!"]},
+    {"kind":"board","from":179,"to":255,"coordinates":false},
+    {"kind":"dialogue","from":255,"to":297,"side":"w","piece":"p","lines":["ТАК","МОЖНО?"]}
+  ]
+}
