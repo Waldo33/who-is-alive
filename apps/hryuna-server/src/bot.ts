@@ -271,6 +271,7 @@ export class HryBot {
     let n = 0;
     try {
       for (const [chat, sub] of this.subs.due(today)) {
+        if (!this.subs.mark(chat, today)) continue;
         const tx = BOT_TEXT[sub.lang];
         const text = tx.remind.replace('{task}', hfmt(HRY_DICTS[sub.lang].dailies[task.id], { n: task.n }));
         try {
@@ -291,13 +292,10 @@ export class HryBot {
           }
           this.log(`бот: напоминание не ушло: ${m.slice(0, 200)}`);
         }
-        this.subs.mark(chat, today);
-        if (n % 50 === 0) this.subs.flush();
         // Telegram: не больше ~30 сообщений в секунду
         await new Promise((r) => setTimeout(r, 40));
       }
     } finally {
-      this.subs.flush();
       this.reminding = false;
     }
     return n;
