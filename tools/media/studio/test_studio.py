@@ -97,3 +97,44 @@ class Studio(unittest.TestCase):
             dump(out/"timeline.json", {})
             with self.assertRaisesRegex(ValueError, "Сценарий изменился"):
                 verify(EXAMPLE, out)
+
+    def test_art_is_not_decimated(self):
+        from unittest.mock import patch
+        from PIL import Image
+        import picture
+        # Каждый пиксель тестового спрайта должен дать блок 2×2 без потерь.
+        raw = Image.new("RGBA", (34, 40))
+        raw.putdata([(x*7,y*6,0,255) for y in range(40) for x in range(34)])
+        picture.sprite.cache_clear()
+        with patch.object(picture.art, "bigpiece", return_value=raw):
+            p = picture.sprite("Q")
+            self.assertEqual(p.size, (68, 80))
+            for y in range(p.height):
+                for x in range(p.width):
+                    self.assertEqual(p.getpixel((x,y)), raw.getpixel((x//2,y//2)))
+        picture.sprite.cache_clear()
+
+    def test_countdown_fits_static_board(self):
+        self.story["scenes"].append(dict(id="hold", frames=90))
+        self.art["hold"] = {}
+        self.motion["hold"] = dict(countdown=3)
+        self.plan()
+        self.motion["hold"]["countdown"] = 4
+        with self.assertRaises(ValueError):
+            self.plan()
+
+    def test_sound_bank(self):
+        import wave
+        import numpy as np
+        from sound import RATE, mix
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)/"cue.wav"
+            for sound in sorted(SOUNDS):
+                with self.subTest(sound=sound):
+                    mix(dict(frames=69, cues=[dict(sound=sound, frame=3, db=-4)]), path)
+                    with wave.open(str(path)) as f:
+                        self.assertEqual((f.getframerate(), f.getnchannels(), f.getnframes()), (RATE,2,69*1600))
+                        samples = np.frombuffer(f.readframes(f.getnframes()), dtype="<i2").reshape(-1,2)
+                    self.assertFalse(samples[:4800].any())
+                    self.assertGreater(np.abs(samples[4800:]).max(), 500)
+                    self.assertLess(np.abs(samples).max(), 32767)

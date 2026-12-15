@@ -1,11 +1,19 @@
 [
-  {"scene":"bet","sound":"talk","db":-6},
-  {"scene":"offer","sound":"sweep","offset":24,"db":-10},
-  {"scene":"offer","sound":"click","anchor":"land","db":-2},
-  {"scene":"take","sound":"capture","anchor":"land","db":-2},
-  {"scene":"thanks","sound":"talk","db":-6},
-  {"scene":"trap","sound":"pulse","offset":1,"db":-8},
-  {"scene":"trap","sound":"click","anchor":"land","db":-2},
-  {"scene":"trap","sound":"reveal","offset":46,"db":-5},
-  {"scene":"reply","sound":"answer","db":-6}
+  {"scene":"bet","sound":"talk","db":-4},
+  {"scene":"offer","sound":"sweep","db":-7,"offset":18},
+  {"scene":"offer","sound":"click","db":-2,"anchor":"land"},
+  {"scene":"take","sound":"capture","db":-2,"anchor":"land"},
+  {"scene":"bet","sound":"groove","db":-11},
+  {"scene":"offer","sound":"groove","db":-11,"offset":12},
+  {"scene":"take","sound":"boom","db":-5,"anchor":"land"},
+  {"scene":"offer","sound":"coin","db":-9,"offset":1,"anchor":"land"},
+  {"scene":"thanks","sound":"coin","db":-4},
+  {"scene":"thanks","sound":"groove","db":-14},
+  {"scene":"trap","sound":"pulse","db":-6,"offset":1},
+  {"scene":"trap","sound":"rise","db":-8,"offset":18},
+  {"scene":"trap","sound":"click","db":-2,"anchor":"land"},
+  {"scene":"trap","sound":"boom","db":-5,"anchor":"land"},
+  {"scene":"trap","sound":"reveal","db":-3,"offset":46},
+  {"scene":"reply","sound":"answer","db":-5},
+  {"scene":"reply","sound":"bonk","db":-6,"offset":16}
 ]

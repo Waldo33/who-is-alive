@@ -77,10 +77,10 @@ def render(plan, folder, font, preview):
         picture.art.load_assets(font, tmp)
         mix(plan, tmp/"audio.wav")
         src, movie = tmp/"mix.mov", tmp/"video.mp4"
-        args = ["ffmpeg", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "360x640",
+        args = ["ffmpeg", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "1080x1920",
                 "-framerate", str(FPS), "-i", "pipe:0", "-i", str(tmp/"audio.wav"),
-                "-vf", f"scale={width}:-2:flags=neighbor", "-c:v", "libx264", "-threads", "4",
-                "-crf", "16", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "pcm_s16le", str(src)]
+                "-vf", "scale=360:640:flags=area" if preview else "null", "-c:v", "libx264", "-threads", "4",
+                "-crf", "13", "-preset", "veryfast", "-tune", "animation", "-pix_fmt", "yuv420p", "-c:a", "pcm_s16le", str(src)]
         with subprocess.Popen(args, stdin=subprocess.PIPE) as encoder:
             with encoder.stdin:
                 for scene in plan["scenes"]:

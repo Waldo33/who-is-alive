@@ -7,7 +7,8 @@ import chess
 
 FPS = 30
 FILES = ("brief", "story", "visual", "motion", "audio")
-SOUNDS = ("talk", "answer", "sweep", "click", "capture", "pulse", "reveal")
+SOUNDS = ("talk", "answer", "sweep", "click", "capture", "pulse", "reveal",
+          "boom", "scratch", "bonk", "fail", "tick", "coin", "groove", "rise")
 
 
 def read(path):
@@ -96,10 +97,12 @@ def compile_plan(brief, story, visual, motion, audio):
             fields(fx, "entry", key)
             ensure(art.get("piece") in tuple("kqbnrp") and art.get("side") in ("w", "b")
                    and ("speaker" not in art or caption(art["speaker"], 8)), f"{key} — портрет")
-            ensure(fx.get("entry", "cut") in ("pop", "cut"), f"{key} — появление")
+            ensure(fx.get("entry", "cut") in ("pop", "cut", "shake"), f"{key} — появление")
         else:
             fields(art, "highlight focus", key)
-            fields(fx, "travel impact closeup" if "move" in scene else "closeup", key)
+            fields(fx, "travel impact closeup" if "move" in scene else "closeup countdown", key)
+            if "countdown" in fx:
+                integer(fx["countdown"], 1, min(4, scene["frames"]//FPS), key)
             ensure(art.get("highlight", "yellow") in ("amber", "yellow", "cyan"), f"{key} — цвет")
             if "focus" in art:
                 ensure(art["focus"] in chess.SQUARE_NAMES, f"{key} — поле")
