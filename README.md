@@ -43,14 +43,16 @@
 
 ## Запустить локально
 
-Нужны Node 22 и pnpm 10 (`corepack enable`). Для Rust-модуля — cargo, для видео — ffmpeg; без них всё остальное работает.
+Нужны Node 22.13+ (node:sqlite) и pnpm 10 (`corepack enable`). Для Rust-модуля — cargo, для видео — ffmpeg; без них всё остальное работает.
 
 ```bash
 corepack enable && pnpm install
 pnpm dev                                  # сайт: http://localhost:3000, песочница с ботами — /sandbox
 pnpm --filter @kto/server dev             # игровой сервер локально (без базы — аналитика в памяти)
 
-pnpm lint && pnpm typecheck && pnpm test  # то же, что CI
+pnpm lint && pnpm typecheck && pnpm test  # для теста PostgreSQL задайте TEST_PG_URL отдельной пустой базы
+pnpm --filter @kto/blitz-web exec playwright-core install --with-deps chromium webkit
+pnpm test:browser                         # локальные игры, сенсорный ввод, возврат, итоги и реванш
 pnpm sim -- --rounds 1000                 # безголовая симуляция с проверкой инвариантов
 pnpm --filter web build                   # прод-сборка сайта
 pnpm --filter @kto/server build:native    # Rust-модуль монтажа (нужен cargo)

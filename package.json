@@ -3,13 +3,14 @@
   "private": true,
   "license": "UNLICENSED",
   "packageManager": "pnpm@10.18.3",
-  "engines": { "node": ">=20" },
+  "engines": { "node": ">=22.13" },
   "scripts": {
     "dev": "pnpm --filter web dev",
     "build": "pnpm -r build",
     "lint": "eslint .",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test && pnpm test:media",
+    "test:browser": "NEXT_PUBLIC_GAME_API=http://127.0.0.1:3169 pnpm --filter web build && pnpm --filter @kto/hryuna-web build && pnpm --filter @kto/blitz-web build && cd apps/server && node --import tsx ../../tools/test-mobile.mjs",
     "test:media": "node --test 'tools/media/test/*.test.mjs'",
     "sim": "pnpm --filter @kto/game-core sim",
     "media": "node tools/media/run.mjs"
