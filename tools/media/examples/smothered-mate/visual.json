@@ -1,0 +1,8 @@
+{
+  "bet":{"side":"b","piece":"k","speaker":"ДРУГ"},
+  "offer":{"highlight":"yellow"},
+  "take":{"highlight":"amber"},
+  "thanks":{"side":"b","piece":"k","speaker":"ДРУГ"},
+  "trap":{"highlight":"yellow","focus":"h8"},
+  "reply":{"side":"w","piece":"n","speaker":"Я"}
+}

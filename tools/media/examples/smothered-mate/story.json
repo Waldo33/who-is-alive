@@ -1,0 +1,12 @@
+{
+  "fen": "5r1k/6pp/7N/3Q4/8/8/8/K7 w - - 0 1",
+  "ending": "mate",
+  "scenes": [
+    {"id":"bet","frames":48,"lines":["ФЕРЗЯ","ОТДАЁШЬ?!"]},
+    {"id":"offer","frames":54,"move":"d5g8","at":27},
+    {"id":"take","frames":41,"move":"f8g8","at":10},
+    {"id":"thanks","frames":43,"lines":["СПАСИБО","ЗА ФЕРЗЯ!"]},
+    {"id":"trap","frames":68,"move":"h6f7","at":31},
+    {"id":"reply","frames":50,"lines":["ТЕБЕ ТАМ","НЕ ТЕСНО?"]}
+  ]
+}
