@@ -1,0 +1,11 @@
+[
+  {"scene":"bet","sound":"talk","db":-6},
+  {"scene":"offer","sound":"sweep","offset":24,"db":-10},
+  {"scene":"offer","sound":"click","anchor":"land","db":-2},
+  {"scene":"take","sound":"capture","anchor":"land","db":-2},
+  {"scene":"thanks","sound":"talk","db":-6},
+  {"scene":"trap","sound":"pulse","offset":1,"db":-8},
+  {"scene":"trap","sound":"click","anchor":"land","db":-2},
+  {"scene":"trap","sound":"reveal","offset":46,"db":-5},
+  {"scene":"reply","sound":"answer","db":-6}
+]

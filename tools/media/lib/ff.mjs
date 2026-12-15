@@ -19,12 +19,21 @@ export function probe(file) {
   return { w: v?.width ?? 0, h: v?.height ?? 0, dur: Number(j.format?.duration ?? 0), audio: j.streams.some((s) => s.codec_type === 'audio') };
 }
 
+export function parseLoudness(log) {
+  const match = Array.from(log.matchAll(/\{[^{}]*"input_i"\s*:[^{}]*\}/g)).pop();
+  if (!match) throw new Error('FFmpeg не вернул JSON loudnorm');
+  return JSON.parse(match[0]);
+}
+
 /** Громкость по EBU R128: { i: LUFS, tp: пик dBTP } или null, если звука нет. */
 export function loudness(file) {
   if (!probe(file).audio) return null;
   const r = spawnSync('ffmpeg', ['-hide_banner', '-nostats', '-i', file, '-af', 'loudnorm=print_format=json', '-f', 'null', '-'], { encoding: 'utf8' });
-  const j = JSON.parse(r.stderr.slice(r.stderr.lastIndexOf('{')));
-  return { i: Number(j.input_i), tp: Number(j.input_tp) };
+  if (r.error || r.status !== 0) throw new Error('Сбой замера громкости FFmpeg', { cause: r.error });
+  // Сводка FFmpeg может идти после JSON. Для тишины сохраняем -Infinity.
+  const j = parseLoudness(r.stderr);
+  const level = (value) => value === '-inf' ? -Infinity : Number(value);
+  return { i: level(j.input_i), tp: level(j.input_tp) };
 }
 
 /** Звук записи: { file, offset } → входы и фильтр для ffmpeg (задержка, если звук появился позже картинки). */

@@ -1,0 +1,8 @@
+{
+  "bet":{"entry":"pop"},
+  "offer":{"travel":10,"impact":"ring"},
+  "take":{"travel":6,"impact":"burst"},
+  "thanks":{"entry":"pop"},
+  "trap":{"travel":9,"impact":"burst","closeup":46},
+  "reply":{"entry":"pop"}
+}
