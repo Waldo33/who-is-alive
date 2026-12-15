@@ -8,7 +8,7 @@ import type { Logger } from './log';
 import { cleanName } from './room';
 import { BadgeSet } from './badges';
 import { PostEmojiSet } from './emoji-set';
-import { Shop, localLedger } from './shop';
+import { Shop, TelegramRefusal, localLedger } from './shop';
 import { Nudges } from './nudges';
 import type { ShopDeps, ShopLedger, VerifyToken } from './shop';
 import type { Store } from './store';
@@ -518,6 +518,9 @@ export class Bot {
       signal: AbortSignal.timeout(form ? 60_000 : 15_000),
     });
     const j = (await r.json()) as { ok: boolean; result?: R; description?: string };
+    if (j.ok === false && r.status >= 400 && r.status < 500 && !/ALREADY_REFUNDED/i.test(j.description ?? '')) {
+      throw new TelegramRefusal(`${method}: ${j.description}`);
+    }
     if (!j.ok) throw new Error(`${method}: ${j.description}`);
     return j.result as R;
   }

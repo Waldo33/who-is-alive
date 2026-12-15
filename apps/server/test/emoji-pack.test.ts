@@ -2,7 +2,7 @@ import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { EMOJI_BASE, REWARDS } from '@kto/game-core';
+import { EMOJI_BASE, REWARDS, emojiIssued } from '@kto/game-core';
 import { Bot } from '../src/bot';
 import { silentLogger } from '../src/log';
 import { MemoryStore } from '../src/store';
@@ -43,7 +43,11 @@ function makeBot(fail?: (method: string, body: Record<string, unknown>) => strin
   return { bot, calls, store };
 }
 
-const settle = () => new Promise((r) => setTimeout(r, 50));
+// Ждём фактической выдачи, чтение файлов под нагрузкой может занимать больше 50 мс.
+const settle = (store: MemoryStore) => vi.waitFor(async () => {
+  const items = (await store.shopUser(77))?.items;
+  expect(items).toEqual(expect.arrayContaining(EMOJI_BASE.map((e) => emojiIssued(e.id))));
+}, { interval: 10, timeout: 3000 });
 
 describe('личный эмодзи-пак', () => {
   it('в папке есть файл на каждое эмодзи пака; общие — те же, что в наборе владельца (list.json)', () => {
@@ -57,7 +61,7 @@ describe('личный эмодзи-пак', () => {
     await store.saveShopUser({ userId: 77, lang: 'ru', name: 'Аня', items: ['kotBanan', 'st:penguin'], pack: null, issued: [] });
     const r = await bot.handle('POST', '/shop/emoji', {}, { initData: initData(ANYA) });
     expect(r.status).toBe(200);
-    await settle();
+    await settle(store);
     const made = calls.find((c) => c.method === 'createNewStickerSet')!;
     expect(made.body).toMatchObject({ user_id: '77', name: 'e77_by_be_nobody_bot', sticker_type: 'custom_emoji' });
     expect(made.files).toHaveLength(EMOJI_BASE.length + 2);
@@ -71,7 +75,7 @@ describe('личный эмодзи-пак', () => {
     const { bot, calls, store } = makeBot();
     await store.saveShopUser({ userId: 77, lang: 'ru', name: 'Аня', items: [], pack: null, issued: [] });
     await bot.handle('POST', '/shop/emoji', {}, { initData: initData(ANYA) });
-    await settle();
+    await settle(store);
     const users = [{ tgUser: 77, name: 'Аня', lang: 'ru', stickers: [], rewards: ['th_miami', 'ev_cut'] }];
     await bot.shop.earn({ users });
     const added = calls.filter((c) => c.method === 'addStickerToSet');
@@ -100,14 +104,14 @@ describe('личный эмодзи-пак', () => {
     });
     await store.saveShopUser({ userId: 77, lang: 'ru', name: 'Аня', items: [], pack: null, issued: [] });
     await bot.handle('POST', '/shop/emoji', {}, { initData: initData(ANYA) });
-    await settle();
+    await settle(store);
     dead.add('e77_by_be_nobody_bot');
     const later = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 120_000);
     try {
       calls.length = 0;
       const st = (await bot.handle('POST', '/shop', {}, { initData: initData(ANYA) })).body as { emoji: { pack: string | null; pending: number } };
       expect(st.emoji).toMatchObject({ pack: null, pending: EMOJI_BASE.length });
-      await settle();
+      await settle(store);
       expect(calls.filter((c) => c.method === 'createNewStickerSet').map((c) => c.body.name)).toEqual(['e77_by_be_nobody_bot', 'e77_2_by_be_nobody_bot']);
       const again = (await bot.handle('POST', '/shop', {}, { initData: initData(ANYA) })).body as { emoji: { pack: string; pending: number } };
       expect(again.emoji).toMatchObject({ pack: 'https://t.me/addemoji/e77_2_by_be_nobody_bot', pending: 0 });
@@ -116,7 +120,7 @@ describe('личный эмодзи-пак', () => {
       dead.add('e77_2_by_be_nobody_bot');
       calls.length = 0;
       await bot.shop.earn({ users: [{ tgUser: 77, name: 'Аня', lang: 'ru', stickers: [], rewards: ['th_miami'] }] });
-      await settle();
+      await settle(store);
       expect(calls.filter((c) => c.method === 'createNewStickerSet').map((c) => c.body.name)).toEqual(['e77_by_be_nobody_bot', 'e77_2_by_be_nobody_bot', 'e77_3_by_be_nobody_bot']);
       expect(calls.find((c) => c.method === 'createNewStickerSet' && c.body.name === 'e77_3_by_be_nobody_bot')?.files).toContain('th_miami.webm');
     } finally {

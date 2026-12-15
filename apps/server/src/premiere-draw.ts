@@ -120,4 +120,5 @@ export interface DrawRecord {
   winners?: number[];
   /** Кому Premium уже подарен (id → время): повторный запуск не дарит дважды. */
   gifted?: Record<string, number>;
+  pending?: Record<string, { at: number; slot: number; stars: number }>;
 }
