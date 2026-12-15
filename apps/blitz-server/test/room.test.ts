@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { MyResult } from '@kto/blitz-core';
 import { MAX_LAG_COMP, Room, Rooms } from '../src/room';
 import { bank, fakeConn } from './helpers';
@@ -257,4 +257,40 @@ it('за общим столом дорешивание не задержива�
   expect(c.of('timeout')[0].review).toBeUndefined();
   r.tick(t + 31000);
   expect(c.of('round')).toHaveLength(2);
+});
+
+it('при сбое фиксации итог остаётся в работе и не отправляется раньше записи', () => {
+  const ids: string[] = [];
+  const room = new Room('ABCD', { bank: bank(), end: (r) => {
+    ids.push(r.matchId);
+    if (ids.length === 1) throw Error('busy');
+    return [null];
+  } });
+  const a = fakeConn();
+  room.solo = true;
+  room.join(a, joiner('a'));
+  room.start(a, true, 0, true);
+  for (let t = 0; t < 1800000 && !ids.length; t += 250) room.tick(t);
+  expect(ids).toHaveLength(1);
+  expect(room.phase).toBe('match');
+  expect(a.of('end')).toHaveLength(0);
+  room.drop(a, true);
+  expect(room.saving).toBe(true);
+  room.join(a, joiner('a'));
+  vi.useFakeTimers();
+  try {
+    vi.advanceTimersByTime(1100);
+    room.tick(1800000);
+    expect(ids).toEqual([room.matchId, room.matchId]);
+    expect(a.of('end')).toHaveLength(1);
+    room.drop(a);
+    expect(room.canRestore('a')).toBe(true);
+    expect(room.canRestore('stranger')).toBe(false);
+    const back = fakeConn();
+    room.join(back, joiner('a'));
+    expect(back.of('end')).toEqual(a.of('end'));
+    expect(ids).toHaveLength(2);
+    room.drop(back, true);
+    expect(room.canRestore('a')).toBe(false);
+  } finally { vi.useRealTimers(); }
 });

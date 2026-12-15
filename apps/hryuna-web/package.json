@@ -9,8 +9,7 @@
     "dev": "node scripts/build.mjs --serve",
     "single": "node scripts/build.mjs --single",
     "sheet": "node scripts/sheet.mjs",
-    "typecheck": "tsc --noEmit",
-    "test": "echo \"hryuna-web: проверка — матч в Playwright (docs/hryuna.md)\""
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@fontsource/press-start-2p": "5.3.0",

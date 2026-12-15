@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { describe, expect, it, vi, onTestFinished } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
@@ -128,6 +128,13 @@ describe('бот Хрюны', () => {
       expect(ok.status).toBe(200);
       await new Promise((r) => setTimeout(r, 50));
       expect(tg.calls.at(-1)!.body.text).toBe(BOT_TEXT.ru.help);
+      const add = vi.spyOn(bot.subs, 'add').mockImplementationOnce(() => { throw Error('disk full'); });
+      const remind = () => fetch(`${base}/tg/hook`, { method: 'POST', body: JSON.stringify(msg('/remind')), headers: { 'X-Telegram-Bot-Api-Secret-Token': bot.hookSecret } });
+      expect((await remind()).status).toBe(503);
+      expect(bot.subs.has(42)).toBe(false);
+      expect((await remind()).status).toBe(200);
+      expect(bot.subs.has(42)).toBe(true);
+      add.mockRestore();
     } finally {
       await srv.close();
     }
@@ -285,4 +292,21 @@ describe('подписки на напоминания', () => {
     b.load();
     expect(b.due('2026-12-03').map(([id]) => id)).toEqual([4]);
   });
+});
+
+it('рассылка: оба цвета резервируют один раз, отписка не теряет чужую отправку', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'hry-delivery-'));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  const a = new Subs(dir);
+  const b = new Subs(dir);
+  for (const id of [1, 2, 3]) a.add(id, 'ru', '2026-12-12');
+  const today = '2026-12-13';
+  expect(b.due(today)).toHaveLength(3);
+  expect(a.mark(1, today)).toBe(true);
+  expect(b.mark(1, today)).toBe(false);
+  b.remove(2);
+  expect(a.mark(2, today)).toBe(false);
+  a.flush();
+  expect(new Subs(dir).due(today).map(([id]) => id)).toEqual([3]);
+  expect(b.mark(1, '2026-12-14')).toBe(true);
 });

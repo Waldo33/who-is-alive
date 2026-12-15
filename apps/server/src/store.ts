@@ -48,9 +48,11 @@ export interface Store {
   packOwn(userId: number): Promise<string[] | null>;
   savePackOwn(userId: number, ids: string[]): Promise<void>;
   /** Записать оплату. false — этот платёж уже записан (Telegram повторил обновление). */
-  saveShopPayment(p: ShopPayment): Promise<boolean>;
-  /** Отметить возврат. null — платежа нет или он уже возвращён. */
-  refundShopPayment(charge: string): Promise<ShopPayment | null>;
+  saveShopPayment(p: ShopPayment, grant?: Grant): Promise<boolean>;
+  /** Только claimed разрешает внешнюю операцию. При потере ответа требуется сверка. */
+  refundShopPayment(charge: string): Promise<RefundClaim | null>;
+  pendingRefunds(): Promise<ShopPayment[]>;
+  finishRefund(charge: string, outcome: 'confirmed' | 'rejected'): Promise<boolean>;
   /** Связь игрока сервера (анонимный id) с пользователем Telegram — для стикеров за матчи. */
   linkTelegram(link: TgLink): Promise<void>;
   /** Связи для этих игроков сервера (кого нет — нет в ответе). */
@@ -91,7 +93,7 @@ export interface Store {
   premiereEntrants(min: number): Promise<{ tgUser: number; tickets: number }[]>;
   /** Жеребьёвка сезона (premiere-draw.ts): заморозка списка, раунд, победители, выданные подарки. */
   premiereDraw(season: string): Promise<DrawRecord | null>;
-  premiereDrawSave(season: string, rec: DrawRecord): Promise<void>;
+  premiereDrawSave(season: string, rec: DrawRecord, expected: DrawRecord | null): Promise<boolean>;
   /**
    * Аренда общей задачи (сверка оплат по расписанию): true — задача за этим экземпляром на `ms` (свою аренду
    * продлевает); false — её держит другой (синий и зелёный живут вместе при выкладке, база общая).
@@ -162,6 +164,35 @@ export interface NudgeRow {
   /** Последний сыгранный матч (мс). */
   playedAt: number;
   nudge: NudgeState | null;
+}
+
+interface Grant {
+  user: ShopUser;
+  add: string[];
+  wear: boolean;
+}
+
+interface RefundClaim extends ShopPayment {
+  claimed: boolean;
+}
+
+/** Запоздалая запись гардероба (например, после загрузки стикеров) не меняет оплаченные права. */
+function keepRights(next: string[], current: string[], managed: Set<string>): string[] {
+  if (!managed.size) return next;
+  const owned = new Set(current);
+  const items = next.filter((i) => {
+    const key = i.replace(/^(wear|aura):/, '');
+    return !managed.has(key) || owned.has(key);
+  });
+  for (const i of current) if (managed.has(i) && !items.includes(i)) items.push(i);
+  return items;
+}
+
+function granted(items: string[], g: Grant, item: string): string[] {
+  if (items.includes(item)) return items;
+  const keep = items.filter((x) => !(g.wear && x.startsWith('wear:')) &&
+    !(x.startsWith('games:') && g.add.some((a) => a.startsWith('games:'))));
+  return [...new Set([...keep, ...g.add])];
 }
 
 export interface ShopPayment {
@@ -281,6 +312,8 @@ const MIGRATIONS: string[] = [
      refunded boolean not null default false,
      created_at timestamptz not null default now()
    )`,
+  `alter table shop_payments add column if not exists refund_started_at timestamptz`,
+  `create index if not exists shop_payment_owner on shop_payments(user_id, item)`,
   // «Собери свой стикерпак»: свои стикеры игрока (фигурка, поза, цвет, подпись)
   `alter table shop_users add column if not exists my jsonb not null default '[]'::jsonb`,
   // стикеры за матчи: какой игрок сервера — какой пользователь Telegram (вход из Mini App; новый вход — перезапись)
@@ -539,24 +572,79 @@ export class PgStore implements Store {
   }
 
   async saveShopUser(u: ShopUser): Promise<void> {
-    await this.pool.query(
-      // my: undefined — запись от старого бота (своих стикеров не знает): не трогаем
-      `insert into shop_users (user_id, lang, name, items, pack, issued, my) values ($1, $2, $3, $4, $5, $6, coalesce($7::jsonb, '[]'::jsonb))
-       on conflict (user_id) do update set lang = excluded.lang, name = excluded.name, items = excluded.items, pack = excluded.pack, issued = excluded.issued,
-         my = coalesce($7::jsonb, shop_users.my), updated_at = now()`,
-      [u.userId, u.lang, u.name, u.items, u.pack, u.issued, u.my ? JSON.stringify(u.my) : null],
-    );
+    await this.paymentTx(async (c) => {
+      await c.query('insert into shop_users(user_id,lang,name) values ($1,$2,$3) on conflict do nothing', [u.userId, u.lang, u.name]);
+      const row = await c.query('select items from shop_users where user_id=$1 for update', [u.userId]);
+      const paid = await c.query('select distinct item from shop_payments where user_id=$1', [u.userId]);
+      const items = keepRights(u.items, row.rows[0].items, new Set(paid.rows.map((r) => r.item)));
+      // my: undefined — запись от старого бота, своих стикеров не трогаем
+      await c.query(`update shop_users set lang=$2, name=$3, items=$4, pack=$5, issued=$6,
+        my=coalesce($7::jsonb,my), updated_at=now() where user_id=$1`,
+        [u.userId, u.lang, u.name, items, u.pack, u.issued, u.my ? JSON.stringify(u.my) : null]);
+    });
   }
 
-  async saveShopPayment(p: ShopPayment): Promise<boolean> {
-    const res = await this.pool.query(`insert into shop_payments (charge, user_id, item, stars) values ($1, $2, $3, $4) on conflict do nothing`, [p.charge, p.userId, p.item, p.stars]);
-    return res.rowCount === 1;
+  private async paymentTx<T>(fn: (c: pg.PoolClient) => Promise<T>): Promise<T> {
+    const c = await this.pool.connect();
+    try {
+      await c.query('begin');
+      const result = await fn(c);
+      await c.query('commit');
+      return result;
+    } catch (e) {
+      await c.query('rollback').catch(() => {});
+      throw e;
+    } finally {
+      c.release();
+    }
   }
 
-  async refundShopPayment(charge: string): Promise<ShopPayment | null> {
-    const res = await this.pool.query(`update shop_payments set refunded = true where charge = $1 and not refunded returning charge, user_id, item, stars`, [charge]);
-    const x = res.rows[0];
-    return x ? { charge: x.charge, userId: Number(x.user_id), item: x.item, stars: x.stars, refunded: true } : null;
+  async saveShopPayment(p: ShopPayment, grant?: Grant): Promise<boolean> {
+    return this.paymentTx(async (c) => {
+      const r = await c.query(`insert into shop_payments (charge, user_id, item, stars) values ($1,$2,$3,$4)
+        on conflict do nothing`, [p.charge, p.userId, p.item, p.stars]);
+      if (!grant) return r.rowCount === 1;
+      // Повтор старого платежа может восстановить недовыданную вещь, но не отменить возврат.
+      if (!r.rowCount) {
+        const active = await c.query(`select 1 from shop_payments where charge=$1 and user_id=$2 and item=$3
+          and stars=$4 and not refunded and refund_started_at is null for update`, [p.charge, p.userId, p.item, p.stars]);
+        if (!active.rowCount) return false;
+      }
+      await c.query(`insert into shop_users(user_id,lang,name) values ($1,$2,$3) on conflict do nothing`,
+        [p.userId, grant.user.lang, grant.user.name]);
+      const row = await c.query('select items from shop_users where user_id=$1 for update', [p.userId]);
+      const items = granted(row.rows[0].items, grant, p.item);
+      await c.query('update shop_users set items=$2, updated_at=now() where user_id=$1', [p.userId, items]);
+      grant.user.items = items;
+      return r.rowCount === 1;
+    });
+  }
+
+  async refundShopPayment(charge: string): Promise<RefundClaim | null> {
+    const r = await this.pool.query(`update shop_payments set refund_started_at=now()
+      where charge=$1 and not refunded and refund_started_at is null returning *`, [charge]);
+    const x = r.rows[0] ?? (await this.pool.query('select * from shop_payments where charge=$1 and not refunded', [charge])).rows[0];
+    return x ? { charge, userId: Number(x.user_id), item: x.item, stars: x.stars, refunded: false, claimed: !!r.rowCount } : null;
+  }
+
+  async pendingRefunds(): Promise<ShopPayment[]> {
+    const r = await this.pool.query('select charge,user_id,item,stars from shop_payments where not refunded and refund_started_at is not null');
+    return r.rows.map((p) => ({ charge: p.charge, userId: Number(p.user_id), item: p.item, stars: p.stars, refunded: false }));
+  }
+
+  async finishRefund(charge: string, outcome: 'confirmed' | 'rejected'): Promise<boolean> {
+    return this.paymentTx(async (c) => {
+      const r = await c.query(`update shop_payments set refund_started_at=null, refunded=$2
+        where charge=$1 and not refunded and refund_started_at is not null returning user_id,item`, [charge, outcome === 'confirmed']);
+      if (!r.rowCount || outcome !== 'confirmed') return false;
+      const { user_id, item } = r.rows[0];
+      await c.query('select 1 from shop_users where user_id=$1 for update', [user_id]);
+      const kept = await c.query('select 1 from shop_payments where user_id=$1 and item=$2 and not refunded limit 1', [user_id, item]);
+      if (kept.rowCount) return false;
+      await c.query(`update shop_users set items=array_remove(array_remove(array_remove(items,$2),$3),$4),
+        updated_at=now() where user_id=$1`, [user_id, item, 'wear:' + item, 'aura:' + item]);
+      return true;
+    });
   }
 
   async linkTelegram(l: TgLink): Promise<void> {
@@ -685,12 +773,12 @@ export class PgStore implements Store {
     return (r.rows[0]?.data as DrawRecord | undefined) ?? null;
   }
 
-  async premiereDrawSave(season: string, rec: DrawRecord): Promise<void> {
-    await this.pool.query(
-      `insert into premiere_draw (season, data) values ($1, $2)
-       on conflict (season) do update set data = excluded.data, updated_at = now()`,
-      [season, JSON.stringify(rec)],
-    );
+  async premiereDrawSave(season: string, rec: DrawRecord, expected: DrawRecord | null): Promise<boolean> {
+    const res = expected
+      ? await this.pool.query(`update premiere_draw set data=$2, updated_at=now() where season=$1 and data=$3::jsonb`,
+          [season, JSON.stringify(rec), JSON.stringify(expected)])
+      : await this.pool.query(`insert into premiere_draw (season,data) values ($1,$2) on conflict do nothing`, [season, JSON.stringify(rec)]);
+    return res.rowCount === 1;
   }
 
   async tgStats(tgUser: number): Promise<BadgeStats> {
@@ -867,20 +955,45 @@ export class MemoryStore implements Store {
   async saveShopUser(u: ShopUser): Promise<void> {
     // как в Postgres: запись без my (старый бот) своих стикеров не стирает
     const my = u.my ?? this.shop.get(u.userId)?.my;
-    this.shop.set(u.userId, structuredClone({ ...u, ...(my ? { my } : {}) }));
+    const managed = new Set([...this.payments.values()].filter((p) => p.userId === u.userId).map((p) => p.item));
+    const items = keepRights(u.items, this.shop.get(u.userId)?.items ?? [], managed);
+    this.shop.set(u.userId, structuredClone({ ...u, items, ...(my ? { my } : {}) }));
   }
 
-  async saveShopPayment(p: ShopPayment): Promise<boolean> {
-    if (this.payments.has(p.charge)) return false;
+  private refunding = new Set<string>();
+
+  async saveShopPayment(p: ShopPayment, grant?: Grant): Promise<boolean> {
+    const prev = this.payments.get(p.charge);
+    if (prev && (prev.refunded || this.refunding.has(p.charge) || prev.userId !== p.userId || prev.item !== p.item || prev.stars !== p.stars)) return false;
+    if (grant) {
+      const u = this.shop.get(p.userId) ?? grant.user;
+      grant.user.items = granted(u.items, grant, p.item);
+      this.shop.set(p.userId, structuredClone({ ...u, items: grant.user.items }));
+    }
     this.payments.set(p.charge, { ...p, refunded: false });
-    return true;
+    return !prev;
   }
 
-  async refundShopPayment(charge: string): Promise<ShopPayment | null> {
+  async refundShopPayment(charge: string): Promise<RefundClaim | null> {
     const p = this.payments.get(charge);
     if (!p || p.refunded) return null;
+    const claimed = !this.refunding.has(charge);
+    this.refunding.add(charge);
+    return { ...p, claimed };
+  }
+
+  async pendingRefunds(): Promise<ShopPayment[]> {
+    return [...this.refunding].map((charge) => ({ ...this.payments.get(charge)! }));
+  }
+
+  async finishRefund(charge: string, outcome: 'confirmed' | 'rejected'): Promise<boolean> {
+    const p = this.payments.get(charge);
+    if (!p || !this.refunding.delete(charge) || outcome !== 'confirmed') return false;
     p.refunded = true;
-    return { ...p };
+    if ([...this.payments.values()].some((q) => !q.refunded && p.userId === q.userId && p.item === q.item)) return false;
+    const u = this.shop.get(p.userId);
+    if (u) u.items = u.items.filter((i) => ![p.item, 'wear:' + p.item, 'aura:' + p.item].includes(i));
+    return true;
   }
 
   links = new Map<string, TgLink>();
@@ -980,8 +1093,10 @@ export class MemoryStore implements Store {
     const d = this.draws.get(season);
     return d ? structuredClone(d) : null;
   }
-  async premiereDrawSave(season: string, rec: DrawRecord): Promise<void> {
+  async premiereDrawSave(season: string, rec: DrawRecord, expected: DrawRecord | null): Promise<boolean> {
+    if (JSON.stringify(this.draws.get(season) ?? null) !== JSON.stringify(expected)) return false;
     this.draws.set(season, structuredClone(rec));
+    return true;
   }
 
   /** Когда игрок Telegram сыграл последний матч (как updated_at у tg_stats). */

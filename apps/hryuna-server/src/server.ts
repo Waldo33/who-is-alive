@@ -118,8 +118,10 @@ export function makeServer(opts: { maxPlayers?: number; tick?: boolean; onDraine
       const bot = opts.bot;
       void body(req, 64 * 1024).then(
         (u) => {
-          send(200, { ok: true });
-          void bot.onUpdate(u as never);
+          void bot.onUpdate(u as never).then(
+            () => send(200, { ok: true }),
+            () => send(503, { error: 'update_failed' }),
+          );
         },
         () => send(400, { error: 'bad_msg' }),
       );

@@ -59,6 +59,12 @@ if (env.DATABASE_URL) {
   }
 } else log('warn', 'DATABASE_URL не задан — аналитика в памяти');
 
+// При недоступной БД нельзя подтверждать платежи и выдавать призы из временной памяти.
+if (prod && env.TELEGRAM_BOT_TOKEN && store instanceof MemoryStore) {
+  log('error', 'bot_requires_persistent_store');
+  process.exit(1);
+}
+
 // трекер ошибок (errors.ts): телефоны, сервер, бот, монтаж. Без базы (сервер бота) — группы уходят игровому
 // серверу по туннелю (тот же адрес, что у аналитики); всё уровня error из журнала — тоже в трекер
 const errors = new ErrorTracker({

@@ -106,6 +106,17 @@ describe('жеребьёвка: проверка подписки перед fre
     return { store, save, entrants, check, freeze: () => shop.premiereAdmin({ action: 'freeze' }, after) };
   }
 
+  it('после фиксации участники и раунд неизменны, даже если подписка изменилась', async () => {
+    let member = true;
+    const { save, freeze } = setup((id) => ({ status: id === 1 && !member ? 'left' : 'member' }), '-100');
+    const original = await freeze();
+    expect(original.status).toBe(200);
+    expect(await freeze()).toEqual(original);
+    member = false;
+    expect(await freeze()).toMatchObject({ status: 409, body: { error: 'already_frozen', count: 3 } });
+    expect(save).toHaveBeenCalledOnce();
+  });
+
   it.each([false, true])('два сбоя не записывают неполный список (прежний список: %s)', async (prior) => {
     let unavailable = false;
     const { store, save, check, freeze } = setup((id) => {

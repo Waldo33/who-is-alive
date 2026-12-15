@@ -8,7 +8,6 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "echo \"web: тесты появятся на этапе 4 (сетевой стенд)\"",
     "standalone": "node scripts/build-standalone.mjs",
     "icons": "node scripts/make-icons.mjs",
     "og-bg": "node scripts/make-og.mjs",

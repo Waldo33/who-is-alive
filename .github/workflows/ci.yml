@@ -18,7 +18,11 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm typecheck
-      - run: pnpm test
+      - name: Тесты с отдельной временной базой PostgreSQL
+        run: |
+          pg_virtualenv bash -ec 'export TEST_PG_URL="postgresql://localhost:$PGPORT/postgres"; pnpm test'
+      - run: pnpm --filter @kto/blitz-web exec playwright-core install --with-deps chromium webkit
+      - run: pnpm test:browser
       - run: pnpm sim -- --rounds 200
       # известные критичные уязвимости в зависимостях, которые едут в прод (docs/security.md)
       - run: pnpm audit --prod --audit-level critical
@@ -48,7 +52,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - run: for f in infra/*.sh infra/game/*.sh infra/test/*.sh; do bash -n "$f" || exit 1; done
+      - run: for f in infra/*.sh infra/game/*.sh infra/blitz/*.sh infra/test/*.sh; do bash -n "$f" || exit 1; done
       # правила безопасности workflows: actions по SHA, секреты только в окружении production (docs/security.md)
       - run: python3 infra/test/workflows-check.py
       - run: python3 infra/test/keys-test.py

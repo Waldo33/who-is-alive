@@ -1,5 +1,5 @@
 import { vi, describe, expect, it } from 'vitest';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BADGES, STICKERS, STICKER_ART, packOrder } from '@kto/blitz-core';
@@ -304,6 +304,34 @@ describe('бот Блиц-клуба', () => {
     expect(bot.stats.pack_duplicates).toBe(4);
     await bot.stickers('42');
     expect(removed()).toHaveLength(4);
+  });
+
+  it('после перезапуска SQLite помнит сверку и бот не удаляет тот же дубль повторно', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'blitz-audit-'));
+    const tg = fakeTg({ pack: ['😱', '😱', '♟'] });
+    const check = async (seed: boolean) => {
+      const store = new Store(dir);
+      try {
+        if (seed) store.atomic(() => {
+          const p = store.touch('42', 'Аня', 'ru', 0);
+          p.stickers = ['blunder'];
+          p.pack = packOrder(new Set(p.stickers));
+          p.packTitle = 'Аня · Блиц-клуб @BlitzClubBot';
+          p.packArt = STICKER_ART;
+        });
+        const bot = new BlitzBot({ token: TOKEN, site: 'https://blitz.example', store, fetch: tg.f, art: join(import.meta.dirname, '../stickers') });
+        await bot.setup();
+        await vi.waitFor(() => expect(bot.stats.pack_audits).toBe(1));
+        expect(store.player('42')?.packAudited).toBe(true);
+        expect(bot.stats.pack_errors).toBe(0);
+        return bot.stats.pack_duplicates;
+      } finally { store.close(); }
+    };
+    try {
+      expect(await check(true)).toBe(1);
+      expect(await check(false)).toBe(0);
+      expect(tg.calls.filter((c) => c.method === 'deleteStickerFromSet')).toHaveLength(1);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 
   it('после сбоя очистки снова читает набор и удаляет только оставшийся дубль', async () => {

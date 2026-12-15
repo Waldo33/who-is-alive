@@ -575,7 +575,8 @@ describe('картинка результата (POST /v1/card)', () => {
     const ok = await post('c_AbC123', init(1, 'Аня'));
     expect(await ok.json()).toEqual({ id: 'PHOTO1' });
     // принявший вызов тоже может поделиться своим ответом
-    store.challenge('AbC123', Date.now())!.tries['2'] = 30_000;
+    expect(store.recordTry('AbC123', '2', 30_000, Date.now())?.tries['2']).toBe(30_000);
+    expect(store.recordTry('AbC123', '2', 10_000, Date.now())).toBeUndefined();
     expect(await (await post('c_AbC123', init(2, 'Боря'))).json()).toEqual({ id: 'PHOTO1' });
     expect(asked.map((x) => x.slice(0, 2))).toEqual([['1', 'c_AbC123'], ['2', 'c_AbC123']]);
     const img = await fetch(`http://127.0.0.1:${port}/card/${asked[0][2]}.jpg`);

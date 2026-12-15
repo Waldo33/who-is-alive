@@ -621,6 +621,7 @@ describe('гардероб', () => {
         throw new Error('db down');
       },
       refundShopPayment: store.refundShopPayment.bind(store),
+      finishRefund: store.finishRefund.bind(store),
       linkGame: async () => false as const,
     };
     const { bot } = makeBot({ store, ledger });
@@ -1456,8 +1457,8 @@ describe('гардероб', () => {
     await fx('dance', 'holo');
     await bot.shop.issue(77);
     expect((await store.shopUser(77))?.issued).toContain('dance~holo');
-    const u = (await store.shopUser(77))!;
-    await store.saveShopUser({ ...u, items: u.items.filter((i) => i !== 'holo') });
+    expect((await bot.shop.refund('ch_holo')).status).toBe(200);
+    expect((await store.shopUser(77))?.items).not.toContain('holo');
     await bot.shop.issue(77);
     expect((await store.shopUser(77))?.issued).toContain('dance');
     expect((await store.shopUser(77))?.issued).not.toContain('dance~holo');

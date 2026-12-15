@@ -15,7 +15,7 @@ import { bindPremiereRef, premiereView } from './premiere';
 import { isTz } from './nudges';
 import { errFields } from './log';
 import type { Logger } from './log';
-import type { ShopUser, Store, TgLink } from './store';
+import type { ShopPayment, ShopUser, Store, TgLink } from './store';
 
 /** Вещи гардероба — награды «Новогодней премьеры» (не продаются, `earn` в каталоге). Скин на 60 — когда нарисован. */
 const PREMIERE_ITEMS: Partial<Record<MilestoneId, ShopItemId>> = { snow: 'snow', garland: 'garland', skin: 'snowman' };
@@ -47,8 +47,9 @@ const PREMIERE_ITEMS: Partial<Record<MilestoneId, ShopItemId>> = { snow: 'snow',
  * Учёт — Postgres игрового сервера (бот живёт в его процессе; server.ts отдаёт боту свой учёт — useLedger).
  */
 
-export type ShopLedger = Pick<Store, 'shopUser' | 'saveShopUser' | 'saveShopPayment' | 'refundShopPayment'> &
-  Partial<Pick<Store, 'shopUsersWith' | 'tgStats' | 'shopPacks' | 'packOwn' | 'savePackOwn' | 'premiere' | 'premiereUpdate' | 'premiereEntrants' | 'premiereDraw' | 'premiereDrawSave'>> & {
+export type ShopLedger = Pick<Store, 'shopUser' | 'saveShopUser' | 'saveShopPayment' | 'refundShopPayment' | 'finishRefund'> &
+  Partial<Pick<Store, 'pendingRefunds' | 'shopUsersWith' | 'tgStats' | 'shopPacks' | 'packOwn' | 'savePackOwn' | 'premiere' | 'premiereUpdate' | 'premiereEntrants' | 'premiereDraw' | 'premiereDrawSave'>> & {
+  onSave?(userId: number): void;
   /**
    * Связать игрока игрового сервера (по его токену — проверяет игровой сервер) с пользователем Telegram. false — токен
    * чужой; `{ played }` — игрок сыграл матчи до входа (сайт): что открылось там (бот засчитает как матч).
@@ -103,8 +104,15 @@ export function localLedger(store: Store, verify?: VerifyToken, onLink?: (gameUs
     premiereUpdate: (id, fn) => store.premiereUpdate(id, fn),
     premiereEntrants: (min) => store.premiereEntrants(min),
     premiereDraw: (season) => store.premiereDraw(season),
-    premiereDrawSave: (season, rec) => store.premiereDrawSave(season, rec),
-    saveShopPayment: (p) => store.saveShopPayment(p),
+    premiereDrawSave: (season, rec, expected) => store.premiereDrawSave(season, rec, expected),
+    saveShopPayment: async (p, grant) => {
+      const fresh = await store.saveShopPayment(p, grant);
+      if (grant && fresh) onSave?.(p.userId);
+      return fresh;
+    },
+    onSave,
+    pendingRefunds: () => store.pendingRefunds(),
+    finishRefund: (charge, result) => store.finishRefund(charge, result),
     refundShopPayment: (c) => store.refundShopPayment(c),
     async linkGame(token, link) {
       const gameUser = verify ? await verify(token) : null;
@@ -358,6 +366,9 @@ function jsonForm(o: Record<string, string>): FormData {
   for (const [k, v] of Object.entries(o)) f.set(k, v);
   return f;
 }
+
+/** Однозначный отказ Bot API. Сетевой таймаут и сбой декодирования сюда не относятся. */
+export class TelegramRefusal extends Error {}
 
 export interface ShopDeps {
   /** Значки для статуса: id эмодзи в наборе бота (badges.ts › BadgeSet.ids; набор ещё не готов — пусто, и бот его доделает). */
@@ -1485,7 +1496,23 @@ export class Shop {
   }
 
   /** Оплаты из списка Telegram, которых нет в учёте (только этого игрока, если он указан), — выдать. */
+  /** Утраченный ответ Telegram можно восстановить по встречной операции, даже после рестарта. */
+  private async settleRefunds(txs: StarTx[], userId?: number): Promise<ShopPayment[]> {
+    const out = new Map(txs.filter((t) => t.receiver?.type === 'user').map((t) => [t.id, t]));
+    const confirmed: ShopPayment[] = [];
+    if (!out.size) return confirmed;
+    for (const p of await this.d.ledger.pendingRefunds?.() ?? []) {
+      if (userId !== undefined && p.userId !== userId) continue;
+      const tx = out.get(p.charge);
+      if (tx?.receiver?.user?.id !== p.userId || Math.abs(tx.amount) !== p.stars) continue;
+      await this.confirmRefund(p);
+      confirmed.push(p);
+    }
+    return confirmed;
+  }
+
   private async settle(txs: StarTx[], only?: ShopInit['user']): Promise<number> {
+    await this.settleRefunds(txs, only?.id);
     const refunded = new Set(txs.filter((t) => t.receiver?.type === 'user').map((t) => t.id));
     let n = 0;
     for (const t of txs) {
@@ -1535,11 +1562,10 @@ export class Shop {
       this.d.log('warn', 'shop_bad_payment', { payload: String(sp?.invoice_payload).slice(0, 80) });
       return;
     }
-    const fresh = await this.d.ledger.saveShopPayment({ charge: sp.telegram_payment_charge_id, userId: from.id, item: p.item.id, stars: sp.total_amount, refunded: false });
     const u = await this.user(from);
     // проверочная покупка — только отметка (без пака, стикеров и сообщения): её сразу возвращают кнопкой
     const test = p.item.id === TEST_ITEM.id;
-    await this.give(u, p.item.id, !test);
+    const fresh = await this.give(u, p.item.id, !test, sp.telegram_payment_charge_id, sp.total_amount);
     if (!fresh) return;
     this.d.log('info', 'shop_paid', { item: p.item.id, stars: sp.total_amount });
     if (test) return;
@@ -1548,14 +1574,10 @@ export class Shop {
   }
 
   /** Записать игроку вещь (и пак: один на игрока, «Массовка · Имя»; нет — создастся) — до выдачи стикеров. */
-  private async give(u: ShopUser, item: string, pack: boolean): Promise<void> {
-    // с паком — и бесплатный пак со стартовыми стикерами, если его ещё не забрали (покупка важнее подписки)
-    const add = [...new Set(pack ? [item, 'pack', ...(await this.freePack(u))] : [item])].filter((i) => !u.items.includes(i));
-    if (!add.length) return;
-    u.items = [...u.items.filter((i) => !(i.startsWith('games:') && add.some((a) => a.startsWith('games:')))), ...add];
-    // новый скин сразу надет (даже если раньше был «Снять»): без отметки надет последний полученный
-    if (isSkin(item) && add.includes(item)) u.items = u.items.filter((x) => !x.startsWith('wear:'));
-    await this.d.ledger.saveShopUser(u);
+  private async give(u: ShopUser, item: string, pack: boolean, charge: string, stars = 0): Promise<boolean> {
+    const add = pack ? [item, 'pack', ...(await this.freePack(u))] : [item];
+    return this.d.ledger.saveShopPayment({ charge, userId: u.userId, item, stars, refunded: false },
+      { user: u, add, wear: isSkin(item) });
   }
 
   /** Стикеры вещи — сразу в пак (сбой Telegram — дошлётся при заходе в гардероб); игроку — сообщение со ссылкой на пак. */
@@ -1579,10 +1601,9 @@ export class Shop {
     const known = await this.d.ledger.shopUser(id);
     if (known?.items.includes(item.id)) return { status: 409, body: { error: 'already_owned', item: item.id, name: known.name } };
     const charge = `gift:${id}:${item.id}:${(this.d.now ?? Date.now)()}`;
-    await this.d.ledger.saveShopPayment({ charge, userId: id, item: item.id, stars: 0, refunded: false });
     // незнакомый игрок (ещё не заходил в гардероб) — по-русски: почти все игроки отсюда
     const u = await this.user({ id, language_code: 'ru' });
-    await this.give(u, item.id, true);
+    await this.give(u, item.id, true, charge);
     this.d.log('info', 'shop_gift', { item: item.id });
     const t = DICTS[u.lang].shop;
     await this.deliver(u, fmt(isEffect(item.id) ? t.botFxGift : t.botGift, { name: t.items[item.id].title }));
@@ -1593,7 +1614,7 @@ export class Shop {
    * Жеребьёвка «Новогодней премьеры» (изнутри машины: /internal/premiere, кнопка premiere-draw.yml; правила —
    * premiere-draw.ts). Шаги по порядку, каждый можно повторить:
    *  - `freeze` — после конца сезона: участники (≥ 5 контрамарок и подписка на канал), хеш списка и раунд drand
-   *    (`at` — когда тянуть, мс; по умолчанию 24.12 18:00 МСК). Повтор до розыгрыша пересобирает список.
+   *    (`at` — когда тянуть, мс; по умолчанию 24.12 18:00 МСК). Изменившийся список отклоняем.
    *  - `draw` — когда раунд вышел: случайность из drand → победители. Повтор отдаёт тот же итог.
    *  - `gift` — подарить Premium победителям (звёзды с баланса бота) и написать им. Подаренным повтор не дарит.
    */
@@ -1603,7 +1624,7 @@ export class Shop {
     const b = raw as { action?: unknown; at?: unknown } | null;
     const season = PREMIERE.draw;
     const rec = await l.premiereDraw(season);
-    const brief = (r: DrawRecord) => ({ count: r.list.length, tickets: r.list.reduce((a, e) => a + e.tickets, 0), digest: r.digest, round: r.round, roundAt: new Date(drandTime(r.round)).toISOString(), winners: r.winners ?? null, gifted: r.gifted ?? {} });
+    const brief = (r: DrawRecord) => ({ count: r.list.length, tickets: r.list.reduce((a, e) => a + e.tickets, 0), digest: r.digest, round: r.round, roundAt: new Date(drandTime(r.round)).toISOString(), winners: r.winners ?? null, gifted: r.gifted ?? {}, pendingCount: Object.keys(r.pending ?? {}).length });
     if (b?.action === 'freeze') {
       if (premierePhase(now) !== 'after') return { status: 409, body: { error: 'season_on' } };
       if (rec?.winners) return { status: 409, body: { error: 'already_drawn', ...brief(rec) } };
@@ -1631,7 +1652,10 @@ export class Shop {
       }
       const text = entrantsText(list);
       const next: DrawRecord = { frozenAt: now, list, digest: sha256(text), round: drandRound(Math.max(at, now + 60_000)) };
-      await l.premiereDrawSave(season, next);
+      if (rec) return rec.digest === next.digest
+        ? { status: 200, body: brief(rec) }
+        : { status: 409, body: { error: 'already_frozen', ...brief(rec) } };
+      if (!await l.premiereDrawSave(season, next, null)) return { status: 409, body: { error: 'draw_changed' } };
       this.d.log('info', 'premiere_freeze', { count: list.length, digest: next.digest, round: next.round });
       return { status: 200, body: brief(next) };
     }
@@ -1643,32 +1667,45 @@ export class Shop {
       const beacon = (await fetchJson(`${DRAND.url}${rec.round}`).catch(() => null)) as { round?: number; randomness?: string } | null;
       if (beacon?.round !== rec.round || typeof beacon.randomness !== 'string') return { status: 502, body: { error: 'no_beacon' } };
       const next = { ...rec, randomness: beacon.randomness, winners: drawWinners(rec.list, beacon.randomness) };
-      await l.premiereDrawSave(season, next);
+      if (!await l.premiereDrawSave(season, next, rec)) return { status: 409, body: { error: 'draw_changed' } };
       this.d.log('info', 'premiere_draw', { round: rec.round, winners: next.winners.length });
       return { status: 200, body: { ...brief(next), randomness: next.randomness } };
     }
     if (b?.action === 'gift') {
       if (!rec.winners) return { status: 409, body: { error: 'not_drawn' } };
-      const gifted = { ...(rec.gifted ?? {}) };
+      let current = rec;
       const failed: { tg: number; error: string }[] = [];
+      const conflict = { status: 409, body: { error: 'draw_changed' } };
       for (const [k, tg] of rec.winners.entries()) {
-        if (gifted[tg]) continue;
+        if (current.gifted?.[tg]) continue;
+        if (current.pending?.[tg]) {
+          failed.push({ tg, error: 'needs_reconciliation' });
+          continue;
+        }
         const prize = PRIZES[k];
         const u = await this.user({ id: tg, language_code: 'ru' });
         const t = DICTS[u.lang].premiere;
+        // До обращения к Telegram сохраняем намерение. При потере ответа или падении
+        // между отправкой и записью подтверждения повтор разрешается только после сверки.
+        const claim = { ...current, pending: { ...current.pending, [tg]: { at: now, slot: k, stars: prize.stars } } };
+        if (!await l.premiereDrawSave(season, claim, current)) return conflict;
+        current = claim;
         try {
-          await this.d.api('giftPremiumSubscription', { user_id: tg, month_count: prize.months, star_count: prize.stars, text: t.giftText });
-        } catch (e) {
-          failed.push({ tg, error: String(e).slice(0, 200) });
+          const sent = await this.d.api('giftPremiumSubscription', { user_id: tg, month_count: prize.months, star_count: prize.stars, text: t.giftText });
+          if (sent !== true) throw new Error('unconfirmed');
+        } catch {
+          failed.push({ tg, error: 'needs_reconciliation' });
           continue;
         }
-        gifted[tg] = now;
-        // сохраняем после каждого подарка: сбой посередине не подарит дважды
-        await l.premiereDrawSave(season, { ...rec, gifted });
+        const pending = { ...current.pending };
+        delete pending[tg];
+        const done = { ...current, pending, gifted: { ...current.gifted, [tg]: now } };
+        if (!await l.premiereDrawSave(season, done, current)) return conflict;
+        current = done;
         await this.d.api('sendMessage', { chat_id: tg, text: fmt(t.botWin, { m: prize.months }) }).catch(() => undefined);
       }
-      this.d.log(failed.length ? 'warn' : 'info', 'premiere_gift', { gifted: Object.keys(gifted).length, failed: failed.length });
-      return { status: failed.length ? 502 : 200, body: { ...brief({ ...rec, gifted }), failed } };
+      this.d.log(failed.length ? 'warn' : 'info', 'premiere_gift', { gifted: Object.keys(current.gifted ?? {}).length, failed: failed.length });
+      return { status: failed.length ? 502 : 200, body: { ...brief(current), failed } };
     }
     return { status: 200, body: brief(rec) };
   }
@@ -1690,8 +1727,7 @@ export class Shop {
         if (!mark) return void this.d.log('warn', 'premiere_reward', { id, error: 'no_item' });
         const fresh = !u.items.includes(mark);
         if (fresh && item) {
-          await this.d.ledger.saveShopPayment({ charge: `premiere:${tgUser}:${item}`, userId: tgUser, item, stars: 0, refunded: false });
-          await this.give(u, item, true);
+          await this.give(u, item, true, `premiere:${tgUser}:${item}`);
         } else if (fresh) {
           u.items.push(mark);
           await this.d.ledger.saveShopUser(u);
@@ -1789,6 +1825,8 @@ export class Shop {
       this.d.log('warn', 'shop_refund_own', errFields(e));
       return { status: 502, body: { error: 'telegram' } };
     }
+    const confirmed = await this.settleRefunds(txs, user.id);
+    if (confirmed.some((p) => p.item === raw)) return { status: 200, body: await this.state(user.id, false) };
     const refunded = new Set(txs.filter((t) => t.receiver?.type === 'user').map((t) => t.id));
     const tx = txs.find((t) => t.source?.type === 'user' && t.source.user?.id === user.id && !refunded.has(t.id) && this.payload(t.source.invoice_payload)?.item.id === raw && this.payload(t.source.invoice_payload)?.userId === user.id);
     if (!tx) return { status: 404, body: { error: 'not_found' } };
@@ -1804,22 +1842,36 @@ export class Shop {
     if (typeof charge !== 'string' || !CHARGE.test(charge)) return { status: 400, body: { error: 'bad_charge' } };
     const p = await this.d.ledger.refundShopPayment(charge);
     if (!p) return { status: 404, body: { error: 'not_found' } };
-    // подарок (0 звёзд, shop-gift): возвращать в Telegram нечего — только забрать вещь
-    try {
-      if (p.stars > 0) await this.d.api('refundStarPayment', { user_id: p.userId, telegram_payment_charge_id: charge });
-    } catch (e) {
-      this.d.log('error', 'shop_refund', { charge, ...errFields(e) });
-      return { status: 502, body: { error: 'telegram' } };
+    if (p.stars > 0) {
+      try {
+        if (p.claimed) {
+          const ok = await this.d.api('refundStarPayment', { user_id: p.userId, telegram_payment_charge_id: charge });
+          if (ok !== true) throw new Error('unconfirmed');
+        } else {
+          // Включая рестарт между ответом и COMMIT. Отсутствие записи не доказывает отказ.
+          this.txCache = null;
+          const txs = await this.starTransactions((this.d.now ?? Date.now)());
+          if (!txs.some((t) => t.id === charge && t.receiver?.type === 'user' && t.receiver.user?.id === p.userId && Math.abs(t.amount) === p.stars)) {
+            return { status: 409, body: { error: 'refund_pending' } };
+          }
+        }
+      } catch (e) {
+        if (p.claimed && e instanceof TelegramRefusal) await this.d.ledger.finishRefund(charge, 'rejected');
+        this.d.log('error', 'shop_refund', errFields(e));
+        return { status: 502, body: { error: 'telegram' } };
+      }
     }
-    const u = await this.d.ledger.shopUser(p.userId);
-    let removed = 0;
-    if (u) {
-      u.items = u.items.filter((i) => i !== p.item && i !== `wear:${p.item}` && i !== `aura:${p.item}`);
-      await this.d.ledger.saveShopUser(u);
-      removed = await this.dropStickers(u, p.item);
-    }
-    this.d.log('info', 'shop_refunded', { item: p.item, stars: p.stars, removed });
+    const removed = await this.confirmRefund(p);
     return { status: 200, body: { ok: true, item: p.item, stars: p.stars, removed } };
+  }
+
+  private async confirmRefund(p: ShopPayment): Promise<number> {
+    const revoke = await this.d.ledger.finishRefund(p.charge, 'confirmed');
+    if (revoke) this.d.ledger.onSave?.(p.userId);
+    const u = revoke && await this.d.ledger.shopUser(p.userId);
+    const removed = u && !u.items.includes(p.item) ? await this.dropStickers(u, p.item) : 0;
+    this.d.log('info', 'shop_refunded', { item: p.item, stars: p.stars, removed });
+    return removed;
   }
 
   /**
@@ -1840,13 +1892,17 @@ export class Shop {
       for (const s of mine) {
         const st = set?.stickers?.find((x) => bare(x.emoji) === bare(s.emoji[0]));
         if (st) await this.d.api('deleteStickerFromSet', { sticker: st.file_id });
-        u.issued = u.issued.filter((x) => issuedBase(x) !== s.id);
         n++;
       }
     } catch (e) {
       this.d.log('error', 'shop_refund_stickers', errFields(e));
     }
-    await this.d.ledger.saveShopUser(u);
+    const fresh = await this.d.ledger.shopUser(u.userId);
+    if (fresh && n && fresh.pack === u.pack && !fresh.items.includes(item)) {
+      const removed = new Set<string>(mine.slice(0, n).map((s) => s.id));
+      fresh.issued = fresh.issued.filter((x) => !removed.has(issuedBase(x)));
+      await this.d.ledger.saveShopUser(fresh);
+    }
     return n;
   }
 

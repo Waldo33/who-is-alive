@@ -12,6 +12,18 @@ BLITZ_HOST=${BLITZ_HOST:-blitz.$SITE_HOST}
 BASE=/opt/blitz/web
 case "$SHA" in *[!0-9a-f]*) echo "::error::версия не похожа на SHA"; exit 1 ;; esac
 
+# Нельзя импортировать живой JSON: старая версия пишет его даже при завершении.
+# Первый переход требует остановки старых писателей и копии файла (docs/blitz.md).
+if [ -s "$D/blitz-server.mjs" ]; then
+  for pair in blue:8291 green:8292; do
+    if systemctl is-active -q "blitz@${pair%:*}"; then
+      curl -sf -m 5 "http://127.0.0.1:${pair#*:}/health" | grep -q '"storage":"sqlite-v1"' || {
+        echo "::error::требуется первый перенос Блиц-клуба по docs/blitz.md"
+        exit 1
+      }
+    fi
+  done
+fi
 mkdir -p "$BASE/$SHA"
 tar -xzf "$D/web.tar.gz" -C "$BASE/$SHA"
 test -s "$BASE/$SHA/index.html"
@@ -87,7 +99,7 @@ TimeoutStopSec=10
 MemoryMax=512M
 NoNewPrivileges=true
 ProtectSystem=strict
-# учёт игроков (blitz.json) — /var/lib/blitz, общий у синего и зелёного (пишет один: уходящий — через соседа)
+# Учёт игроков — общая SQLite в /var/lib/blitz, транзакции обоих цветов.
 StateDirectory=blitz
 ProtectHome=true
 PrivateTmp=true

@@ -34,7 +34,7 @@ if (bot) {
   // напоминание о задании дня — раз в 5 минут проверить окно; первый раз через 5 минут после старта,
   // когда прежний экземпляр уже уходит (уходящий не напоминает — иначе двое напишут одно и то же)
   setInterval(() => {
-    if (!server.draining) void bot.remindTick().then((n) => n && console.log(`бот: напоминаний о задании дня — ${n}`));
+    if (!server.draining) void bot.remindTick().then((n) => n && console.log(`бот: напоминаний о задании дня — ${n}`)).catch(() => console.error("Не удалось сохранить очередь напоминаний"));
   }, 5 * 60_000).unref();
 }
 server.http.listen(port, '127.0.0.1', () => console.log(`hryuna-server ${VERSION} ${process.env.HRY_COLOR ?? ''} :${port}`));
