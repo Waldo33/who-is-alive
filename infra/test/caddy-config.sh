@@ -104,3 +104,6 @@ LIVE
   [ "$direct" = 203.0.113.7 ] || { cat "$t/live.log"; echo "::error::Европа не берёт адрес игрока из X-Massovka-Client"; exit 1; }
   [ "$spoof" = 127.0.0.1 ] || { echo "::error::подделка адреса проходит через Москву"; exit 1; }
 fi
+
+# При первом переносе Блица выкладка временно закрывает вход через Caddy.
+bash "$here/infra/test/blitz-import.sh"

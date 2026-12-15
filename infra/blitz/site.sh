@@ -12,26 +12,167 @@ BLITZ_HOST=${BLITZ_HOST:-blitz.$SITE_HOST}
 BASE=/opt/blitz/web
 case "$SHA" in *[!0-9a-f]*) echo "::error::версия не похожа на SHA"; exit 1 ;; esac
 
-# Нельзя импортировать живой JSON: старая версия пишет его даже при завершении.
-# Первый переход требует остановки старых писателей и копии файла (docs/blitz.md).
-if [ -s "$D/blitz-server.mjs" ]; then
+# Первый перенос разрешён только с этой версии и только в окне выпуска.
+# В остальных случаях действуют обычные проверки совместимости обоих цветов.
+legacy=3449471625c3b00032dd5b9917a4912d68ec30c2
+state=/var/lib/blitz
+site=/etc/caddy/sites/blitz.caddy
+migrate=""
+port_of() { [ "$1" = green ] && echo 8292 || echo 8291; }
+health() { curl -fsS -m 5 "http://127.0.0.1:$1/health"; }
+entrants() { curl -fsS -m 10 -H 'Content-Type: application/json' -d '{}' "http://127.0.0.1:$1/internal/premiere"; }
+abort_import() { echo "::error::$1" >&2; exit 1; }
+
+check_source() {
+  local other=blue stamp
+  [ "$old" = blue ] && other=green
+  stamp=$(date -u +%Y%m%d%H%M)
+  [[ "$stamp" -ge 202612151230 && "$stamp" -lt 202612151330 ]] || abort_import "вне окна первого переноса Блица"
+  [[ "$BLITZ_HOST" = blitz.benobody.app && "$old" = "$migrate" && "$(cat /etc/blitz/active)" = "$old" ]]
+  [[ "$(systemctl show -p ActiveState --value "blitz@$other")" = inactive ]] || abort_import "требуется один старый писатель"
+  [[ "$(systemctl show -p ActiveState --value "blitz@$old")" = active ]]
+  [[ -s "$state/blitz.json" && ! -L "$state/blitz.json" && ! -e "$state/blitz.migrated" ]]
+  ! compgen -G "$state/blitz.sqlite*" >/dev/null || abort_import "SQLite уже существует"
+  health "$old_port" | python3 -c '
+import json,sys
+h=json.load(sys.stdin)
+sys.exit(0 if h.get("version")==sys.argv[1] and "storage" not in h and h.get("ok") and h.get("draining")==False else 1)
+' "$legacy"
+}
+
+# Не обрываем даже открытое лобби. Отсутствие любой метрики запрещает перенос.
+idle() {
+  curl -fsS -m 5 "http://127.0.0.1:$old_port/metrics" | awk '
+    $1 ~ /^blitz_(players_online|rooms|rooms_playing|runs_active)$/ && $2=="0" { seen[$1]=1 }
+    END { exit length(seen)!=4 }'
+}
+
+check_compatibility() {
+  local pair info
   for pair in blue:8291 green:8292; do
     if systemctl is-active -q "blitz@${pair%:*}"; then
-      curl -sf -m 5 "http://127.0.0.1:${pair#*:}/health" | grep -q '"storage":"sqlite-v1"' || {
-        echo "::error::требуется первый перенос Блиц-клуба по docs/blitz.md"
-        exit 1
-      }
+      info=$(health "${pair#*:}")
+      if [[ "$info" != *'"storage":"sqlite-v1"'* ]]; then
+        migrate=${pair%:*}
+        old_port=${pair#*:}
+        check_source
+        idle || abort_import "Блиц занят, перенос отложен"
+      fi
     fi
   done
-fi
+  if [[ -z "$migrate" && -e "$state/blitz.json" && ! -e "$state/blitz.migrated" ]]; then
+    abort_import "нет работающего источника для сверки Блица"
+  fi
+}
+
+# До открытия трафика служба запускается без бота и фоновой записи.
+# Сохраняем неудавшуюся базу отдельно, не перезаписываем исходный JSON.
+restore_legacy() {
+  trap - EXIT HUP TERM INT
+  echo '::error::перенос Блица прерван до открытия трафика'
+  if [ "$stopped" = 1 ]; then
+    systemctl stop "blitz@$new"
+    for file in "$state"/blitz.sqlite* "$state/blitz.migrated"; do
+      if [ -e "$file" ]; then mv "$file" "$backup/"; fi
+    done
+    rm -f "$override"
+    systemctl daemon-reload
+    echo "$old" > /etc/blitz/active
+    systemctl disable -q "blitz@$new"
+    systemctl enable -q "blitz@$old"
+    systemctl start "blitz@$old"
+  fi
+  cp -p "$backup/site" "$site"
+  systemctl reload caddy
+  echo 'Восстановлен вход к прежней версии Блица'
+}
+
+verify_target() {
+  local i info
+  for i in $(seq 1 25); do
+    info=$(health "$NEW_PORT" 2>/dev/null || true)
+    if [[ "$info" = *"\"version\":\"$SHA\""* && "$info" = *'"storage":"sqlite-v1"'* ]]; then
+      entrants "$NEW_PORT" | cmp -s - "$backup/entrants"
+      cmp -s "$state/blitz.json" "$backup/blitz.json"
+      test -s "$state/blitz.migrated"
+      return 0
+    fi
+    sleep 1
+  done
+  abort_import "нет подтверждения новой версии SQLite"
+}
+
+first_import() {
+  local i
+  check_source
+  idle || abort_import "Блиц занят, перенос отложен"
+  test -s "$site"
+  grep -q '^import /etc/caddy/sites/\*.caddy' /etc/caddy/Caddyfile
+  exec 9>/run/massovka-caddy.lock
+  flock -w 60 9
+  mkdir -p /var/backups
+  backup=$(mktemp -d /var/backups/blitz-import.XXXXXXXX)
+  cp -p "$site" "$backup/site"
+  # Предварительная репетиция на копии, до любых изменений доступности.
+  install -m 600 "$state/blitz.json" "$backup/before.json"
+  runuser -u blitz -- env NODE_ENV=production /opt/node/bin/node "$SRV/$SHA/blitz-server.mjs" --verify-import < "$backup/before.json" > "$backup/verification"
+  idle || abort_import "Блиц занят, перенос отложен"
+  stopped=0
+  override=/run/systemd/system/blitz@$new.service.d/first-import.conf
+  test ! -e "$override"
+  trap restore_legacy EXIT
+  trap 'exit 1' HUP TERM INT
+  # Закрываем все входы Блица, в том числе /i/<цвет>/ws и вебхук. Остальные сайты без изменений.
+  printf '%s {\n respond 503\n}\n' "$BLITZ_HOST" > "$site.new"
+  chown root:caddy "$site.new"
+  chmod 640 "$site.new"
+  mv -f "$site.new" "$site"
+  /usr/local/bin/caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1
+  systemctl reload caddy
+  [[ "$(curl -sS -m 5 --resolve "$BLITZ_HOST:443:127.0.0.1" -o /dev/null -w '%{http_code}' "https://$BLITZ_HOST/health")" = 503 ]]
+  sleep 3
+  check_source
+  idle || abort_import "появился игрок, возвращаем прежний вход"
+  entrants "$old_port" > "$backup/entrants"
+  cmp -s "$backup/before.json" "$state/blitz.json"
+  stopped=1
+  systemctl stop "blitz@$old"
+  [[ "$(systemctl show -p Result --value "blitz@$old")" = success ]]
+  for i in blue green; do
+    [[ "$(systemctl show -p ActiveState --value "blitz@$i")" = inactive ]]
+  done
+  install -m 600 "$state/blitz.json" "$backup/blitz.json"
+  (cd "$backup" && sha256sum blitz.json > SHA256SUMS && sha256sum -c SHA256SUMS)
+  cmp -s "$backup/before.json" "$backup/blitz.json" || abort_import "при остановке изменился снимок"
+  cmp -s "$backup/blitz.json" "$state/blitz.json"
+  sync -f "$backup"
+  echo 'Копия сохранена, SHA-256 и пробный импорт проверены'
+  mkdir -p "$(dirname "$override")"
+  printf '[Service]\nUnsetEnvironment=BLITZ_BOT_TOKEN\n' > "$override"
+  systemctl disable -q "blitz@$old"
+  systemctl daemon-reload
+  systemctl start "blitz@$new"
+  verify_target
+  systemctl restart "blitz@$new"
+  verify_target
+  echo 'Участники и билеты совпали до и после перезапуска SQLite'
+  systemctl enable -q "blitz@$new"
+  echo "$new" > /etc/blitz/active
+  rm -f "$override"
+  systemctl daemon-reload
+  # С запуском бота возможны новые записи. С этой точки только SQLite.
+  trap - EXIT HUP TERM INT
+  systemctl restart "blitz@$new"
+  verify_target
+}
+
+old=$(cat /etc/blitz/active 2>/dev/null || true)
+case "$old" in blue | green) ;; *) old="" ;; esac
+if [ -s "$D/blitz-server.mjs" ]; then check_compatibility; fi
 mkdir -p "$BASE/$SHA"
 tar -xzf "$D/web.tar.gz" -C "$BASE/$SHA"
 test -s "$BASE/$SHA/index.html"
 chmod -R u=rwX,go=rX "$BASE/$SHA"
-ln -sfn "$BASE/$SHA" "$BASE/current.new" && mv -Tf "$BASE/current.new" "$BASE/current"
-# старые версии: оставить три последние (и текущую)
-ls -1dt "$BASE"/*/ 2>/dev/null | { grep -v -e "/$SHA/$" -e "/current" || true; } | tail -n +3 | xargs -r rm -rf
-
 # сервер Блиц-клуба — синий/зелёный, как у Массовки (выкладка без обрыва матчей): blitz@blue :8291, blitz@green :8292.
 # Новая версия встаёт в свободном цвете, Caddy ведёт новые соединения к ней, старая по /internal/drain отдаёт
 # лобби соседу (телефоны переподключаются сами), доигрывает матчи и выходит (до 30 минут).
@@ -52,7 +193,6 @@ sticker_summary() {
 previous=$(sticker_summary 8279 2>/dev/null || true)
 if [ -n "$previous" ]; then echo "Предыдущая сверка стикеров: $previous"; fi
 
-port_of() { [ "$1" = green ] && echo 8292 || echo 8291; }
 if [ -s "$D/blitz-server.mjs" ]; then
   id -u blitz >/dev/null 2>&1 || useradd --system --home-dir /nonexistent --shell /usr/sbin/nologin blitz
   mkdir -p "$SRV/$SHA" /etc/blitz
@@ -62,10 +202,11 @@ if [ -s "$D/blitz-server.mjs" ]; then
   rm -rf "$SRV/$SHA/stickers" && mkdir -p "$SRV/$SHA/stickers"
   tar -xzf "$D/stickers.tar.gz" -C "$SRV/$SHA/stickers"
   chmod -R u=rwX,go=rX "$SRV/$SHA/stickers"
+  # До окончания первого переноса старый исполняемый файл может понадобиться для отката.
   # версии: оставить четыре последние — уходящий экземпляр ещё работает на своей
-  ls -1dt "$SRV"/*/ 2>/dev/null | { grep -v -e "/$SHA/$" -e "/current" || true; } | tail -n +4 | xargs -r rm -rf
-  old=$(cat /etc/blitz/active 2>/dev/null || true)
-  case "$old" in blue | green) ;; *) old="" ;; esac
+  if [ -z "$migrate" ]; then
+    ls -1dt "$SRV"/*/ 2>/dev/null | { grep -v -e "/$SHA/$" -e "/current" || true; } | tail -n +4 | xargs -r rm -rf
+  fi
   new=$([ "$old" = blue ] && echo green || echo blue)
   cat > /etc/systemd/system/blitz.slice <<SLICE
 [Unit]
@@ -171,27 +312,37 @@ UNIT
     rm -f "$D/bot.env"
   fi
   systemctl daemon-reload
-  # в свободном цвете мог остаться прошлый уходящий экземпляр (выкладка за выкладкой) — его матчи рвутся
-  systemctl stop "blitz@$new" 2>/dev/null || true
-  systemctl start "blitz@$new"
-  ok=""
-  for _ in $(seq 1 20); do
-    curl -sf "http://127.0.0.1:$NEW_PORT/health" | grep -q "\"version\":\"$SHA\"" && { ok=1; break; }
-    sleep 1
-  done
-  [ -n "$ok" ] || { echo "::error::сервер Блиц-клуба ($new) не поднялся — Caddy ведёт к прежнему"; journalctl -u "blitz@$new" -n 30 --no-pager -o cat | cut -c1-200; exit 1; }
+  if [ -n "$migrate" ]; then
+    first_import
+  else
+    # в свободном цвете мог остаться прошлый уходящий экземпляр (выкладка за выкладкой) — его матчи рвутся
+    systemctl stop "blitz@$new" 2>/dev/null || true
+    systemctl start "blitz@$new"
+    ok=""
+    for _ in $(seq 1 20); do
+      curl -sf "http://127.0.0.1:$NEW_PORT/health" | grep -q "\"version\":\"$SHA\"" && { ok=1; break; }
+      sleep 1
+    done
+    [ -n "$ok" ] || { echo "::error::сервер Блиц-клуба ($new) не поднялся — Caddy ведёт к прежнему"; journalctl -u "blitz@$new" -n 30 --no-pager -o cat | cut -c1-200; exit 1; }
+  fi
   # Реальные параметры общего cgroup в логах: daemon-reload не требует перезапуска среза.
   if [ -r /sys/fs/cgroup/blitz.slice/cpu.max ] && [ -r /sys/fs/cgroup/blitz.slice/cpu.weight ]; then
     printf 'blitz.slice: cpu.max=%s; cpu.weight=%s\n' \
       "$(cat /sys/fs/cgroup/blitz.slice/cpu.max)" "$(cat /sys/fs/cgroup/blitz.slice/cpu.weight)"
   fi
-  echo "$new" > /etc/blitz/active
-  systemctl enable -q "blitz@$new"
-  [ -n "$old" ] && systemctl disable -q "blitz@$old" 2>/dev/null || true
+  if [ -z "$migrate" ]; then
+    echo "$new" > /etc/blitz/active
+    systemctl enable -q "blitz@$new"
+    [ -n "$old" ] && systemctl disable -q "blitz@$old" 2>/dev/null || true
+  fi
   echo "сервер Блиц-клуба $SHA работает: $new (:$NEW_PORT)"
   BLITZ_ACTIVE=127.0.0.1:$NEW_PORT
   BLITZ_OTHER=127.0.0.1:$(port_of "$([ "$new" = blue ] && echo green || echo blue)")
 fi
+
+ln -sfn "$BASE/$SHA" "$BASE/current.new" && mv -Tf "$BASE/current.new" "$BASE/current"
+# старые версии: оставить три последние (и текущую)
+ls -1dt "$BASE"/*/ 2>/dev/null | { grep -v -e "/$SHA/$" -e "/current" || true; } | tail -n +3 | xargs -r rm -rf
 
 # основной конфиг ещё без папки sites (caddy.sh старой версии) — поставить новый caddy.sh из этой выкладки
 if ! grep -q '^import /etc/caddy/sites/\*.caddy' /etc/caddy/Caddyfile 2>/dev/null; then
@@ -207,8 +358,10 @@ if cmp -s "$conf" /etc/caddy/sites/blitz.caddy; then
   rm -f "$conf"
   echo "Caddy: блок Блиц-клуба без изменений"
 else
-  exec 9>/run/massovka-caddy.lock
-  flock -w 60 9
+  if [ -z "$migrate" ]; then
+    exec 9>/run/massovka-caddy.lock
+    flock -w 60 9
+  fi
   prev=$(mktemp)
   cp -f /etc/caddy/sites/blitz.caddy "$prev" 2>/dev/null || : > "$prev"
   mv -f "$conf" /etc/caddy/sites/blitz.caddy

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { applyEvent } from '../src/results';
 import { newPlayer, Store } from '../src/store';
+import { verifyImport } from '../src/verify-import';
 
 const now = Date.UTC(2026, 11, 13, 12);
 let dir: string;
@@ -153,4 +154,19 @@ it('ответ о старом наборе не отменяет замену �
   b.savePack({ ...b.player('42')!, packVersion: 2, pack: ['blunder', 'lure'], packAudited: true });
   a.savePack(old);
   expect(open().player('42')).toMatchObject({ packVersion: 2, pack: ['blunder', 'lure'], packAudited: true });
+});
+
+it('сверяет перенос на отдельной копии и возвращает только агрегаты', () => {
+  const a = newPlayer('12345', 'Закрыто', 'ru', now);
+  const b = newPlayer('67890', 'Имя', 'ru', now);
+  applyEvent(a, 'daily', now);
+  a.pm!.tickets = 5;
+  const raw = Buffer.from(JSON.stringify({
+    players: { [a.id]: a, [b.id]: b },
+    daily: { 1: { [a.id]: { ms: 12, wrongs: 0, nick: a.nick } } },
+    challenges: { ABC: { code: 'ABC', owner: a.id, nick: a.nick, ids: ['abc'], times: [12], ms: 12, wrongs: 0, at: now, tries: {} } },
+  }));
+  expect(verifyImport(raw)).toEqual({ profiles: 2, eligible: 1, tickets: 5, challenges: 1 });
+  expect(() => verifyImport(Buffer.from('{"players":{},"daily":{},"challenges":{}}'))).toThrow('Нет профилей');
+  expect(() => verifyImport(Buffer.from('{"players":{"12345":{}}}'))).toThrow('Некорректный blitz.json');
 });

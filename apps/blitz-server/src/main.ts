@@ -7,6 +7,7 @@ import { ErrorBook, oneLine } from './errors';
 import { Cards } from './cards';
 import { Replays } from './replays';
 import { makeServer, VERSION } from './server';
+import { verifyImport } from './verify-import';
 import { Store } from './store';
 
 /**
@@ -14,6 +15,16 @@ import { Store } from './store';
  * blitz@green :8292): новая версия встаёт рядом, старая по POST /internal/drain отдаёт лобби соседу,
  * доигрывает матчи (итоги пишет одной транзакцией в общую SQLite) и выходит сама (infra/blitz/site.sh).
  */
+// Проверка закрытой копии на машине выкладки без сети, бота и доступа к рабочей БД.
+if (process.argv[2] === '--verify-import') {
+  try {
+    console.log(verifyImport(readFileSync(0)));
+  } catch {
+    console.error('Проверка импорта Блица не прошла');
+    process.exit(1);
+  }
+  process.exit(0);
+}
 const port = Number(process.env.BLITZ_PORT) || 8290;
 const bankFile = [process.env.BLITZ_BANK, join(process.cwd(), 'bank.json'), join(process.cwd(), '../../packages/blitz-core/data/bank.json')].find((p) => p && existsSync(p));
 if (!bankFile) {

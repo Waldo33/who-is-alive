@@ -104,7 +104,7 @@ const legacy = z.object({
     times: z.array(num), ms: num, wrongs: num, at: num, tries: z.record(num) })),
 });
 
-function snapshot(file: string): State {
+export function snapshot(file: string): State {
   let data: State;
   try {
     data = JSON.parse(readFileSync(file, 'utf8'));
