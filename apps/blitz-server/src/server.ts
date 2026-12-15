@@ -5,7 +5,7 @@ import { randomInt } from 'node:crypto';
 import { WebSocketServer } from 'ws';
 import type { RawData, WebSocket } from 'ws';
 import { PM_ENTRY, Rng, isMate1, dailySet, dayOf, newPm, pmFriend, pmFriendReady, pmPhase } from '@kto/blitz-core';
-import type { Bank, MatchSummary, MyResult, ServerMsg } from '@kto/blitz-core';
+import type { Bank, ServerMsg } from '@kto/blitz-core';
 import { CARD_ID, CARD_MAX_BYTES, Cards, isJpeg } from './cards';
 import { REPLAY_ID, Replays, metaOf, sendFile } from './replays';
 import type { ReplayMeta } from './replays';
@@ -214,13 +214,6 @@ function body(req: IncomingMessage, max = 64 * 1024): Promise<unknown> {
 
 const CH_ABC = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
-interface ApplyReq {
-  uid: string;
-  summary: MatchSummary;
-  rivals: { id: string; nick: string; won: boolean }[];
-  now: number;
-}
-
 export function makeServer(o: ServerOpts): BlitzServer {
   const now = o.now ?? Date.now;
   const { store, bank } = o;
@@ -264,68 +257,62 @@ export function makeServer(o: ServerOpts): BlitzServer {
     const c = /^c_([A-Za-z0-9]{6})$/.exec(start ?? '')?.[1];
     return c ? store.challenge(c, t)?.owner : undefined;
   };
-  /** Итоги одного игрока: у себя или (уходящий экземпляр) у соседа. */
-  const applyOne = (a: ApplyReq): MyResult | null => {
-    const rec = store.player(a.uid);
-    if (!rec) return null;
-    const res = applyMatch(rec, a.summary, a.now, a.rivals);
-    pmFriendCheck(rec, a.now);
-    store.save();
-    if (res.stickers.length) o.bot?.stickers(a.uid);
-    return res;
-  };
   const rooms = new Rooms({
     bank,
     error: (e) => fail('ошибка в шаге стола', e),
     // воронка: первая партия новичка (и против ИИ, и с друзьями)
     started: (room: Room) => {
       const t = now();
-      for (const s of room.seats) {
-        const f = s.ai ? undefined : store.player(s.uid)?.fun;
-        if (f?.done && !f.second) {
-          f.second = t;
-          store.save();
+      store.atomic(() => {
+        for (const seat of room.humans) {
+          const f = store.player(seat.uid)?.fun;
+          if (f?.done && !f.second) f.second = t;
+          if (f && !f.start) f.start = t;
         }
-        if (f && !f.start) {
-          f.start = t;
-          store.save();
-        }
-      }
+      });
     },
     end: (room: Room, m) => {
       const t = now();
-      const people = room.seats.filter((s) => !s.ai).length;
-      if (people > 1) stats.matchesPeople++;
-      else stats.matchesAi++;
-      stats.matchSeats += people;
       const reqs = room.seats.map((s, i) =>
         s.ai
           ? null
           : {
               uid: s.uid,
               summary: m.summary(i),
+              start: { puzzleRating: s.puzzleRating ?? s.rating, games: s.games },
               rivals: room.seats.filter((x, k) => k !== i && !x.ai).map((x) => ({ id: x.uid, nick: x.nick, won: m.winner === room.seats.indexOf(x) })),
-              now: t,
             },
       );
-      // профиль после партии — каждому, кто в сети (рейтинг, стикеры, план на меню)
-      setTimeout(() => {
-        for (const r of reqs) {
-          const c = r && users.get(r.uid);
-          if (c && r) me(c, r.uid);
-        }
-      }, 50);
-      if (!self.draining || !drainTo) return reqs.map((r) => (r ? applyOne(r) : null));
-      return Promise.all(
-        reqs.map((r) =>
-          r
-            ? fetch(`${drainTo}/internal/apply`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(r) }).then(
-                (x) => (x.ok ? (x.json() as Promise<MyResult>) : null),
-                () => null,
-              )
-            : null,
-        ),
-      );
+      const { fresh, data } = store.recordMatch(room.matchId, reqs, () => reqs.map((r) => {
+        if (!r) return null;
+        const rec = store.player(r.uid);
+        if (!rec) throw new Error('Нет участника матча');
+        const result = applyMatch(rec, r.summary, t, r.rivals, r.start);
+        pmFriendCheck(rec, t);
+        return { result, games: rec.games, puzzleRating: rec.puzzleRating };
+      }));
+      if (fresh) {
+        const people = room.humans.length;
+        if (people > 1) stats.matchesPeople++;
+        else stats.matchesAi++;
+        stats.matchSeats += people;
+        setTimeout(() => {
+          reqs.forEach((r, i) => {
+            if (!r) return;
+            if (data[i]?.result.stickers.length) o.bot?.stickers(r.uid);
+            const c = users.get(r.uid);
+            if (c) me(c, r.uid);
+          });
+        }, 50);
+      }
+      return data.map((saved, i) => {
+        if (!saved) return null;
+        const player = m.players[i];
+        player.rating = saved.result.rating;
+        player.games = saved.games;
+        player.puzzleRating = saved.puzzleRating ?? player.puzzleRating;
+        return saved.result;
+      });
     },
   });
   self.rooms = rooms;
@@ -354,7 +341,7 @@ export function makeServer(o: ServerOpts): BlitzServer {
         .catch(() => undefined);
     }
     const playing = [...rooms.rooms.values()].some((r) => r.phase === 'match') || [...runs.keys()].some((u) => users.has(u));
-    if (!playing || Date.now() > until) {
+    if (!playing || (Date.now() > until && ![...rooms.rooms.values()].some((r) => r.saving))) {
       if (drainTimer) clearInterval(drainTimer);
       drainTimer = null;
       store.flush();
@@ -377,7 +364,7 @@ export function makeServer(o: ServerOpts): BlitzServer {
       if (req.method === 'OPTIONS') return send(204, {});
     }
     if (req.method === 'GET' && url.pathname === '/health') {
-      return send(200, { ok: true, version: VERSION, players: users.size, rooms: rooms.rooms.size, draining: self.draining, bot: o.bot?.username || undefined, bank: bank.size });
+      return send(200, { ok: true, storage: 'sqlite-v1', version: VERSION, players: users.size, rooms: rooms.rooms.size, draining: self.draining, bot: o.bot?.username || undefined, bank: bank.size });
     }
     // метрики, состояние бота, список ошибок — только изнутри машины (сторож и VictoriaMetrics через туннель)
     if (req.method === 'GET' && url.pathname === '/metrics' && local(req)) {
@@ -502,8 +489,6 @@ export function makeServer(o: ServerOpts): BlitzServer {
               self.draining = true;
               drainTo = to;
               store.flush();
-              // сосед перечитывает учёт: всё, что было здесь, — теперь у него
-              void fetch(`${to}/internal/reload`, { method: 'POST', body: '{}' }).catch(() => undefined);
               const until = Date.now() + DRAIN_MAX_MS;
               drainTimer = setInterval(() => drainStep(until), 1000);
               drainStep(until);
@@ -523,13 +508,8 @@ export function makeServer(o: ServerOpts): BlitzServer {
             return send(200, { list: store.pmEntrants(PM_ENTRY) });
           }
           if (url.pathname === '/internal/reload') {
-            store.reload(new Set(users.keys()));
+            store.reload();
             return send(200, { ok: true });
-          }
-          if (url.pathname === '/internal/apply') {
-            const a = j as ApplyReq;
-            if (!a || typeof a.uid !== 'string' || !a.summary || !Array.isArray(a.rivals)) return send(400, { error: 'bad_msg' });
-            return send(200, applyOne(a));
           }
           send(404, { error: 'not_found' });
         },
@@ -594,7 +574,7 @@ export function makeServer(o: ServerOpts): BlitzServer {
     let week = 0;
     let streak3 = 0;
     let chats = 0;
-    for (const p of Object.values(store.st.players)) {
+    for (const p of store.allPlayers()) {
       registered++;
       if (t - p.created < 24 * 3600_000) new24++;
       if (p.streak.last === day) today++;
@@ -632,7 +612,7 @@ export function makeServer(o: ServerOpts): BlitzServer {
       `blitz_replays_total{state="shared"} ${stats.replaysShared}`,
       `blitz_replay_last_ms ${replays.stats.lastMs}`,
       ...Object.entries(stats.newBySrc).map(([k, v]) => `blitz_new_players_total{src="${k}"} ${v}`),
-      ...funnelMetrics(Object.values(store.st.players), t),
+      ...funnelMetrics(store.allPlayers(), t),
       ...Object.entries(errors.total).map(([k, v]) => `blitz_errors_total{source="${k}"} ${v}`),
       `blitz_error_groups ${errors.groups.size}`,
       `blitz_players_registered ${registered}`,
@@ -642,7 +622,7 @@ export function makeServer(o: ServerOpts): BlitzServer {
       `blitz_players_streak3 ${streak3}`,
       `blitz_bot_chats ${chats}`,
       `blitz_daily_today ${store.dailyRows(day).length}`,
-      `blitz_challenges_open ${Object.keys(store.st.challenges).length}`,
+      `blitz_challenges_open ${store.challengeCount}`,
       ...Object.entries(o.bot?.stats ?? {}).map(([k, v]) => `blitz_bot_${k.replace(/[^a-z_]/g, '')}_total ${v}`),
       `blitz_memory_rss_bytes ${mem.rss}`,
       `blitz_memory_heap_bytes ${mem.heapUsed}`,
@@ -695,61 +675,74 @@ export function makeServer(o: ServerOpts): BlitzServer {
 
   /** Забег кончился: записать и ответить. */
   const runDone = (c: Conn, uid: string, run: Run) => {
-    runs.delete(uid);
-    const rec = store.player(uid);
-    if (!rec) return;
-    const t = now();
-    // билеты розыгрыша за этот забег (Задачник, план дня, серия)
-    const pm = { n: 0 };
-    const pmGain = () => (pm.n ? { pmGain: pm.n } : {});
-    if (run.kind === 'daily') {
-      stats.daily++;
-      const day = dayOf(t);
-      rec.daily = { day, ms: run.total, wrongs: run.wrongs };
-      store.addDaily(day, uid, { ms: run.total, wrongs: run.wrongs, nick: rec.nick });
-      const ev = applyEvent(rec, 'daily', t);
-      pm.n += ev.pmGain;
-      if (runEvents(rec, run, t, pm) || ev.stickers.length) o.bot?.stickers(uid);
-      const rows = store.dailyRows(day);
-      c.send({ t: 'runDone', kind: 'daily', ms: run.total, wrongs: run.wrongs, place: rows.findIndex((r) => r.id === uid) + 1, of: rows.length, ...pmGain() });
-      c.send({ t: 'board', ...dailyBoard(rec, store, t) });
-    } else if (!run.code) {
-      stats.challengesNew++;
-      let code = '';
-      for (let k = 0; k < 6; k++) code += CH_ABC[randomInt(CH_ABC.length)];
-      store.addChallenge({ code, owner: uid, nick: rec.nick, ids: run.puzzles.map((p) => p.id), times: run.times, ms: run.total, wrongs: run.wrongs, at: t, tries: {} });
-      const ev = applyEvent(rec, 'challenge', t);
-      pm.n += ev.pmGain;
-      if (runEvents(rec, run, t, pm) || ev.stickers.length) o.bot?.stickers(uid);
-      c.send({ t: 'runDone', kind: 'challenge', ms: run.total, wrongs: run.wrongs, place: 1, of: 1, code, ...pmGain() });
-    } else {
-      const ch = store.challenge(run.code, t);
-      if (ch) {
-        stats.challengesReplies++;
-        ch.tries[uid] = run.total;
-        const owner = store.player(ch.owner);
-        const iWon = run.total < ch.ms;
-        const mark = (a: typeof rec, b: { id: string; nick: string }, won: boolean, lost: boolean) => {
-          const x = (a.rivals[b.id] ??= { nick: b.nick, me: 0, them: 0, at: t });
-          x.at = t;
-          if (won) x.me++;
-          if (lost) x.them++;
-        };
-        mark(rec, { id: ch.owner, nick: ch.nick }, iWon, !iWon);
-        if (owner) mark(owner, { id: uid, nick: rec.nick }, !iWon, iWon);
+    const after: (() => void)[] = [];
+    const send = (msg: ServerMsg) => after.push(() => c.send(msg));
+    store.atomic(() => {
+      const rec = store.player(uid);
+      if (!rec) throw new Error('Нет участника забега');
+      const t = now();
+      // билеты розыгрыша за этот забег (Задачник, план дня, серия)
+      const pm = { n: 0 };
+      const pmGain = () => (pm.n ? { pmGain: pm.n } : {});
+      if (run.kind === 'daily') {
+        const day = dayOf(t);
+        if (rec.daily?.day === day) {
+          const rows = store.dailyRows(day);
+          send({ t: 'runDone', kind: 'daily', ms: rec.daily.ms, wrongs: rec.daily.wrongs, place: rows.findIndex((r) => r.id === uid) + 1, of: rows.length });
+          send({ t: 'board', ...dailyBoard(rec, store, t) });
+          return;
+        }
+        stats.daily++;
+        rec.daily = { day, ms: run.total, wrongs: run.wrongs };
+        store.addDaily(day, uid, { ms: run.total, wrongs: run.wrongs, nick: rec.nick });
+        const ev = applyEvent(rec, 'daily', t);
+        pm.n += ev.pmGain;
+        if (runEvents(rec, run, t, pm) || ev.stickers.length) after.push(() => o.bot?.stickers(uid));
+        const rows = store.dailyRows(day);
+        send({ t: 'runDone', kind: 'daily', ms: run.total, wrongs: run.wrongs, place: rows.findIndex((r) => r.id === uid) + 1, of: rows.length, ...pmGain() });
+        send({ t: 'board', ...dailyBoard(rec, store, t) });
+      } else if (!run.code) {
+        stats.challengesNew++;
+        let code = '';
+        do {
+          code = '';
+          for (let k = 0; k < 6; k++) code += CH_ABC[randomInt(CH_ABC.length)];
+        } while (store.challenge(code, t));
+        store.addChallenge({ code, owner: uid, nick: rec.nick, ids: run.puzzles.map((p) => p.id), times: run.times, ms: run.total, wrongs: run.wrongs, at: t, tries: {} });
         const ev = applyEvent(rec, 'challenge', t);
         pm.n += ev.pmGain;
-        const evWin = iWon ? applyEvent(rec, 'challengeWin', t) : null;
-        pm.n += evWin?.pmGain ?? 0;
-        const won = !!evWin?.stickers.length;
-        if (runEvents(rec, run, t, pm) || won || ev.stickers.length) o.bot?.stickers(uid);
-        store.save();
-        o.bot?.challengeDone(ch.owner, rec.nick, run.total, ch.ms);
-        const all = [ch.ms, ...Object.values(ch.tries)].sort((a, b) => a - b);
-        c.send({ t: 'runDone', kind: 'challenge', ms: run.total, wrongs: run.wrongs, place: all.indexOf(run.total) + 1, of: all.length, vs: { nick: ch.nick, ms: ch.ms }, vsCode: ch.code, ...pmGain() });
+        if (runEvents(rec, run, t, pm) || ev.stickers.length) after.push(() => o.bot?.stickers(uid));
+        send({ t: 'runDone', kind: 'challenge', ms: run.total, wrongs: run.wrongs, place: 1, of: 1, code, ...pmGain() });
+      } else {
+        const ch = store.recordTry(run.code, uid, run.total, t);
+        if (ch) {
+          stats.challengesReplies++;
+          const owner = store.player(ch.owner);
+          const iWon = run.total < ch.ms;
+          const mark = (a: typeof rec, b: { id: string; nick: string }, won: boolean, lost: boolean) => {
+            const x = (a.rivals[b.id] ??= { nick: b.nick, me: 0, them: 0, at: t });
+            x.at = t;
+            if (won) x.me++;
+            if (lost) x.them++;
+          };
+          mark(rec, { id: ch.owner, nick: ch.nick }, iWon, !iWon);
+          if (owner) mark(owner, { id: uid, nick: rec.nick }, !iWon, iWon);
+          const ev = applyEvent(rec, 'challenge', t);
+          pm.n += ev.pmGain;
+          const evWin = iWon ? applyEvent(rec, 'challengeWin', t) : null;
+          pm.n += evWin?.pmGain ?? 0;
+          const won = !!evWin?.stickers.length;
+          if (runEvents(rec, run, t, pm) || won || ev.stickers.length) after.push(() => o.bot?.stickers(uid));
+          store.save();
+          after.push(() => o.bot?.challengeDone(ch.owner, rec.nick, run.total, ch.ms));
+          const all = [ch.ms, ...Object.values(ch.tries)].sort((a, b) => a - b);
+          send({ t: 'runDone', kind: 'challenge', ms: run.total, wrongs: run.wrongs, place: all.indexOf(run.total) + 1, of: all.length, vs: { nick: ch.nick, ms: ch.ms }, vsCode: ch.code, ...pmGain() });
+        }
       }
-    }
-    pmFriendCheck(rec, t);
+      pmFriendCheck(rec, t);
+    });
+    runs.delete(uid);
+    for (const notify of after) notify();
     me(c, uid);
   };
 
@@ -815,18 +808,21 @@ export function makeServer(o: ServerOpts): BlitzServer {
           return ws.close(4001, 'auth');
         }
         const lang = m.lang ?? (/^(ru|uk|be|kk)/.test(user.lang) ? 'ru' : 'en');
-        const fresh = !store.player(user.id);
-        const rec = store.touch(user.id, tgNick(user.name, lang === 'ru' ? 'Игрок' : 'Player'), lang, t);
-        stats.logins++;
-        // воронка: новичок — откуда пришёл; старый — вернулся ли назавтра / через неделю
-        if (fresh) {
-          const src = sourceOf(user.src ? `s_${user.src}` : user.start, m.src);
-          rec.fun = { src };
-          stats.newBySrc[src] = (stats.newBySrc[src] ?? 0) + 1;
-          // розыгрыш: новичка привёл хозяин стола или автор вызова из ссылки (подписана Telegram)
-          const by = refOf(user.start, t);
-          if (by && by !== user.id) rec.pm = { ...newPm(), refBy: by };
-        } else markBack(rec, t);
+        const logged = user;
+        store.atomic(() => {
+          const fresh = !store.player(logged.id);
+          const rec = store.touch(logged.id, tgNick(logged.name, lang === 'ru' ? 'Игрок' : 'Player'), lang, t);
+          stats.logins++;
+          // воронка: новичок — откуда пришёл; старый — вернулся ли назавтра / через неделю
+          if (fresh) {
+            const src = sourceOf(logged.src ? `s_${logged.src}` : logged.start, m.src);
+            rec.fun = { src };
+            stats.newBySrc[src] = (stats.newBySrc[src] ?? 0) + 1;
+            // розыгрыш: новичка привёл хозяин стола или автор вызова из ссылки (подписана Telegram)
+            const by = refOf(logged.start, t);
+            if (by && by !== logged.id) rec.pm = { ...newPm(), refBy: by };
+          } else markBack(rec, t);
+        });
         // второй телефон того же игрока выбивает первый
         users.get(user.id)?.close();
         users.set(user.id, conn);
@@ -839,6 +835,11 @@ export function makeServer(o: ServerOpts): BlitzServer {
           }
         const run = runs.get(user.id);
         if (run) conn.send(run.msg(t));
+        else if (!roomOf.has(conn) && !user.start) {
+          const uid = user.id;
+          const result = [...rooms.rooms.values()].find((r) => r.canRestore(uid));
+          if (result) enter(result, uid);
+        }
         return;
       }
       if (!user) return err('auth');

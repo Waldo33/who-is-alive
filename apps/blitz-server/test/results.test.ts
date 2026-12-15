@@ -115,3 +115,12 @@ it('в профиле каждая награда одна, приманку д�
   rec.stickers = ['blunder', 'blunder', 'lure', 'streak3', 'streak7'];
   expect(profileOf(rec, store, T0).stickers).toEqual(['blunder', 'streak3', 'streak7']);
 });
+
+it('две разные партии с одинаковым начальным профилем сохраняют оба изменения', () => {
+  const p = newPlayer('1', 'Аня', 'ru', T0);
+  const start = { puzzleRating: 700, games: 0 };
+  applyMatch(p, sum({ rating: 720, puzzleRating: 710, roundsPlayed: 2 }), T0, [], start);
+  const second = applyMatch(p, sum({ rating: 690, puzzleRating: 690, roundsPlayed: 3 }), T0, [], start);
+  expect(second).toMatchObject({ rating0: 720, rating: 710 });
+  expect(p).toMatchObject({ matches: 2, rating: 710, puzzleRating: 700, games: 5 });
+});

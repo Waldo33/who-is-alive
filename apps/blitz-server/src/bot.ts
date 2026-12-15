@@ -202,12 +202,15 @@ export class BlitzBot implements BotLike {
     }
     await soft('menu', () => this.api('setChatMenuButton', { menu_button: { type: 'web_app', text: BOT_TEXT.ru.menu, web_app: { url: this.url() } } }));
     await soft('статусы', () => this.setupEmoji());
-    if (this.o.art) void this.auditPacks();
+    if (this.o.art) void this.auditPacks().catch((e) => {
+      this.stats.pack_errors++;
+      this.fail('сверка стикерпаков не завершена', e);
+    });
   }
 
   /** По одному набору, чтобы фоновые проверки не задерживали выдачу всем игрокам. */
   private async auditPacks(): Promise<void> {
-    for (const rec of Object.values(this.o.store.st.players)) {
+    for (const rec of this.o.store.allPlayers()) {
       if (!rec.pack?.length || (rec.packAudited && rec.packTitle === this.packTitle(rec) && rec.packArt === STICKER_ART)) continue;
       await this.stickers(rec.id, false, true);
     }
@@ -465,9 +468,15 @@ export class BlitzBot implements BotLike {
     if (h < REMIND_FROM_UTC || h >= REMIND_TO_UTC) return 0;
     const day = dayOf(now);
     let n = 0;
-    for (const rec of Object.values(this.o.store.st.players)) {
+    for (const rec of this.o.store.allPlayers()) {
       if (!rec.chat || rec.reminded === day || !streakAtRisk(rec.streak, day)) continue;
-      rec.reminded = day;
+      const claimed = this.o.store.atomic(() => {
+        const p = this.o.store.player(rec.id);
+        if (!p?.chat || p.reminded === day || !streakAtRisk(p.streak, day)) return false;
+        p.reminded = day;
+        return true;
+      });
+      if (!claimed) continue;
       const t = BOT_TEXT[botLang(rec.lang)];
       try {
         await this.say(rec.id, t.remind(rec.streak.days), [[{ text: t.play, web_app: { url: this.url('daily') } }]]);
@@ -475,10 +484,14 @@ export class BlitzBot implements BotLike {
         this.stats.reminders++;
       } catch (e) {
         // заблокировал бота — больше не пишем
-        if (/blocked|deactivated|not found/i.test(String((e as Error).message))) rec.chat = false;
+        if (/blocked|deactivated|not found/i.test(String((e as Error).message))) {
+          this.o.store.atomic(() => {
+            const p = this.o.store.player(rec.id);
+            if (p) p.chat = false;
+          });
+        }
       }
     }
-    if (n) this.o.store.save();
     return n;
   }
 
@@ -516,8 +529,10 @@ export class BlitzBot implements BotLike {
 
   /** Восстановить удалённый пак из наград игрока, даже если Telegram ещё отдаёт его из кэша. */
   async syncPack(uid: string, notify = true, background = false): Promise<number> {
-    const rec = this.o.store.player(uid);
-    if (!rec || !rec.stickers.length) return 0;
+    const player = this.o.store.player(uid);
+    if (!player?.stickers.length) return 0;
+    // Пока ждём Telegram, снимок не должен попадать в транзакции других игроков.
+    const rec = { ...player };
     for (let attempt = 0; ; attempt++) {
       try {
         return await this.syncPackOnce(rec, notify);
@@ -527,10 +542,11 @@ export class BlitzBot implements BotLike {
         if (background) return 0;
         this.packChecked.delete(this.packName(uid));
         rec.pack = undefined;
+        rec.packAudited = false;
         rec.packTitle = undefined;
         rec.packArt = undefined;
         rec.packVersion = (rec.packVersion ?? 1) + 1;
-        this.o.store.save();
+        this.o.store.savePack(rec);
         if (attempt === PACK_RETRIES) throw e;
       }
     }
@@ -557,9 +573,9 @@ export class BlitzBot implements BotLike {
       const fires = new Map([...found].filter(([, s]) => bare(s.emoji) === '🔥'));
       // При лишнем огоньке первые N могут быть одной и той же серией. До удаления
       // восстанавливаем все заработанные варианты на оставляемых местах.
-      if (redraw) await this.redrawPack(uid, name, found, lang, input);
+      if (redraw) await this.redrawPack(rec, name, found, lang, input);
       else if (fires.size > 1 && extra.some(s => bare(s.emoji) === '🔥')) {
-        await this.redrawPack(uid, name, fires, lang, input);
+        await this.redrawPack(rec, name, fires, lang, input);
       }
       for (const sticker of new Set(extra.map(s => s.file_id))) {
         await this.retry(() => this.api('deleteStickerFromSet', { sticker }));
@@ -573,7 +589,7 @@ export class BlitzBot implements BotLike {
         rec.packTitle = title;
       }
       rec.pack = want.filter(id => have.has(id));
-      this.o.store.save();
+      this.o.store.savePack(rec);
       if (this.packChecked.size >= 10_000) this.packChecked.clear();
       this.packChecked.set(name, this.now());
     };
@@ -603,7 +619,7 @@ export class BlitzBot implements BotLike {
         rec.packAudited = true;
         rec.packTitle = title;
         rec.packArt = STICKER_ART;
-        this.o.store.save();
+        this.o.store.savePack(rec);
         added = list.filter((id) => id !== 'lure').length;
       } catch (e) {
         if (!/already occupied|SHORT_NAME_OCCUPIED/i.test(String(e))) throw e;
@@ -621,7 +637,7 @@ export class BlitzBot implements BotLike {
       await this.api('addStickerToSet', form);
       have.add(id);
       rec.pack = want.filter(key => have.has(key));
-      this.o.store.save();
+      this.o.store.savePack(rec);
       if (id !== 'lure') added++;
     }
     if (pending.length) {
@@ -634,7 +650,7 @@ export class BlitzBot implements BotLike {
     }
     rec.pack = want.filter((id) => have.has(id));
     this.packChecked.set(name, this.now());
-    this.o.store.save();
+    this.o.store.savePack(rec);
     if (notify && rec.chat && added > 0) {
       const t = BOT_TEXT[lang];
       await this.say(uid, t.stickers(added), [[{ text: t.addPack, url: `https://t.me/addstickers/${name}` }]]).catch(() => undefined);
@@ -643,8 +659,8 @@ export class BlitzBot implements BotLike {
   }
 
   /** Обновляем рисунки на тех же местах, в том числе после частичной замены. */
-  private async redrawPack(uid: string, name: string, found: Map<string, PackSticker>, lang: BotLang, input: (id: string, k: string) => object): Promise<void> {
-    const rec = this.o.store.player(uid)!;
+  private async redrawPack(rec: PlayerRec, name: string, found: Map<string, PackSticker>, lang: BotLang, input: (id: string, k: string) => object): Promise<void> {
+    const uid = rec.id;
     for (const [id, sticker] of found) {
       const b = this.file(id, '', lang);
       if (!b) throw new Error(`Нет рисунка стикера ${id}`);
@@ -657,7 +673,7 @@ export class BlitzBot implements BotLike {
       await this.retry(() => this.api('replaceStickerInSet', form));
     }
     rec.packArt = STICKER_ART;
-    this.o.store.save();
+    this.o.store.savePack(rec);
   }
 
   /** Telegram попросил подождать (Too Many Requests: retry after N) — подождать и повторить один раз. */
@@ -679,7 +695,7 @@ export class BlitzBot implements BotLike {
   badgesOwner(): string | undefined {
     if (this.o.owner) return this.o.owner;
     let best: { id: string; created: number } | undefined;
-    for (const rec of Object.values(this.o.store.st.players)) if (rec.chat && /^\d{3,15}$/.test(rec.id) && (!best || rec.created < best.created)) best = rec;
+    for (const rec of this.o.store.allPlayers()) if (rec.chat && /^\d{3,15}$/.test(rec.id) && (!best || rec.created < best.created)) best = rec;
     return best?.id;
   }
 

@@ -14,15 +14,19 @@ function planView(rec: PlayerRec, day: number) {
 }
 
 /** Матч доигран: обновить запись игрока, вернуть его итог. `rivals` — другие люди за столом. */
-export function applyMatch(rec: PlayerRec, m: MatchSummary, now: number, rivals: { id: string; nick: string; won: boolean }[]): MyResult {
+export function applyMatch(rec: PlayerRec, m: MatchSummary, now: number, rivals: { id: string; nick: string; won: boolean }[], start?: { puzzleRating: number; games: number }): MyResult {
   const day = dayOf(now);
   const rating0 = rec.rating;
   const rank0 = rankOf(rating0);
   const firstMatch = rec.matches === 0;
-  // При переезде между версиями старая партия может прийти без скрытого рейтинга.
-  rec.puzzleRating = m.puzzleRating ?? rec.puzzleRating ?? rating0;
-  rec.rating = m.rating;
-  rec.games = Math.max(rec.games, m.roundsPlayed);
+  // Две партии могли стартовать с одним рейтингом на разных цветах. Каждая
+  // добавляет свой результат к текущему профилю, сохраняя пределы шкалы.
+  const clamp = (n: number) => Math.min(3200, Math.max(100, n));
+  rec.rating = clamp(rating0 + (m.rating - m.rating0));
+  const puzzle = rec.puzzleRating ?? rating0;
+  rec.puzzleRating = m.puzzleRating === undefined ? puzzle
+    : start ? clamp(puzzle + (m.puzzleRating - start.puzzleRating)) : m.puzzleRating;
+  rec.games = start ? rec.games + Math.max(0, m.roundsPlayed - start.games) : Math.max(rec.games, m.roundsPlayed);
   if (m.newbie || m.guided) {
     // Без самостоятельных решений повторяем ступень. Три победы подряд без подсказок — выпуск.
     const solved = m.independent ?? 0;
@@ -93,9 +97,8 @@ export function applyEvent(rec: PlayerRec, id: string, now: number): { pr: PlanR
 
 export function profileOf(rec: PlayerRec, store: Store, now: number): Profile {
   const day = dayOf(now);
-  const rows = store.dailyRows(day);
-  const place = rows.findIndex((r) => r.id === rec.id);
-  const dayBest = place === 0;
+  const daily = rec.daily?.day === day ? { ms: rec.daily.ms, wrongs: rec.daily.wrongs, ...store.dailyPlace(day, rec.id) } : null;
+  const dayBest = daily?.place === 1;
   return {
     nick: rec.nick,
     rating: Math.round(rec.rating),
@@ -108,7 +111,7 @@ export function profileOf(rec: PlayerRec, store: Store, now: number): Profile {
     spare: rec.streak.spare,
     plan: planView(rec, day),
     planDone: rec.plan?.day === day && rec.plan.done,
-    daily: rec.daily?.day === day ? { ms: rec.daily.ms, wrongs: rec.daily.wrongs, place: place + 1, of: rows.length } : null,
+    daily,
     newbie: rec.matches === 0,
     stickers: [...new Set(rec.stickers)].filter(id => id !== 'lure'),
     badges: badgesOf({ rating: rec.rating, bolts: rec.bolts, dayBest, bestStreak: rec.streak.best }),

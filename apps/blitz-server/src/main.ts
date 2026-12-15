@@ -12,7 +12,7 @@ import { Store } from './store';
 /**
  * Запуск: BLITZ_PORT (по умолчанию 8290), только 127.0.0.1. На сервере — синий/зелёный (blitz@blue :8291,
  * blitz@green :8292): новая версия встаёт рядом, старая по POST /internal/drain отдаёт лобби соседу,
- * доигрывает матчи (итоги пишет через соседа — один учёт) и выходит сама (infra/blitz/site.sh).
+ * доигрывает матчи (итоги пишет одной транзакцией в общую SQLite) и выходит сама (infra/blitz/site.sh).
  */
 const port = Number(process.env.BLITZ_PORT) || 8290;
 const bankFile = [process.env.BLITZ_BANK, join(process.cwd(), 'bank.json'), join(process.cwd(), '../../packages/blitz-core/data/bank.json')].find((p) => p && existsSync(p));

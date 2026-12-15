@@ -1,4 +1,4 @@
-import { randomInt } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import { BlitzMatch, briefOf, GUIDED_CFG, NEWBIE_CFG, REACTIONS, Solve, pickMoments, rankOf, viewOf } from '@kto/blitz-core';
 import type { Bank, MatchCfg, MatchEvent, MyResult, ReplayData, ReplayWin, RoomSettings, ServerMsg } from '@kto/blitz-core';
 
@@ -48,11 +48,8 @@ const AI_NICKS = {
 
 export interface RoomHooks {
   bank: Bank;
-  /**
-   * Матч доигран — записать итоги; вернуть итог каждому месту (null — ИИ). При выкладке уходящий
-   * экземпляр пишет итоги через соседа (`/internal/apply`) — тогда ответ приходит позже (Promise).
-   */
-  end(room: Room, m: BlitzMatch): (MyResult | null)[] | Promise<(MyResult | null)[]>;
+  /** Возвращает результат после фиксации всех участников. */
+  end(room: Room, m: BlitzMatch): (MyResult | null)[];
   /** Ошибка в шаге стола (стол пропускает шаг, остальные идут дальше). */
   error?(e: unknown): void;
   /** Матч начался (воронка: первая партия). */
@@ -75,6 +72,15 @@ export class Room {
   host = 0;
   settings: RoomSettings = { target: 7, handicap: true, theme: 'mix' };
   match: BlitzMatch | null = null;
+  matchId = '';
+  private retryAt = 0;
+  private results: Extract<ServerMsg, { t: 'end' }>[] = [];
+
+  /** После обрыва даём прочитать свой подтверждённый итог, пока живёт стол. */
+  canRestore(uid: string): boolean {
+    return this.phase === 'done' && this.results.length > 0 &&
+      this.seats.some((s) => s.uid === uid && !s.ai && s.goneAt !== -1);
+  }
   phase: 'lobby' | 'match' | 'done' = 'lobby';
   /** Игра против ИИ: стол закрыт для кода, «Ещё» — сразу новый матч. */
   solo = false;
@@ -94,6 +100,10 @@ export class Room {
   get humans(): Seat[] {
     return this.seats.filter((s) => !s.ai);
   }
+  get saving(): boolean {
+    return this.phase === 'match' && this.retryAt > 0;
+  }
+
   get online(): number {
     return this.seats.filter((s) => s.conn).length;
   }
@@ -131,6 +141,7 @@ export class Room {
     if (this.phase === 'lobby' && leave) this.unseat(i);
     else {
       this.seats[i].conn = null;
+      if (leave) this.seats[i].goneAt = -1;
       // обрыв в лобби — место держим (вернётся по ссылке или открыв игру снова)
       if (this.phase === 'lobby') {
         this.seats[i].goneAt = Date.now();
@@ -139,7 +150,7 @@ export class Room {
     }
     if (!this.online) {
       this.emptySince = Date.now();
-      if (leave && this.solo) this.phase = 'done';
+      if (leave && this.solo && !this.saving) this.phase = 'done';
     }
   }
 
@@ -188,6 +199,9 @@ export class Room {
           theme: this.settings.theme,
         };
     cfg.review = this.solo && !!humans[0].conn?.coach && (newbie || guided);
+    this.results = [];
+    this.matchId = randomUUID();
+    this.retryAt = 0;
     this.match = new BlitzMatch(
       this.hooks.bank,
       this.seats.map((s) => ({ nick: s.nick, ai: s.ai, rating: s.rating, puzzleRating: s.puzzleRating, games: s.games })),
@@ -222,6 +236,7 @@ export class Room {
     const m = this.match;
     if (!m) return;
     this.sendStart(slot);
+    if (this.phase === 'done' && this.results[slot]) return this.to(slot, this.results[slot]);
     const r = m.round;
     if (!this.seats[slot].conn?.coach) m.cfg.review = false;
     if (m.reviewing && r) {
@@ -288,6 +303,10 @@ export class Room {
   tick(now: number): void {
     if (this.phase === 'lobby') return this.lobbyTick(now);
     if (this.phase !== 'match' || !this.match) return;
+    if (this.match.phase === 'end') {
+      if (Date.now() >= this.retryAt) this.finish();
+      return;
+    }
     // все люди ушли — матч без итогов
     if (!this.online && this.emptySince && now - this.emptySince > 30_000) {
       this.phase = 'done';
@@ -375,6 +394,14 @@ export class Room {
 
   private finish(): void {
     const m = this.match!;
+    let mine: (MyResult | null)[];
+    try {
+      mine = this.hooks.end(this, m);
+    } catch (e) {
+      this.retryAt = Date.now() + 1000;
+      this.hooks.error?.(e);
+      return;
+    }
     this.phase = 'done';
     const rows = m.players.map((p) => ({ nick: p.nick, ai: p.ai, score: p.score, wins: p.wins, fastest: p.fastest }));
     this.seats.forEach((s, i) => {
@@ -382,10 +409,8 @@ export class Room {
       s.puzzleRating = m.players[i].puzzleRating;
       s.games = m.players[i].games;
     });
-    const send = (mine: (MyResult | null)[]) => this.seats.forEach((s, i) => s.conn?.send({ t: 'end', winner: m.winner, rows, mine: mine[i] ?? null }));
-    const res = this.hooks.end(this, m);
-    if (Array.isArray(res)) send(res);
-    else void res.then(send, () => send([]));
+    this.results = this.seats.map((_, i) => ({ t: 'end', winner: m.winner, rows, mine: mine[i] ?? null }));
+    this.seats.forEach((s, i) => s.conn?.send(this.results[i]));
   }
 
   /** Данные для «Видео партии» игрока на месте slot — после конца партии, если он взял хоть один раунд. */
@@ -482,7 +507,7 @@ export class Rooms {
         this.hooks.error?.(e);
       }
       const idle = !r.online && r.emptySince && now - r.emptySince > (r.phase === 'lobby' && r.seats.length ? LOBBY_TTL : EMPTY_TTL);
-      if (idle || (r.phase === 'done' && !r.online)) this.rooms.delete(code);
+      if ((idle && !r.saving) || (r.phase === 'done' && !r.online && !r.humans.some((s) => r.canRestore(s.uid)))) this.rooms.delete(code);
     }
     const ms = performance.now() - t0;
     this.slowest = Math.max(this.slowest, ms);

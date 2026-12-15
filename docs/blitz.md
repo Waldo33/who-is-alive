@@ -12,7 +12,7 @@
 |---|---|
 | `packages/blitz-core` | правила: задачи (`puzzle.ts`, проверка ходов chess.js), банк (`bank.ts`), матч (`match.ts`), рейтинг и разряды (`rating.ts`), серия, Задачник дня и план на день (`daily.ts`), стикеры (`stickers.ts`), статусы (`badges.ts`), протокол (`wire.ts`). Детерминированно: Rng с зерном, время — параметром |
 | `packages/blitz-core/data/bank.json` | ~27 тыс. задач Lichess (CC0) рейтингом 400–2300, собирает `scripts/bank.ts` в Actions (`blitz-bank.yml` кладёт файл коммитом в ветку — из среды агента нет сети к Lichess и к артефактам) |
-| `apps/blitz-server` | сервер: WebSocket `/ws`, вход по initData Telegram (`auth.ts`), столы и ИИ (`room.ts`), Задачник и вызовы (`runs.ts`), итоги (`results.ts`), учёт в JSON (`store.ts`), бот (`bot.ts`) |
+| `apps/blitz-server` | сервер: WebSocket `/ws`, вход по initData Telegram (`auth.ts`), столы и ИИ (`room.ts`), Задачник и вызовы (`runs.ts`), итоги (`results.ts`), учёт в SQLite (`store.ts`), бот (`bot.ts`) |
 | `apps/blitz-web` | клиент без фреймворка: canvas 360×H (вдвое чётче Массовки), фигуры (`pieces.ts`) и доска (`art.ts`, `board.ts`), экраны (`app.ts`), звук (`audio.ts`), стикеры и статусы (`stickers.ts`) |
 | `apps/blitz-server/stickers` | PNG для бота: `ru/`, `en/` — стикеры 512×512, `badges/` — эмодзи статусов 100×100. Перерисовать: `pnpm --filter @kto/blitz-web art` |
 
@@ -142,6 +142,9 @@
   `subscription_unavailable` и не сохраняет новый список и хеш. `no_channel` означает, что канал не настроен.
   При этих ошибках ничего не публикуем: проверить настройки и права бота, затем повторить `freeze` до жеребьёвки.
 
+  После успешного `freeze` повтор с другим составом вернёт `already_frozen`. Первый хеш и раунд сохраняются.
+  `gift` фиксирует намерение до отправки. Ненулевой `pendingCount` требует [сверки](recovery-p0-p1.md).
+
 ## Видео партии (с 08.12.2026, как «Фильм матча» в Массовке)
 
 После партии на итогах — кнопка «Видео» (пока ролик монтируется — «Монтаж…»). Ролик 720×1280, 24 к/с, со
@@ -180,8 +183,11 @@
 `.github/workflows/blitz-deploy.yml` на push в `main` (пути `apps/blitz-*`, `packages/blitz-core`, `infra/blitz`):
 тесты, сборка, ждёт CI, по SSH — `infra/blitz/site.sh` на `massovka-eu`. Клиент — `/opt/blitz/web/<версия>`,
 сервер — синий/зелёный `blitz@blue` (:8291) / `blitz@green` (:8292), срез `blitz.slice` (768M, половина ядра; у экземпляра — 512M, до 400 игроков онлайн),
-учёт — `/var/lib/blitz/blitz.json`. Уходящий экземпляр доигрывает матчи и пишет итоги через соседа
-(`/internal/apply`) — у учёта один писатель. Caddy — `/etc/caddy/sites/blitz.caddy` (`infra/blitz/caddy-site.sh`).
+оба экземпляра на одном хосте используют `/var/lib/blitz/blitz.sqlite`. Уходящий доигрывает матчи.
+В одной транзакции по UUID партии сохраняются все профили, награды и квитанция. При сбое запись
+повторяется, игрок получает итог после фиксации. После обрыва он может вернуться к результату,
+пока стол существует (пустой стол хранится до двух минут). Первый переход с JSON требует
+[остановки обеих старых служб и проверки копии](recovery-p0-p1.md). Caddy — `/etc/caddy/sites/blitz.caddy` (`infra/blitz/caddy-site.sh`).
 
 Что нужно от владельца:
 1. Создать бота в @BotFather (имя — Blitz Club), включить Inline Mode, сделать главный Mini App с адресом
