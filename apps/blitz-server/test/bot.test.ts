@@ -520,3 +520,28 @@ it('inline без кода даёт уникальную ссылку общег
   expect(first).toMatch(/^https:\/\/t\.me\/BlitzClubBot\?startapp=i_[a-f0-9]{24}$/);
   expect(await link('q2')).not.toBe(first);
 });
+
+it('приз выдаёт бот Блица только по действующему одноразовому номеру, поздравление уходит от него же', async () => {
+  const calls: string[] = [];
+  let available = true;
+  const bot = new BlitzBot({ token: TOKEN, site: 'https://blitz.example', store: new Store(null),
+    fetch: async (url, init) => {
+      if (String(url) === 'http://127.0.0.1:8080/internal/premiere/claim') {
+        if (!available) return new Response(null, { status: 404 });
+        available = false;
+        return Response.json({ tg: 15, months: 12, stars: 2500, text: 'приз', message: 'ура' });
+      }
+      const method = String(url).split('/').pop()!;
+      calls.push(method);
+      if (method === 'giftPremiumSubscription') expect(JSON.parse(String(init?.body))).toEqual({
+        user_id: 15, month_count: 12, star_count: 2500, text: 'приз',
+      });
+      return Response.json({ ok: true, result: method === 'getMyStarBalance' ? { amount: 5500 } : true });
+    },
+  });
+  expect(await bot.prizeBalance()).toBe(5500);
+  expect(await bot.sendPrize('bad')).toBe(false);
+  expect(await bot.sendPrize('a'.repeat(48))).toBe(true);
+  expect(await bot.sendPrize('a'.repeat(48))).toBe(false);
+  expect(calls).toEqual(['getMyStarBalance', 'giftPremiumSubscription', 'sendMessage']);
+});

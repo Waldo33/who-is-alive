@@ -9,6 +9,7 @@ import { cleanName } from './room';
 import { BadgeSet } from './badges';
 import { PostEmojiSet } from './emoji-set';
 import { Shop, TelegramRefusal, localLedger } from './shop';
+import { DrawPanel } from './draw-panel';
 import { Nudges } from './nudges';
 import type { ShopDeps, ShopLedger, VerifyToken } from './shop';
 import type { Store } from './store';
@@ -226,7 +227,7 @@ interface Update {
     reply_to_message?: { text?: string; from?: { id: number; is_bot?: boolean } };
     successful_payment?: { currency: string; total_amount: number; invoice_payload: string; telegram_payment_charge_id: string };
   };
-  callback_query?: { id: string; from: { id: number; first_name?: string; username?: string; language_code?: string }; data?: string; message?: { message_id: number; chat: { id: number }; text?: string } };
+  callback_query?: { id: string; from: { id: number; first_name?: string; username?: string; language_code?: string }; data?: string; message?: { message_id: number; chat: { id: number; type?: string }; text?: string } };
   pre_checkout_query?: { id: string; from: { id: number }; currency: string; total_amount: number; invoice_payload: string };
   inline_query?: { id: string; query: string; from: { language_code?: string } };
   /** Карточку выбрали и отправили в чат (нужна «обратная связь» инлайн-режима в BotFather: /setinlinefeedback). */
@@ -311,6 +312,7 @@ export class Bot {
   private meAt = 0;
   readonly hookSecret: string;
   readonly shop: Shop;
+  readonly drawPanel: DrawPanel;
   readonly badges: BadgeSet;
   /** Эмодзи для постов канала (emoji-set.ts): набор собирается по /emoji. */
   readonly postEmoji: PostEmojiSet;
@@ -359,6 +361,7 @@ export class Bot {
       badgeEmoji: () => this.badges.ids(),
       tz: (id, tz) => this.nudges.setTz(id, tz),
     });
+    this.drawPanel = new DrawPanel(this.shop, () => this.postEmoji.ownerId(), (m, b) => this.api(m, b));
     this.nudges = new Nudges({ api: (m, b) => this.api(m, b), store: o.store, site: o.site, log: o.log, lease: o.lease });
   }
 
@@ -589,7 +592,12 @@ export class Bot {
           else if (u?.callback_query?.data?.startsWith('login:')) await this.onLoginConfirm(u.callback_query);
           else if (u?.callback_query?.data === 'sup:close') await this.onSupportClose(u.callback_query);
           else if (u?.callback_query?.data === 'nudge:off') await this.nudges.onCallback(u.callback_query);
+          else if (u?.callback_query?.data?.startsWith('draw:')) await this.drawPanel.click(u.callback_query);
           else if (u?.callback_query) await this.shop.onCallback(u.callback_query);
+          else if (u?.message?.text === '/draw' || u?.message?.text === '/start draw') {
+            const m = u.message;
+            if (m.chat.type === 'private' && m.from && m.from.id === m.chat.id && !m.from.is_bot) await this.drawPanel.open(m.from.id);
+          }
           // бесплатный стикерпак по внешней ссылке t.me/<бот>?start=stickers (только в личке: пак — этого игрока)
           else if (u?.message?.text === '/start stickers' && u.message.chat.type === 'private' && u.message.from) await this.shop.claimInChat(u.message.from);
           else if (u?.message?.text?.startsWith('/paysupport') && u.message.chat.type === 'private' && u.message.from) await this.onSupport(u.message.from, u.message.text.slice('/paysupport'.length), 'pay');

@@ -70,6 +70,8 @@ export const DRAIN_MAX_MS = 15 * 60_000;
 
 /** Бот — то, что серверу нужно от него (bot.ts); в тестах — подделка. */
 export interface BotLike {
+  prizeBalance?(): Promise<number>;
+  sendPrize?(id: string): Promise<boolean>;
   username: string;
   emoji: Record<string, string>;
   packName(uid: string): string;
@@ -502,6 +504,16 @@ export function makeServer(o: ServerOpts): BlitzServer {
             if (!a || !run) return send(400, { error: 'bad_msg' });
             runs.set(a.uid as string, run);
             return send(200, { ok: true });
+          }
+          if (url.pathname === '/internal/premiere/balance' && o.bot?.prizeBalance) {
+            void o.bot.prizeBalance().then((amount) => send(200, { amount }), () => send(502, { error: 'no_balance' }));
+            return;
+          }
+          if (url.pathname === '/internal/premiere/send' && o.bot?.sendPrize) {
+            const id = (j as { id?: unknown } | null)?.id;
+            if (typeof id !== 'string' || !/^[0-9a-f]{48}$/.test(id)) return send(400, { error: 'bad_msg' });
+            void o.bot.sendPrize(id).then((sent) => send(200, { sent }), () => send(502, { error: 'unconfirmed' }));
+            return;
           }
           if (url.pathname === '/internal/premiere') {
             // участники розыгрыша для жеребьёвки (её ведёт сервер Массовки, apps/server/src/shop.ts › premiereAdmin)

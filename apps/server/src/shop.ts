@@ -6,7 +6,8 @@ import { DICTS, tp, EMOJI_PACK, emojiIssued, emojiWanted, isRewardId, openReward
 import { SKIN_BADGE_EMOJI } from '@kto/game-core';
 import { PREMIERE, PREMIERE_BADGE, PREMIERE_ENTRY, premierePhase } from '@kto/game-core';
 import type { MilestoneId, ShopItemId } from '@kto/game-core';
-import { DRAND, PRIZES, blitzEntrants, drandRound, drandTime, drawWinners, entrantsText, sha256 } from './premiere-draw';
+import { BlitzPrizes } from './blitz-prizes';
+import { DRAND, PRIZES, drawSender, drawVersion, blitzEntrants, drandRound, drandTime, drawWinners, entrantsText, sha256 } from './premiere-draw';
 import type { DrawRecord, Entrant } from './premiere-draw';
 import type { BadgeId, BadgeStats, EffectId, MySticker, StickerId, StickerMeta } from '@kto/game-core';
 import type { StickerJob } from './sticker-render';
@@ -1610,6 +1611,28 @@ export class Shop {
     return { status: 200, body: { ok: true, item: item.id, charge, name: u.name, known: !!known } };
   }
 
+  readonly blitzPrizes = new BlitzPrizes();
+
+  async drawRecord(): Promise<DrawRecord | null> {
+    if (!this.d.ledger.premiereDraw) throw new Error('no_store');
+    return this.d.ledger.premiereDraw(PREMIERE.draw);
+  }
+
+  async drawBalance(sender: 'blitz' | 'massovka'): Promise<number> {
+    if (sender === 'blitz') return this.blitzPrizes.balance();
+    const { amount } = await this.d.api<{ amount: number }>('getMyStarBalance', {});
+    if (!Number.isSafeInteger(amount)) throw new Error('no_balance');
+    return amount;
+  }
+
+  async drawName(id: number): Promise<string> {
+    const m = await this.d.api<{ user?: { first_name?: string; username?: string } }>('getChatMember', {
+      chat_id: this.d.channelId, user_id: id,
+    });
+    const name = m?.user?.first_name?.replace(/[\s\u202a-\u202e\u2066-\u2069]+/gu, ' ').slice(0, 48) ?? '';
+    return [name, m?.user?.username && '@' + m.user.username].filter(Boolean).join(' ');
+  }
+
   /**
    * Жеребьёвка «Новогодней премьеры» (изнутри машины: /internal/premiere, кнопка premiere-draw.yml; правила —
    * premiere-draw.ts). Шаги по порядку, каждый можно повторить:
@@ -1621,12 +1644,12 @@ export class Shop {
   async premiereAdmin(raw: unknown, now: number): Promise<ShopReply> {
     const l = this.d.ledger;
     if (!l.premiereDraw || !l.premiereDrawSave) return { status: 503, body: { error: 'no_store' } };
-    const b = raw as { action?: unknown; at?: unknown } | null;
+    const b = raw as { action?: unknown; at?: unknown; digest?: string; sender?: unknown; slot?: unknown; expected?: string } | null;
     const season = PREMIERE.draw;
     const rec = await l.premiereDraw(season);
-    const brief = (r: DrawRecord) => ({ count: r.list.length, tickets: r.list.reduce((a, e) => a + e.tickets, 0), digest: r.digest, round: r.round, roundAt: new Date(drandTime(r.round)).toISOString(), winners: r.winners ?? null, gifted: r.gifted ?? {}, pendingCount: Object.keys(r.pending ?? {}).length });
-    if (b?.action === 'freeze') {
-      if (premierePhase(now) !== 'after') return { status: 409, body: { error: 'season_on' } };
+    const brief = (r: DrawRecord) => ({ sender: drawSender(r), count: r.list.length, tickets: r.list.reduce((a, e) => a + e.tickets, 0), digest: r.digest, round: r.round, roundAt: new Date(drandTime(r.round)).toISOString(), winners: r.winners ?? null, gifted: r.gifted ?? {}, pendingCount: Object.keys(r.pending ?? {}).length });
+    if (b?.action === 'freeze' || b?.action === 'preview') {
+      if (b.action === 'freeze' && premierePhase(now) !== 'after') return { status: 409, body: { error: 'season_on' } };
       if (rec?.winners) return { status: 409, body: { error: 'already_drawn', ...brief(rec) } };
       if (!this.d.channelId?.trim()) return { status: 503, body: { error: 'no_channel' } };
       const at = typeof b.at === 'number' && b.at > now ? b.at : Date.parse(`${PREMIERE.draw}T18:00:00+03:00`);
@@ -1652,6 +1675,9 @@ export class Shop {
       }
       const text = entrantsText(list);
       const next: DrawRecord = { frozenAt: now, list, digest: sha256(text), round: drandRound(Math.max(at, now + 60_000)) };
+      if (b.action === 'preview') return { status: 200, body: brief(next) };
+      if (b.digest !== undefined && (b.digest !== next.digest || !list.length))
+        return { status: 409, body: { error: 'list_changed' } };
       if (rec) return rec.digest === next.digest
         ? { status: 200, body: brief(rec) }
         : { status: 409, body: { error: 'already_frozen', ...brief(rec) } };
@@ -1673,36 +1699,51 @@ export class Shop {
     }
     if (b?.action === 'gift') {
       if (!rec.winners) return { status: 409, body: { error: 'not_drawn' } };
+      const slot = b.slot;
+      if (slot !== undefined && (typeof slot !== 'number' || !Number.isInteger(slot) || slot < 0 || slot >= rec.winners.length))
+        return { status: 400, body: { error: 'bad_slot' } };
+      // Старый workflow без явного выбора платит только с Массовки.
+      const sender = b.sender === undefined ? 'massovka' : b.sender;
+      if (sender !== 'blitz' && sender !== 'massovka') return { status: 400, body: { error: 'bad_sender' } };
+      const locked = drawSender(rec);
+      if (locked && locked !== sender) return { status: 409, body: { error: 'sender_locked', ...brief(rec) } };
+      if (b.expected !== undefined && b.expected !== drawVersion(rec)) return { status: 409, body: { error: 'draw_changed' } };
+      if (Object.keys(rec.pending ?? {}).length) return { status: 409, body: { error: 'needs_reconciliation', ...brief(rec) } };
+      if (b.sender !== undefined) {
+        const cost = rec.winners.reduce((n, tg, k) => n + (!rec.gifted?.[tg] && (slot === undefined || k === slot) ? PRIZES[k].stars : 0), 0);
+        if (!cost) return { status: 200, body: brief(rec) };
+        const balance = await this.drawBalance(sender).catch(() => null);
+        if (balance === null || balance < cost) return { status: 409, body: { error: balance === null ? 'no_balance' : 'low_balance' } };
+      }
       let current = rec;
       const failed: { tg: number; error: string }[] = [];
       const conflict = { status: 409, body: { error: 'draw_changed' } };
       for (const [k, tg] of rec.winners.entries()) {
+        if (slot !== undefined && k !== slot) continue;
         if (current.gifted?.[tg]) continue;
-        if (current.pending?.[tg]) {
-          failed.push({ tg, error: 'needs_reconciliation' });
-          continue;
-        }
         const prize = PRIZES[k];
         const u = await this.user({ id: tg, language_code: 'ru' });
         const t = DICTS[u.lang].premiere;
         // До обращения к Telegram сохраняем намерение. При потере ответа или падении
         // между отправкой и записью подтверждения повтор разрешается только после сверки.
-        const claim = { ...current, pending: { ...current.pending, [tg]: { at: now, slot: k, stars: prize.stars } } };
+        const claim: DrawRecord = { ...current, sender, pending: { ...current.pending, [tg]: { at: now, slot: k, stars: prize.stars } } };
         if (!await l.premiereDrawSave(season, claim, current)) return conflict;
         current = claim;
         try {
-          const sent = await this.d.api('giftPremiumSubscription', { user_id: tg, month_count: prize.months, star_count: prize.stars, text: t.giftText });
+          const sent = sender === 'blitz'
+            ? await this.blitzPrizes.send({ tg, ...prize, text: t.giftText, message: fmt(t.botWin, { m: prize.months }) })
+            : await this.d.api('giftPremiumSubscription', { user_id: tg, month_count: prize.months, star_count: prize.stars, text: t.giftText });
           if (sent !== true) throw new Error('unconfirmed');
         } catch {
           failed.push({ tg, error: 'needs_reconciliation' });
-          continue;
+          break;
         }
         const pending = { ...current.pending };
         delete pending[tg];
         const done = { ...current, pending, gifted: { ...current.gifted, [tg]: now } };
         if (!await l.premiereDrawSave(season, done, current)) return conflict;
         current = done;
-        await this.d.api('sendMessage', { chat_id: tg, text: fmt(t.botWin, { m: prize.months }) }).catch(() => undefined);
+        if (sender === 'massovka') await this.d.api('sendMessage', { chat_id: tg, text: fmt(t.botWin, { m: prize.months }) }).catch(() => undefined);
       }
       this.d.log(failed.length ? 'warn' : 'info', 'premiere_gift', { gifted: Object.keys(current.gifted ?? {}).length, failed: failed.length });
       return { status: failed.length ? 502 : 200, body: { ...brief(current), failed } };

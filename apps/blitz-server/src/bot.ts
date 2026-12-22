@@ -136,6 +136,32 @@ export class BlitzBot implements BotLike {
     return j.result as T;
   }
 
+  async prizeBalance(): Promise<number> {
+    const { amount } = await this.api<{ amount: number }>('getMyStarBalance');
+    if (!Number.isSafeInteger(amount)) throw new Error('no_balance');
+    return amount;
+  }
+
+  /** Ни адресат, ни стоимость не берутся из входящего запроса. Только один вызов Telegram. */
+  async sendPrize(id: string): Promise<boolean> {
+    if (!/^[0-9a-f]{48}$/.test(id)) return false;
+    const r = await this.f('http://127.0.0.1:8080/internal/premiere/claim', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }),
+      signal: AbortSignal.timeout(5000), redirect: 'error',
+    });
+    if (!r.ok) return false;
+    const p = await r.json() as { tg: number; months: number; stars: number; text: string; message: string };
+    if (!Number.isSafeInteger(p.tg) || p.tg <= 0 ||
+        !((p.months === 12 && p.stars === 2500) || (p.months === 6 && p.stars === 1500))) return false;
+    const sent = await this.api('giftPremiumSubscription', {
+      user_id: p.tg, month_count: p.months, star_count: p.stars, text: p.text,
+    });
+    if (sent !== true) return false;
+    // Доставка отдельного поздравления не влияет на результат оплаты.
+    void this.api('sendMessage', { chat_id: p.tg, text: p.message }).catch(() => undefined);
+    return true;
+  }
+
   verify(header: unknown): boolean {
     const h = Buffer.from(typeof header === 'string' ? header : '');
     const s = Buffer.from(this.hookSecret);

@@ -575,9 +575,16 @@ export class GameServer {
       return this.reply(res, 200, { subscribed });
     }
     // жеребьёвка «Новогодней премьеры» (руками, по SSH, кнопка premiere-draw): freeze → draw → gift
+    if (p === '/internal/premiere/claim' && req.method === 'POST') {
+      const data = await readJson(req, 256) as { id?: unknown } | null;
+      const prize = this.o.bot?.shop.blitzPrizes.take(data?.id);
+      return prize ? this.reply(res, 200, prize) : this.reply(res, 404, { error: 'expired' });
+    }
     if (p === '/internal/premiere' && req.method === 'POST') {
       if (!this.o.bot) return this.reply(res, 503, { error: 'no_bot' });
-      const r = await this.o.bot.shop.premiereAdmin(await readJson(req, 4096), this.now());
+      const input = await readJson(req, 4096) as { action?: string } | null;
+      const r = await this.o.bot.shop.premiereAdmin(input, this.now());
+      void this.o.bot.drawPanel.report(input?.action ?? '', r);
       return this.reply(res, r.status, r.body);
     }
     // группы ошибок от сервера бота (Нидерланды, без своей базы) — по туннелю

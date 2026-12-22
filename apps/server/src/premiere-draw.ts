@@ -31,14 +31,7 @@ export async function blitzEntrants(
   o: { fetch?: typeof fetch; active?: string; ports?: [number, number] } = {},
 ): Promise<Entrant[]> {
   const f = o.fetch ?? fetch;
-  const [blue, green] = o.ports ?? [8291, 8292];
-  let color = '';
-  try {
-    color = readFileSync(o.active ?? '/etc/blitz/active', 'utf8').trim();
-  } catch {
-    /* нет файла — пробуем оба */
-  }
-  for (const port of color === 'green' ? [green, blue] : [blue, green]) {
+  for (const port of blitzPorts(o)) {
     try {
       const r = await f(`http://127.0.0.1:${port}/internal/premiere`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(15_000) });
       if (!r.ok) continue;
@@ -55,6 +48,17 @@ export async function blitzEntrants(
     }
   }
   throw new Error('blitz_unreachable');
+}
+
+export function blitzPorts(o: { active?: string; ports?: [number, number] } = {}): [number, number] {
+  const [blue, green] = o.ports ?? [8291, 8292];
+  let color = '';
+  try {
+    color = readFileSync(o.active ?? '/etc/blitz/active', 'utf8').trim();
+  } catch {
+    /* нет файла — пробуем оба */
+  }
+  return color === 'green' ? [green, blue] : [blue, green];
 }
 
 /** Призы по порядку вытягивания (решение владельца 09.12.2026): первый — 12 месяцев, затем два по 6 (5500 ⭐: 2500 + 2×1500). */
@@ -112,6 +116,8 @@ export function drawWinners(list: readonly Entrant[], randomness: string, n = PR
 
 /** Состояние розыгрыша в базе (одна запись на сезон). */
 export interface DrawRecord {
+  /** Фиксируется вместе с первым резервом. До появления поля платила Массовка. */
+  sender?: 'blitz' | 'massovka';
   frozenAt: number;
   list: Entrant[];
   digest: string;
@@ -121,4 +127,13 @@ export interface DrawRecord {
   /** Кому Premium уже подарен (id → время): повторный запуск не дарит дважды. */
   gifted?: Record<string, number>;
   pending?: Record<string, { at: number; slot: number; stars: number }>;
+}
+
+export function drawSender(r: DrawRecord) {
+  return r.sender ?? (Object.keys(r.gifted ?? {}).length || Object.keys(r.pending ?? {}).length ? 'massovka' : undefined);
+}
+
+/** Подтверждение действует ровно для показанных победителей и оставшихся призов. */
+export function drawVersion(r: DrawRecord): string {
+  return sha256(JSON.stringify([r.digest, r.round, r.winners, r.sender, r.pending, r.gifted]));
 }
