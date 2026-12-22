@@ -120,7 +120,8 @@ export interface BlitzServer {
 }
 
 /** Подписку проверяет тот же бот Массовки, который проводит жеребьёвку. */
-async function channelMembership(id: number): Promise<boolean | null> {
+export type MembershipResult = boolean | null | 'organizer';
+async function channelMembership(id: number): Promise<MembershipResult> {
   const res = await fetch('http://127.0.0.1:8080/internal/tg/membership', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -128,12 +129,13 @@ async function channelMembership(id: number): Promise<boolean | null> {
     signal: AbortSignal.timeout(5000),
   });
   if (!res.ok) return null;
-  const { subscribed } = await res.json() as { subscribed?: unknown };
+  const { subscribed, organizer } = await res.json() as { subscribed?: unknown; organizer?: unknown };
+  if (organizer === true) return 'organizer';
   return typeof subscribed === 'boolean' ? subscribed : null;
 }
 
 export interface ServerOpts {
-  membership?: (id: number) => Promise<boolean | null>;
+  membership?: (id: number) => Promise<MembershipResult>;
   bank: Bank;
   store: Store;
   /** Ключ бота: им проверяем initData. */
@@ -432,7 +434,7 @@ export function makeServer(o: ServerOpts): BlitzServer {
       if (pmPhase(t) !== 'on') return send(200, { subscribed: null });
       if (!membershipRate.hit(user.id, t)) return send(429, { error: 'rate_limited' });
       return void (o.membership ?? channelMembership)(Number(user.id)).then(
-        (subscribed) => send(200, { subscribed }),
+        (subscribed) => send(200, subscribed === 'organizer' ? { subscribed: null, organizer: true } : { subscribed }),
         () => send(200, { subscribed: null }),
       );
     }

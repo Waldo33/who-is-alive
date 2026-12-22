@@ -571,8 +571,11 @@ export class GameServer {
     if (p === '/internal/tg/membership' && req.method === 'POST') {
       const id = (await readJson(req, 256) as { id?: unknown } | null)?.id;
       if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0) return this.reply(res, 400, { error: 'bad_user' });
-      const subscribed = this.o.bot ? await this.o.bot.shop.channelMembership(id) : null;
-      return this.reply(res, 200, { subscribed });
+      const shop = this.o.bot?.shop;
+      const owner = await shop?.drawOwner().catch(() => null);
+      if (!shop || !owner) return this.reply(res, 200, { subscribed: null });
+      if (id === owner) return this.reply(res, 200, { subscribed: null, organizer: true });
+      return this.reply(res, 200, { subscribed: await shop.channelMembership(id) });
     }
     // жеребьёвка «Новогодней премьеры» (руками, по SSH, кнопка premiere-draw): freeze → draw → gift
     if (p === '/internal/premiere/claim' && req.method === 'POST') {

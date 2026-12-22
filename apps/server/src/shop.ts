@@ -372,6 +372,8 @@ function jsonForm(o: Record<string, string>): FormData {
 export class TelegramRefusal extends Error {}
 
 export interface ShopDeps {
+  /** Единственный организатор — владелец панели /draw. */
+  drawOwner(): Promise<number>;
   /** Значки для статуса: id эмодзи в наборе бота (badges.ts › BadgeSet.ids; набор ещё не готов — пусто, и бот его доделает). */
   badgeEmoji?: () => Partial<Record<BadgeId, string>>;
   /** Пояс с телефона при входе (минуты `getTimezoneOffset`) — напоминания бота не пишут ночью (nudges.ts). */
@@ -1613,6 +1615,12 @@ export class Shop {
 
   readonly blitzPrizes = new BlitzPrizes();
 
+  async drawOwner(): Promise<number> {
+    const id = await this.d.drawOwner();
+    if (!Number.isSafeInteger(id) || id <= 0) throw new Error('owner_unavailable');
+    return id;
+  }
+
   async drawRecord(): Promise<DrawRecord | null> {
     if (!this.d.ledger.premiereDraw) throw new Error('no_store');
     return this.d.ledger.premiereDraw(PREMIERE.draw);
@@ -1648,6 +1656,14 @@ export class Shop {
     const season = PREMIERE.draw;
     const rec = await l.premiereDraw(season);
     const brief = (r: DrawRecord) => ({ sender: drawSender(r), count: r.list.length, tickets: r.list.reduce((a, e) => a + e.tickets, 0), digest: r.digest, round: r.round, roundAt: new Date(drandTime(r.round)).toISOString(), winners: r.winners ?? null, gifted: r.gifted ?? {}, pendingCount: Object.keys(r.pending ?? {}).length });
+    // Панель и Actions используют одно правило. Уже зафиксированный список не переписываем.
+    let owner: number | null = null;
+    if (b?.action === 'preview' || b?.action === 'freeze' || b?.action === 'draw' || b?.action === 'gift') {
+      owner = await this.drawOwner().catch(() => null);
+      if (owner === null) return { status: 503, body: { error: 'owner_unavailable' } };
+      if (rec && (rec.list.some(e => e.tg === owner) || rec.winners?.includes(owner)))
+        return { status: 409, body: { error: 'owner_in_draw' } };
+    }
     if (b?.action === 'freeze' || b?.action === 'preview') {
       if (b.action === 'freeze' && premierePhase(now) !== 'after') return { status: 409, body: { error: 'season_on' } };
       if (rec?.winners) return { status: 409, body: { error: 'already_drawn', ...brief(rec) } };
@@ -1663,6 +1679,7 @@ export class Shop {
       }
       const list: Entrant[] = [];
       for (const e of raw) {
+        if (e.tg === owner) continue;
         let subscribed = await this.channelMembership(e.tg);
         if (subscribed === null) {
           // Один повтор при сбое Telegram. Если ответ всё ещё неизвестен, список неполный:

@@ -8,7 +8,7 @@ const payment = (id = 'one') => ({
   from: { id: 1 }, successful_payment: { currency: 'XTR', total_amount: 1, invoice_payload: 'test:1', telegram_payment_charge_id: id },
 });
 function make(store: MemoryStore, api: (m: string) => unknown) {
-  return new Shop({ ledger: localLedger(store), log: silentLogger, username: async () => 'test',
+  return new Shop({ drawOwner: async () => 42, ledger: localLedger(store), log: silentLogger, username: async () => 'test',
     stickersDir: '', channel: '', api: async <T>(m: string) => api(m) as T });
 }
 describe('возврат Stars', () => {

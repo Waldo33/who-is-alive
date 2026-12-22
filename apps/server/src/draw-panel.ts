@@ -14,6 +14,8 @@ const msk = (t: number) => new Date(t).toLocaleString('ru-RU', {
   timeZone: 'Europe/Moscow', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
 }) + ' МСК';
 const errors: Record<string, string> = {
+  owner_unavailable: 'Не удалось определить организатора. Попробуй позже.',
+  owner_in_draw: 'Организатор в зафиксированном списке. Жеребьёвка и выдача остановлены.',
   no_channel: 'Проверь настройки канала.', no_blitz: 'Не удалось получить список из Блица.',
   subscription_unavailable: 'Не все подписки подтверждены. Проверь права бота и повтори проверку.',
   season_on: 'Сбор билетов ещё идёт.', list_changed: 'Список изменился. Проверь участников заново.',
@@ -30,7 +32,7 @@ export class DrawPanel {
   private expires = 0;
   private busy = false;
 
-  constructor(private shop: Shop, private owner: () => Promise<number>, private api: ShopDeps['api']) {}
+  constructor(private shop: Shop, private api: ShopDeps['api']) {}
 
   private async send(text: string, rows: Button[][] = [], protect = true) {
     const buttons = new Map<string, () => Promise<void>>();
@@ -40,7 +42,7 @@ export class DrawPanel {
       return { text, callback_data: key };
     }));
     const msg = await this.api<{ message_id: number }>('sendMessage', {
-      chat_id: await this.owner(), text, protect_content: protect, disable_web_page_preview: true,
+      chat_id: await this.shop.drawOwner(), text, protect_content: protect, disable_web_page_preview: true,
       ...(rows.length ? { reply_markup: { inline_keyboard: keyboard } } : {}),
     });
     if (rows.length) {
@@ -51,14 +53,14 @@ export class DrawPanel {
   }
 
   async open(id: number) {
-    if (id !== await this.owner()) return;
+    if (id !== await this.shop.drawOwner()) return;
     if (this.busy) return this.send('Предыдущий шаг ещё выполняется. Дождись отчёта.');
     await this.run(() => this.show());
   }
 
   async click(q: Callback) {
     const chat = q.message?.chat;
-    const allowed = chat?.type === 'private' && chat.id === q.from.id && chat.id === await this.owner();
+    const allowed = chat?.type === 'private' && chat.id === q.from.id && chat.id === await this.shop.drawOwner();
     const fn = allowed && !this.busy && q.message?.message_id === this.message && Date.now() < this.expires
       ? this.buttons.get(q.data ?? '') : undefined;
     const ack = (text: string) => this.api('answerCallbackQuery', { callback_query_id: q.id, text }).catch(() => undefined);
@@ -106,7 +108,7 @@ export class DrawPanel {
     if (r.status !== 200) return this.show(this.notice('preview', r));
     const { count, tickets, digest } = r.body as { count: number; tickets: number; digest: string };
     const rows: Button[][] = [];
-    const lines = ['Предпросмотр · список ещё не зафиксирован', `Участников — ${count} · билетов — ${tickets}`];
+    const lines = ['Предпросмотр · список ещё не зафиксирован', 'Твои билеты исключены из подсчёта.', `Участников — ${count} · билетов — ${tickets}`];
     if (count < PRIZES.length) lines.push('⚠️ Участников меньше, чем призов.');
     if (count && premierePhase(Date.now()) === 'after') {
       lines.push('При подтверждении ещё раз проверю подписки. После фиксации изменить список нельзя.');
@@ -173,7 +175,7 @@ export class DrawPanel {
         ` · ${balance} ⭐` + (balance < cost ? ` · не хватает ${cost - balance} ⭐` : '')));
     }
     if (!r) {
-      lines.push('', premierePhase(Date.now()) === 'after' ? 'Проверь список перед фиксацией.' :
+      lines.push('', 'Ты организатор и не участвуешь в розыгрыше.', premierePhase(Date.now()) === 'after' ? 'Проверь список перед фиксацией.' :
         `Сбор до ${msk(Date.parse(PREMIERE.draw + 'T00:00:00+03:00'))}. Проверка не фиксирует список.`);
       rows.push([['🎟 Проверить участников', () => this.preview()]]);
     } else {

@@ -348,6 +348,7 @@ export class Bot {
       owner: o.badgesOwner,
     });
     this.shop = new Shop({
+      drawOwner: () => this.postEmoji.ownerId(),
       api: (m, b) => this.api(m, b),
       username: async () => (await this.getMe()).username,
       ledger: o.shopLedger ?? localLedger(o.store, o.verifyGameToken),
@@ -361,7 +362,7 @@ export class Bot {
       badgeEmoji: () => this.badges.ids(),
       tz: (id, tz) => this.nudges.setTz(id, tz),
     });
-    this.drawPanel = new DrawPanel(this.shop, () => this.postEmoji.ownerId(), (m, b) => this.api(m, b));
+    this.drawPanel = new DrawPanel(this.shop, (m, b) => this.api(m, b));
     this.nudges = new Nudges({ api: (m, b) => this.api(m, b), store: o.store, site: o.site, log: o.log, lease: o.lease });
   }
 

@@ -80,6 +80,8 @@ describe('тексты Блиц-клуба', () => {
 describe('условия розыгрыша', () => {
   for (const { pm } of Object.values(DICTS)) {
     it(pm.title, () => {
+      expect(giveawayStatus(pm, 0, 'organizer')).toBe(pm.organizer);
+      expect(giveawayStatus(pm, 5, 'organizer')).toBe(pm.organizer);
       expect(giveawayStatus(pm, 1, true)).toBe(pm.remaining(1));
       expect(giveawayStatus(pm, 0, true)).toBe(pm.ready);
       expect(giveawayStatus(pm, 0, false)).toBe(pm.enough);

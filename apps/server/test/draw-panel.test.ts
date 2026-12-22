@@ -4,7 +4,7 @@ import { Bot } from '../src/bot';
 import { BlitzPrizes } from '../src/blitz-prizes';
 import { silentLogger } from '../src/log';
 import { MemoryStore } from '../src/store';
-import { drawVersion } from '../src/premiere-draw';
+import { drawVersion, entrantsText, sha256 } from '../src/premiere-draw';
 
 const record = {
   frozenAt: 1, round: 1, digest: 'abc', winners: [101, 102, 103],
@@ -129,10 +129,37 @@ describe('панель организатора', () => {
     expect(t.send).not.toHaveBeenCalled();
   });
 
+  it('без достоверного id владельца список не фиксируется даже из Actions', async () => {
+    const t = await setup(false);
+    const owner = vi.spyOn(t.bot.postEmoji, 'ownerId');
+    owner.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(0);
+    for (const action of ['preview', 'freeze']) {
+      const result = await t.bot.shop.premiereAdmin({ action }, Date.parse('2026-12-24T11:00Z'));
+      expect(result).toEqual({ status: 503, body: { error: 'owner_unavailable' } });
+    }
+    expect(await t.bot.shop.drawRecord()).toBeNull();
+  });
+
+  it('старый список с организатором не меняем, жребий и выплаты блокируем', async () => {
+    const t = await setup(false);
+    const frozen = { ...record, list: [...record.list, { tg: 42, tickets: 55 }], winners: undefined };
+    await t.store.premiereDrawSave(PREMIERE.draw, frozen, null);
+    expect(await t.bot.shop.premiereAdmin({ action: 'draw' }, Date.now())).toMatchObject({ status: 409, body: { error: 'owner_in_draw' } });
+    const drawn = { ...frozen, winners: [42, 101, 102] };
+    expect(await t.store.premiereDrawSave(PREMIERE.draw, drawn, frozen)).toBe(true);
+    for (const sender of [undefined, 'blitz', 'massovka']) {
+      expect(await t.bot.shop.premiereAdmin({ action: 'gift', sender }, Date.now())).toMatchObject({ status: 409, body: { error: 'owner_in_draw' } });
+    }
+    expect(await t.bot.shop.drawRecord()).toEqual(drawn);
+    expect(t.send).not.toHaveBeenCalled();
+    expect(t.payments).toEqual([]);
+  });
+
   it('предпросмотр до конца сезона, изменение списка, фиксация и жеребьёвка без оплаты', async () => {
     const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-22T12:00Z'));
     const t = await setup(false);
-    let list = record.list;
+    const entrants = [...record.list, { tg: 42, tickets: 500 }];
+    let list = entrants;
     vi.stubGlobal('fetch', async (url: string) => url.includes('drand.sh')
       ? Response.json({ round: Number(url.split('/').pop()), randomness: 'b'.repeat(64) }) : Response.json({ list }));
     await t.open();
@@ -145,17 +172,19 @@ describe('панель организатора', () => {
     list = list.slice(1);
     await t.click('фиксацию');
     expect(await t.bot.shop.drawRecord()).toBeNull();
-    list = record.list;
+    list = entrants;
     await t.click('Проверить');
     await t.click('фиксацию');
-    expect((await t.bot.shop.drawRecord())?.list).toHaveLength(3);
+    expect(await t.bot.shop.drawRecord()).toMatchObject({
+      list: record.list, digest: sha256(entrantsText(record.list)),
+    });
     await t.click('Текст для канала');
     expect(t.messages.at(-2)?.text).toContain('6756446');
     clock.mockReturnValue(Date.parse('2026-12-24T15:01Z'));
     await t.open();
     await t.click('Провести');
     await t.click('Подтвердить');
-    expect((await t.bot.shop.drawRecord())?.winners).toHaveLength(3);
+    expect((await t.bot.shop.drawRecord())?.winners?.slice().sort()).toEqual(record.winners);
     expect(t.payments).toEqual([]);
     expect(t.send).not.toHaveBeenCalled();
   });

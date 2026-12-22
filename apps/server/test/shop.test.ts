@@ -1571,7 +1571,7 @@ describe('гардероб', () => {
       let now = Date.UTC(2026, 10, 27, 23, 0);
       const held = new Set<string>();
       const make = (owner: boolean) => {
-        const shop = new Shop({ api: async () => true as never, username: async () => 'b', ledger: localLedger(new MemoryStore()), log: silentLogger, stickersDir: '', channel: '', now: () => now, lease: async (name) => (owner ? (held.add(name), true) : !held.has(name)) });
+        const shop = new Shop({ drawOwner: async () => 42, api: async () => true as never, username: async () => 'b', ledger: localLedger(new MemoryStore()), log: silentLogger, stickersDir: '', channel: '', now: () => now, lease: async (name) => (owner ? (held.add(name), true) : !held.has(name)) });
         const spy = vi.spyOn(shop, 'cleanPacks').mockResolvedValue(0);
         return { stop: shop.cleanDaily(), spy };
       };

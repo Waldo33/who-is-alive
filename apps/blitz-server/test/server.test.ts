@@ -5,7 +5,7 @@ import WebSocket from 'ws';
 import type { ServerMsg } from '@kto/blitz-core';
 import { signInitData } from '../src/auth';
 import { makeServer, memoryLimit, PER_IP } from '../src/server';
-import type { BlitzServer } from '../src/server';
+import type { BlitzServer, MembershipResult } from '../src/server';
 import { Store } from '../src/store';
 import { Replays } from '../src/replays';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -16,7 +16,7 @@ import { bank } from './helpers';
 const TOKEN = '123456:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
 let srv: BlitzServer | null = null;
 
-async function up(o: { membership?: (id: number) => Promise<boolean | null>; token?: string; devAuth?: boolean; now?: () => number } = {}) {
+async function up(o: { membership?: (id: number) => Promise<MembershipResult>; token?: string; devAuth?: boolean; now?: () => number } = {}) {
   const store = new Store(null);
   srv = makeServer({ bank: bank(), store, membership: o.membership, token: o.token ?? TOKEN, devAuth: o.devAuth, now: o.now });
   await new Promise<void>((r) => srv!.http.listen(0, '127.0.0.1', r));
@@ -660,14 +660,15 @@ it('подписка проверяется только для владельц
   const ids: number[] = [];
   const { port } = await up({ now: () => at, membership: async (id) => {
     ids.push(id);
-    return true;
+    return id === 999 ? 'organizer' : true;
   } });
   const check = (data: string) => fetch(`http://127.0.0.1:${port}/v1/membership?id=999`, {
     method: 'POST', headers: { 'x-init': data },
   });
   expect((await check('dev:999')).status).toBe(401);
   expect(await (await check(init(12, 'Аня', undefined, at))).json()).toEqual({ subscribed: true });
-  expect(ids).toEqual([12]);
+  expect(await (await check(init(999, 'Организатор', undefined, at))).json()).toEqual({ subscribed: null, organizer: true });
+  expect(ids).toEqual([12, 999]);
 });
 
 it('разминка отдельна от зачёта, а в активном забеге учебные позиции недоступны', async () => {

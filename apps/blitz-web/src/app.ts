@@ -1316,8 +1316,9 @@ export class App {
         headers: { 'x-init': this.net.init() },
         signal: AbortSignal.timeout(7000),
       });
-      const value: unknown = res.ok ? (await res.json()).subscribed : null;
-      if (request === this.membershipRequest) this.membership = typeof value === 'boolean' ? value : null;
+      const result = res.ok ? await res.json() as { organizer?: unknown; subscribed?: unknown } : null;
+      if (request === this.membershipRequest) this.membership = result?.organizer === true ? 'organizer'
+        : typeof result?.subscribed === 'boolean' ? result.subscribed : null;
     } catch {
       if (request === this.membershipRequest) this.membership = null;
     }

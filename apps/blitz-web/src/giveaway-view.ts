@@ -8,9 +8,10 @@ import type { Gfx } from './gfx';
 import type { Dict } from './locale';
 import type { UI } from './ui';
 
-export type Membership = boolean | null | 'checking';
+export type Membership = boolean | null | 'checking' | 'organizer';
 
 export function giveawayStatus(t: Dict['pm'], need: number, membership: Membership): string {
+  if (membership === 'organizer') return t.organizer;
   if (need) return t.remaining(need);
   if (membership === true) return t.ready;
   return membership === false ? t.enough : t.ticketsReady;
@@ -32,20 +33,21 @@ export function drawGiveaway(gx: Gfx, ui: UI, pm: PmView, t: Dict['pm'], ok: str
   const w = W - 2 * x;
   const half = (w - 8) / 2;
   const line = 13;
-  const active = pm.phase === 'on';
+  const organizer = actions.membership === 'organizer';
+  const active = pm.phase === 'on' && !organizer;
   const need = Math.max(0, pm.entry - pm.tickets);
   const { membership } = actions;
   const joined = membership === true;
   const hint = joined ? t.stay : membership === false ? t.subscribeHint : membership === 'checking' ? t.checking : t.unavailable;
   const status = giveawayStatus(t, need, membership);
   const rules = [t.double, t.streakBonus, t.friendBonus, t.odds];
-  const phaseText = pm.phase === 'before' ? t.before : t.after;
+  const phaseText = organizer ? status : pm.phase === 'before' ? t.before : t.after;
   const lines = (s: string, width = w) => wrap(s, width).length * line;
   const bodyHeight = bonuses
     ? rules.reduce((height, rule) => height + lines(rule, w - 16) + 10, 0)
     : active
       ? 232 + lines(hint) + lines(status)
-      : lines(phaseText) + (pm.phase === 'after' ? 22 : 0);
+      : lines(phaseText) + (organizer || pm.phase === 'after' ? 22 : 0);
   const headerHeight = bonuses ? 42 : 52 + lines(t.prize) + lines(t.dates);
   const height = headerHeight + bodyHeight + 54;
   const top = Math.floor((gx.h - height) / 2);
@@ -114,7 +116,7 @@ export function drawGiveaway(gx: Gfx, ui: UI, pm: PmView, t: Dict['pm'], ok: str
     para(g, status, x, y + 12, w, { lh: line, color: joined && !need ? PAL.green : PAL.mist });
   } else {
     y += para(g, phaseText, x, y, w, { lh: line });
-    if (pm.phase === 'after') text(g, t.tickets(pm.tickets), x, y + 4, { color: PAL.yellow, scale: 2 });
+    if (organizer || pm.phase === 'after') text(g, t.tickets(pm.tickets), x, y + 4, { color: PAL.yellow, scale: 2 });
   }
 
   const footer = top + height - 46;

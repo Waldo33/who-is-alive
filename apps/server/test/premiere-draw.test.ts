@@ -54,13 +54,14 @@ describe('жеребьёвка: шаги на сервере', () => {
     };
     const rand = 'c'.repeat(64);
     let round = 0;
-    const shop = new Shop({ api, username: async () => 'b', ledger: localLedger(store), log: silentLogger, stickersDir: '', channel: 'https://t.me/x', channelId: '-100', fetchJson: async () => ({ round, randomness: rand }), entrants: async (min) => blitz.filter((e) => e.tickets >= min) });
+    const shop = new Shop({ drawOwner: async () => 42, api, username: async () => 'b', ledger: localLedger(store), log: silentLogger, stickersDir: '', channel: 'https://t.me/x', channelId: '-100', fetchJson: async () => ({ round, randomness: rand }), entrants: async (min) => blitz.filter((e) => e.tickets >= min) });
     // билеты Блиц-клуба — список с его сервера
     const blitz = [
       { tg: 1, tickets: 9 },
       { tg: 2, tickets: 9 },
       { tg: 3, tickets: 5 },
       { tg: 4, tickets: 4 },
+      { tg: 42, tickets: 100 },
     ];
     // контрамарки Массовки в розыгрыш не идут (решение владельца 08.12.2026)
     await store.premiereUpdate(7, () => ({ state: { ...newPremiere(), tickets: 50 }, log: [] }));
@@ -69,6 +70,7 @@ describe('жеребьёвка: шаги на сервере', () => {
     expect((await shop.premiereAdmin({ action: 'freeze' }, during)).status).toBe(409);
     const after = Date.parse('2026-12-24T10:00:00+03:00');
     const f = await shop.premiereAdmin({ action: 'freeze' }, after);
+    expect(calls.filter(c => c.m === 'getChatMember').map(c => c.b.user_id)).toEqual([1, 2, 3]);
     expect(f.body).toMatchObject({ count: 2, tickets: 14, digest: sha256('1 9\n3 5') });
     round = (f.body as { round: number }).round;
     expect((await shop.premiereAdmin({ action: 'draw' }, after)).status).toBe(409);
@@ -100,7 +102,7 @@ describe('жеребьёвка: проверка подписки перед fre
       return check(Number((body as Record<string, unknown>).user_id)) as T;
     };
     const shop = new Shop({
-      api, username: async () => 'b', ledger: localLedger(store), log: silentLogger,
+      drawOwner: async () => 42, api, username: async () => 'b', ledger: localLedger(store), log: silentLogger,
       stickersDir: '', channel: 'https://t.me/x', channelId, entrants,
     });
     return { store, save, entrants, check, freeze: () => shop.premiereAdmin({ action: 'freeze' }, after) };
