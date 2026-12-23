@@ -121,12 +121,12 @@ export interface BlitzServer {
 
 /** Подписку проверяет тот же бот Массовки, который проводит жеребьёвку. */
 export type MembershipResult = boolean | null | 'organizer';
-async function channelMembership(id: number): Promise<MembershipResult> {
-  const res = await fetch('http://127.0.0.1:8080/internal/tg/membership', {
+export async function channelMembership(id: number, transport: typeof fetch = fetch): Promise<MembershipResult> {
+  const res = await transport('http://127.0.0.1:8080/internal/tg/membership', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ id }),
-    signal: AbortSignal.timeout(5000),
+    signal: AbortSignal.timeout(5000), redirect: 'error',
   });
   if (!res.ok) return null;
   const { subscribed, organizer } = await res.json() as { subscribed?: unknown; organizer?: unknown };
@@ -476,8 +476,13 @@ export function makeServer(o: ServerOpts): BlitzServer {
       const bot = o.bot;
       void body(req).then(
         (u) => {
-          send(200, { ok: true });
-          void bot.onUpdate(u);
+          // Подтверждаем чек только после записи. Telegram повторит доставку при сбое SQLite.
+          if ((u as { message?: { successful_payment?: unknown } } | null)?.message?.successful_payment) {
+            void bot.onUpdate(u).then(() => send(200, { ok: true }), () => send(503, { error: 'receipt' }));
+          } else {
+            send(200, { ok: true });
+            void bot.onUpdate(u);
+          }
         },
         () => send(400, { error: 'bad_msg' }),
       );

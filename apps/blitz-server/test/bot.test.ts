@@ -71,6 +71,7 @@ describe('бот Блиц-клуба', () => {
     const hook = tg.calls.find((c) => c.method === 'setWebhook')!.body as Record<string, unknown>;
     expect(hook.url).toBe('https://blitz.example/tg/hook');
     expect(hook.secret_token).toBe(bot.hookSecret);
+    expect(hook.allowed_updates).toContain('pre_checkout_query');
     expect(bot.hookSecret).not.toContain(TOKEN.split(':')[1]);
     expect(bot.verify(bot.hookSecret)).toBe(true);
     expect(bot.verify('nope')).toBe(false);

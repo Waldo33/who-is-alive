@@ -5,7 +5,8 @@ import { BADGES, STICKER_ART, dayOf, packOrder, stickerDef, streakAtRisk } from 
 import { BOT_TEXT, fmtMs } from './bot-text';
 import type { BotLang } from './bot-text';
 import type { ReplayMeta } from './replays';
-import type { BotLike } from './server';
+import { channelMembership, type BotLike } from './server';
+import { GiftTest, TelegramRejection, type Checkout, type Receipt } from './gift-test';
 import type { PlayerRec, Store } from './store';
 
 /**
@@ -39,7 +40,8 @@ interface TgFrom {
   is_bot?: boolean;
 }
 interface TgUpdate {
-  message?: { message_id: number; chat: { id: number; type: string }; from?: TgFrom; text?: string };
+  message?: { message_id: number; chat: { id: number; type: string }; from?: TgFrom; text?: string; successful_payment?: Receipt };
+  pre_checkout_query?: Checkout;
   inline_query?: { id: string; query: string; from: TgFrom };
 }
 
@@ -93,6 +95,7 @@ export class BlitzBot implements BotLike {
   emoji: Record<string, string> = {};
   private readonly f: typeof fetch;
   private readonly now: () => number;
+  private readonly testGift: GiftTest;
   private readonly sent = new Map<number, number[]>();
   /** Очередь выдачи стикеров (по одному игроку за раз — у Telegram жёсткие лимиты). */
   private readonly queue = new Map<string, Promise<void>>();
@@ -104,6 +107,8 @@ export class BlitzBot implements BotLike {
   constructor(private readonly o: BotOptions) {
     this.f = o.fetch ?? fetch;
     this.now = o.now ?? Date.now;
+    this.testGift = new GiftTest(o.store, this.api.bind(this),
+      async id => (await channelMembership(id, this.f)) === 'organizer', this.now);
     this.hookSecret = createHash('sha256').update('blitz-hook:' + o.token).digest('hex').slice(0, 48);
   }
 
@@ -118,19 +123,22 @@ export class BlitzBot implements BotLike {
     if (!/blocked|deactivated|user not found|chat not found/i.test(msg)) this.o.onError?.(e, `бот › ${what}`);
   }
 
-  async api<T = unknown>(method: string, body: Record<string, unknown> | FormData = {}): Promise<T> {
+  async api<T = unknown>(method: string, body: Record<string, unknown> | FormData = {}, timeout = 20_000): Promise<T> {
     this.stats.api_calls++;
     const form = body instanceof FormData;
     const r = await this.f(`https://api.telegram.org/bot${this.o.token}/${method}`, {
       method: 'POST',
       headers: form ? undefined : { 'Content-Type': 'application/json' },
       body: form ? body : JSON.stringify(body),
-      signal: AbortSignal.timeout(20_000),
+      signal: AbortSignal.timeout(timeout),
     });
-    const j = (await r.json().catch(() => null)) as { ok?: boolean; result?: T; description?: string } | null;
+    const j = (await r.json().catch(() => null)) as { ok?: boolean; result?: T; description?: string; error_code?: number } | null;
     // в ошибке — только метод и ответ Telegram, адрес с ключом наружу не уходит
     if (!j?.ok) {
       this.stats.api_errors++;
+      if (method === 'sendGift' && j?.ok === false && j.error_code === r.status && [400, 403].includes(r.status)) {
+        throw new TelegramRejection('sendGift rejected');
+      }
       throw new Error(`${method}: ${j?.description ?? r.status}`);
     }
     return j.result as T;
@@ -201,7 +209,7 @@ export class BlitzBot implements BotLike {
   async setup(): Promise<void> {
     const me = await this.api<{ username: string }>('getMe');
     this.username = me.username;
-    await this.api('setWebhook', { url: `${this.o.site}/tg/hook`, secret_token: this.hookSecret, allowed_updates: ['message', 'inline_query'] });
+    await this.api('setWebhook', { url: `${this.o.site}/tg/hook`, secret_token: this.hookSecret, allowed_updates: ['message', 'inline_query', 'pre_checkout_query'] });
     const soft = async (what: string, fn: () => Promise<unknown>) => {
       try {
         await fn();
@@ -268,8 +276,17 @@ export class BlitzBot implements BotLike {
 
   async onUpdate(raw: unknown): Promise<void> {
     this.stats.updates++;
+    const u = raw as TgUpdate;
+    const receipt = u?.message?.successful_payment;
+    if (receipt) {
+      const m = u.message!;
+      if (m.chat.type === 'private' && m.from && m.chat.id === m.from.id && !m.from.is_bot) {
+        await this.testGift.paid(m.from.id, receipt);
+      }
+      return;
+    }
     try {
-      const u = raw as TgUpdate;
+      if (u?.pre_checkout_query) return await this.testGift.checkout(u.pre_checkout_query);
       if (u?.inline_query) return await this.onInline(u.inline_query);
       const msg = u?.message;
       const text = typeof msg?.text === 'string' ? msg.text : '';
@@ -283,6 +300,10 @@ export class BlitzBot implements BotLike {
       const priv = msg.chat.type === 'private';
       const btn = (label: string, start?: string): Button => (priv ? { text: label, web_app: { url: this.url(start) } } : { text: label, url: this.link(start) });
       const uid = String(msg.from.id);
+      if (cmd === 'testgift' || cmd === 'paysupport' || cmd === 'terms' || (cmd === 'start' && rest[0] === 'testgift')) {
+        if (priv && msg.chat.id === msg.from.id) await this.testGift.command(msg.from.id, cmd === 'paysupport' ? 'support' : cmd === 'terms' ? 'terms' : 'invoice');
+        return;
+      }
       if (priv) {
         // бот может писать этому игроку: напоминания и стикеры
         const rec = this.o.store.player(uid);

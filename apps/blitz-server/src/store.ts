@@ -179,6 +179,19 @@ export class Store {
     for (const c of Object.values(data.challenges)) challenges.run(c.code, c.at, JSON.stringify(c));
   }
 
+  /** Единственный заказ /testgift. Сравнение и замена одной командой SQLite для обоих цветов. */
+  giftTest(): string | null {
+    const row = this.db.prepare("select v from meta where k='gift_test'").get();
+    return row ? String(row.v) : null;
+  }
+
+  saveGiftTest(previous: string | null, next: string): boolean {
+    const result = previous === null
+      ? this.db.prepare("insert or ignore into meta(k,v) values ('gift_test',?)").run(next)
+      : this.db.prepare("update meta set v=? where k='gift_test' and v=?").run(next, previous);
+    return result.changes === 1;
+  }
+
   private dataVersion(): number {
     return Number(this.db.prepare('pragma data_version').get()!.data_version);
   }
