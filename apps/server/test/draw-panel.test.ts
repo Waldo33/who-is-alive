@@ -12,7 +12,7 @@ const record = {
 };
 type Message = { text: string; chat_id: number; protect_content: boolean; reply_markup?: { inline_keyboard: { text: string; callback_data: string }[][] } };
 
-async function setup(drawn = true) {
+async function setup(drawn = true, restricted = false) {
   const store = new MemoryStore();
   if (drawn) await store.premiereDrawSave(PREMIERE.draw, record, null);
   const messages: Message[] = [];
@@ -20,10 +20,12 @@ async function setup(drawn = true) {
   const fake = async (url: string, init: RequestInit) => {
     const m = url.split('/').pop();
     const data = JSON.parse(String(init.body));
+    if (m === 'sendMessage' && restricted && data.reply_markup?.inline_keyboard?.[0]?.[0]?.url?.startsWith('tg://user'))
+      return Response.json({ ok: false, description: 'Bad Request: BUTTON_USER_PRIVACY_RESTRICTED' }, { status: 400 });
     if (m === 'sendMessage' && data.chat_id === 42) messages.push(data);
     if (m === 'giftPremiumSubscription') payments.push(data.user_id);
     const result = m === 'sendMessage' ? { message_id: messages.length } : m === 'getMyStarBalance' ? { amount: 5500 }
-      : m === 'getChatMember' ? { status: 'member', user: { first_name: 'Игрок', username: 'test_user' } } : true;
+      : m === 'getChatMember' ? { status: 'member', user: { id: data.user_id, first_name: 'Игрок', username: restricted ? undefined : 'test_user' } } : true;
     return Response.json({ ok: true, result });
   };
   const bot = new Bot({ token: '1:T', apiBase: 'https://api.example', site: 'https://site.example', badgesOwner: 42, store,
@@ -66,6 +68,107 @@ describe('панель организатора', () => {
     await t.press(key);
     expect(t.send).not.toHaveBeenCalled();
     expect(t.payments).toEqual([]);
+  });
+
+  it('вручение вручную — только владелец, по одному месту, без платежей и с итогами после всех отметок', async () => {
+    const t = await setup();
+    t.balance.mockResolvedValue(0);
+    const buttons = () => t.last().reply_markup!.inline_keyboard.flat().map(b => b.text);
+    await t.open();
+    await t.click('Подарю сам');
+    await t.click('Отмена');
+    expect(await t.bot.shop.drawRecord()).toEqual(record);
+    await t.click('Подарю сам');
+    await t.press(t.button('Включить'), 13);
+    expect(await t.bot.shop.drawRecord()).toEqual(record);
+    await t.click('Включить');
+    expect(await t.bot.shop.drawRecord()).toMatchObject({ sender: 'manual' });
+    expect(t.last().text).toContain('вручено 0 из 3');
+    expect(buttons().join()).not.toMatch(/Отправитель|Итоги/);
+    const balance = vi.spyOn(t.bot.shop, 'drawBalance');
+    for (const [i, place] of [2, 1, 3].entries()) {
+      await t.click('Место ' + place);
+      expect(t.last().text).toContain('ID ' + record.winners[place - 1]);
+      expect(t.last().text).toContain(place === 1 ? '12 мес.' : '6 мес.');
+      expect(t.last().protect_content).toBe(true);
+      expect(t.last().reply_markup!.inline_keyboard[0][0]).toEqual({ text: 'Открыть профиль', url: 'https://t.me/test_user?profile' });
+      await t.click('Отметить');
+      await t.click('Назад');
+      await t.click('Отметить');
+      const key = t.button('Да, я вручил');
+      await t.press(key, 13);
+      expect(Object.keys((await t.bot.shop.drawRecord())!.gifted ?? {})).toHaveLength(i);
+      await Promise.all([t.press(key), t.press(key)]);
+      await new Promise(resolve => setImmediate(resolve));
+      await t.open();
+      expect(t.last().text).toContain(`вручено ${i + 1} из 3`);
+      expect(buttons().join()).not.toContain('Место ' + place);
+      expect(buttons().join().includes('Итоги')).toBe(i === 2);
+    }
+    await t.click('Итоги');
+    const post = t.messages.find(m => !m.protect_content)!;
+    expect(post.text).toContain('Все подписки');
+    expect(post.text).not.toMatch(/@test_user|ID |101/);
+    expect(balance).not.toHaveBeenCalled();
+    expect(t.payments).toEqual([]);
+    expect(t.send).not.toHaveBeenCalled();
+  });
+
+  it('если Telegram отклонил ссылку по ID, остаются карточка и подтверждение', async () => {
+    const t = await setup(true, true);
+    await t.open();
+    await t.click('Подарю сам');
+    await t.click('Включить');
+    await t.click('Место 1');
+    expect(t.last().text).toContain('ID 101');
+    expect(t.last().text).toContain('Если профиль недоступен');
+    expect(t.button('Отметить').data).toMatch(/^draw:/);
+    expect(JSON.stringify(t.last().reply_markup)).not.toContain('tg://');
+  });
+
+  it('ручной режим блокирует обоих ботов и старую выдачу из Actions, отвергает чужой ID и устаревшие отметки', async () => {
+    const t = await setup();
+    const shop = t.bot.shop;
+    const mark = { slot: 1, tg: 102 };
+    const before = drawVersion(record);
+    expect((await shop.manualDraw(before, mark)).status).toBe(409);
+    expect((await shop.manualDraw(before)).status).toBe(200);
+    for (const sender of [undefined, 'blitz', 'massovka']) {
+      expect(await shop.premiereAdmin({ action: 'gift', sender }, Date.now())).toMatchObject({ status: 409, body: { error: 'sender_locked' } });
+    }
+    const version = drawVersion((await shop.drawRecord())!);
+    expect((await shop.manualDraw(version, { ...mark, tg: 101 })).status).toBe(409);
+    expect((await shop.manualDraw(before, mark)).status).toBe(409);
+    const results = await Promise.all([shop.manualDraw(version, mark), shop.manualDraw(version, mark)]);
+    expect(results.map(x => x.status).sort()).toEqual([200, 409]);
+    expect((await shop.manualDraw(drawVersion((await shop.drawRecord())!), mark)).status).toBe(409);
+    expect(t.send).not.toHaveBeenCalled();
+    expect(t.payments).toEqual([]);
+  });
+
+  it('нельзя включить ручную выдачу до жеребьёвки, при спорном списке или после начала автоматической выдачи', async () => {
+    for (const fields of [
+      { winners: undefined }, { winners: [] }, { winners: [42] }, { gifted: { 101: 1 } },
+      { pending: { 101: { at: 1, slot: 0, stars: 2500 } } }, { sender: 'blitz' as const },
+    ]) {
+      const t = await setup(false);
+      const old = { ...record, ...fields };
+      await t.store.premiereDrawSave(PREMIERE.draw, old, null);
+      expect((await t.bot.shop.manualDraw(drawVersion(old))).status).toBe(409);
+      expect(await t.bot.shop.drawRecord()).toEqual(old);
+    }
+  });
+
+  it('ручной режим и начатая одновременно автоотправка не могут обе записать результат', async () => {
+    const t = await setup();
+    const shop = t.bot.shop;
+    const [manual, automatic] = await Promise.all([
+      shop.manualDraw(drawVersion(record)),
+      shop.premiereAdmin({ action: 'gift', sender: 'blitz', slot: 0, expected: drawVersion(record) }, Date.now()),
+    ]);
+    expect([manual.status, automatic.status].sort()).toEqual([200, 409]);
+    expect(t.send).toHaveBeenCalledTimes(manual.status === 200 ? 0 : 1);
+    expect((await shop.drawRecord())?.sender).toBe(manual.status === 200 ? 'manual' : 'blitz');
   });
 
   it('отмена, двойной клик, выдача по местам и остатка через Блиц, без переключения на Массовку', async () => {

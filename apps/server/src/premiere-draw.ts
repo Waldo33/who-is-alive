@@ -116,15 +116,15 @@ export function drawWinners(list: readonly Entrant[], randomness: string, n = PR
 
 /** Состояние розыгрыша в базе (одна запись на сезон). */
 export interface DrawRecord {
-  /** Фиксируется вместе с первым резервом. До появления поля платила Массовка. */
-  sender?: 'blitz' | 'massovka';
+  /** Фиксируется до ручного вручения или с первым резервом бота. Старые выдачи — Массовка. */
+  sender?: 'blitz' | 'massovka' | 'manual';
   frozenAt: number;
   list: Entrant[];
   digest: string;
   round: number;
   randomness?: string;
   winners?: number[];
-  /** Кому Premium уже подарен (id → время): повторный запуск не дарит дважды. */
+  /** ID → время подтверждения Telegram или личной отметки организатора при ручном вручении. */
   gifted?: Record<string, number>;
   pending?: Record<string, { at: number; slot: number; stars: number }>;
 }

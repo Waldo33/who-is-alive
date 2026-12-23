@@ -2,14 +2,14 @@ import { randomBytes } from 'node:crypto';
 import { PREMIERE, premierePhase } from '@kto/game-core';
 import { PRIZES, drandTime, drawSender, drawVersion } from './premiere-draw';
 import type { DrawRecord } from './premiere-draw';
-import type { Shop, ShopDeps, ShopReply } from './shop';
+import { TelegramRefusal, type Shop, type ShopDeps, type ShopReply } from './shop';
 
-type Sender = NonNullable<DrawRecord['sender']>;
+type Sender = Exclude<NonNullable<DrawRecord['sender']>, 'manual'>;
 type Action = { action: 'freeze'; digest: string } | { action: 'draw' }
   | { action: 'gift'; sender: Sender; slot?: number; expected: string };
-type Button = [string, () => Promise<void>];
+type Button = [string, (() => Promise<void>) | string];
 type Callback = { id: string; from: { id: number }; data?: string; message?: { message_id: number; chat: { id: number; type?: string } } };
-const label = { blitz: 'Блиц-клуб', massovka: 'Массовка' };
+const label = { blitz: 'Блиц-клуб', massovka: 'Массовка', manual: 'организатор' };
 const msk = (t: number) => new Date(t).toLocaleString('ru-RU', {
   timeZone: 'Europe/Moscow', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
 }) + ' МСК';
@@ -22,6 +22,7 @@ const errors: Record<string, string> = {
   too_early: 'Раунд ещё не вышел.', no_beacon: 'Нет ответа drand. Повтори жеребьёвку через минуту.',
   low_balance: 'Не хватает звёзд. Списание не началось.', no_balance: 'Баланс недоступен. Списания нет.',
   sender_locked: 'Отправитель уже выбран.', draw_changed: 'Данные изменились. Проверь статус.',
+  not_drawn: 'Сначала проведи жеребьёвку.',
   needs_reconciliation: 'Останови выдачу и сверь операции Telegram.',
 };
 
@@ -37,6 +38,7 @@ export class DrawPanel {
   private async send(text: string, rows: Button[][] = [], protect = true) {
     const buttons = new Map<string, () => Promise<void>>();
     const keyboard = rows.map(row => row.map(([text, fn]) => {
+      if (typeof fn === 'string') return { text, url: fn };
       const key = 'draw:' + randomBytes(12).toString('hex');
       buttons.set(key, fn);
       return { text, callback_data: key };
@@ -120,10 +122,45 @@ export class DrawPanel {
 
   private async winners(r: DrawRecord): Promise<string[]> {
     return Promise.all((r.winners ?? []).map(async (tg, i) => {
-      const name = await this.shop.drawName(tg).catch(() => '');
-      const status = r.gifted?.[tg] ? '✅ выдан' : r.pending?.[tg] ? '⚠️ сверить' : 'ожидает';
+      const name = await this.shop.drawProfile(tg).then(p => p.name).catch(() => '');
+      const status = r.gifted?.[tg] ? (r.sender === 'manual' ? '✅ вручён лично' : '✅ выдан') : r.pending?.[tg] ? '⚠️ сверить' : 'ожидает';
       return `${i + 1}. ${name || 'Игрок'} · ID ${tg}\n🎟 ${r.list.find(e => e.tg === tg)?.tickets} · ${PRIZES[i].months} мес. · ${status}`;
     }));
+  }
+
+  private async manual(r: DrawRecord, slot?: number) {
+    const mark = slot === undefined ? undefined : { slot, tg: r.winners![slot] };
+    const result = await this.shop.manualDraw(drawVersion(r), mark);
+    if (result.status !== 200) return this.show(this.notice('manual', result));
+    await this.show(mark ? `✅ Место ${mark.slot + 1} отмечено как вручённое.` : 'Ручная выдача включена. Боты не отправляют призы.');
+  }
+
+  private async manualCard(r: DrawRecord, slot: number) {
+    const current = await this.shop.drawRecord();
+    if (!current || drawVersion(current) !== drawVersion(r) || current.sender !== 'manual') {
+      return this.show(errors.draw_changed);
+    }
+    const tg = r.winners![slot];
+    const profile = await this.shop.drawProfile(tg).catch(() => null);
+    const title = `Место ${slot + 1} · Premium на ${PRIZES[slot].months} мес.\n${profile?.name || 'Игрок'} · ID ${tg}`;
+    const url = profile?.username ? `https://t.me/${profile.username}?profile` : `tg://user?id=${tg}`;
+    const rows: Button[][] = [
+      [['✅ Отметить вручённым', () => this.send(
+        title + '\n\nПроверил в Telegram, что подписка отправлена этому победителю? Бот только сохранит отметку.', [
+          [['Да, я вручил приз', () => this.manual(r, slot)]],
+          [['Назад', () => this.manualCard(r, slot)]],
+        ])]],
+      [['К победителям', () => this.show()]],
+    ];
+    const help = '\n\nСверь получателя и историю подарков. В профиле нажми «…» → «Отправить подарок» → Telegram Premium. После оплаты вернись сюда.';
+    const privacy = '\nЕсли профиль недоступен, свяжись с победителем и проверь его ID до оплаты.';
+    try {
+      await this.send(title + help + (profile?.username ? '' : privacy), [[['Открыть профиль', url]], ...rows]);
+    } catch (e) {
+      // Telegram может отклонить всю клавиатуру с tg://user из-за приватности победителя.
+      if (!(e instanceof TelegramRefusal) || !/BUTTON_USER|BUTTON_URL|USER_ID_INVALID|PRIVACY/i.test(e.message)) throw e;
+      await this.send(title + help + privacy, rows);
+    }
   }
 
   private async choose(r: DrawRecord, sender: Sender, slot?: number) {
@@ -158,8 +195,7 @@ export class DrawPanel {
   }
 
   private async show(notice?: string) {
-    const [r, blitz, mass] = await Promise.all([this.shop.drawRecord(),
-      this.shop.drawBalance('blitz').catch(() => null), this.shop.drawBalance('massovka').catch(() => null)]);
+    const r = await this.shop.drawRecord();
     const lines = ['♟ Блиц-клуб · розыгрыш Premium', notice, ''];
     const rows: Button[][] = [];
     const locked = r && drawSender(r);
@@ -167,12 +203,19 @@ export class DrawPanel {
       const tg = r?.winners?.[k];
       return n + (r?.winners && (!tg || r.gifted?.[tg] || r.pending?.[tg]) ? 0 : p.stars);
     }, 0);
-    if (locked) lines.push('Отправитель закреплён · ' + label[locked]);
-    if (cost) lines.push(`К выдаче · ${cost} ⭐`);
-    for (const [sender, balance] of [['blitz', blitz], ['massovka', mass]] as const) {
-      if (locked && locked !== sender) continue;
-      lines.push(label[sender] + (balance === null ? ' · баланс недоступен' :
-        ` · ${balance} ⭐` + (balance < cost ? ` · не хватает ${cost - balance} ⭐` : '')));
+    if (locked === 'manual') {
+      const winners = r!.winners ?? [];
+      lines.push(`Ручная выдача · вручено ${winners.filter(tg => r!.gifted?.[tg]).length} из ${winners.length}`);
+    } else {
+      if (locked) lines.push('Отправитель закреплён · ' + label[locked]);
+      if (cost) lines.push(`Через бота · ${cost} ⭐`);
+      const senders: Sender[] = locked ? [locked] : ['blitz', 'massovka'];
+      lines.push(...await Promise.all(senders.map(async sender => {
+        const balance = await this.shop.drawBalance(sender).catch(() => null);
+        return label[sender] + (balance === null ? ' · баланс недоступен' :
+          ` · ${balance} ⭐` + (balance < cost ? ` · не хватает ${cost - balance} ⭐` : ''));
+      })));
+      if (!locked && cost) lines.push('Для ручного вручения пополнять ботов не нужно.');
     }
     if (!r) {
       lines.push('', 'Ты организатор и не участвуешь в розыгрыше.', premierePhase(Date.now()) === 'after' ? 'Проверь список перед фиксацией.' :
@@ -192,8 +235,19 @@ export class DrawPanel {
         lines.push('', ...await this.winners(r));
         if (Object.keys(r.pending ?? {}).length) lines.push('⚠️ Выдача остановлена. Сверь операции Telegram. Не отправляй вручную.');
         else if (cost) {
-          for (const sender of ['blitz', 'massovka'] as const) {
-            if (!locked || locked === sender) rows.push([[`🎁 Отправитель · ${label[sender]}`, () => this.choose(r, sender)]]);
+          if (locked === 'manual') {
+            lines.push('', 'Выбери место. Отмечай приз только после отправки в Telegram.');
+            r.winners.forEach((tg, i) => {
+              if (!r.gifted?.[tg]) rows.push([[`Место ${i + 1} · ${PRIZES[i].months} мес.`, () => this.manualCard(r, i)]]);
+            });
+          } else {
+            if (!locked) rows.push([['🙋 Подарю сам', () => this.send(
+              'Включить ручную выдачу для всех призов?\n\nПодарки оплачиваешь сам в профиле победителя. После подтверждения отправка через обоих ботов будет заблокирована до конца розыгрыша.', [
+                [['Включить ручную выдачу', () => this.manual(r)]], [['Отмена', () => this.show()]],
+              ])]]);
+            for (const sender of ['blitz', 'massovka'] as const) {
+              if (!locked || locked === sender) rows.push([[`🎁 Отправитель · ${label[sender]}`, () => this.choose(r, sender)]]);
+            }
           }
         } else if (r.winners.length) rows.push([['📝 Итоги для канала', () => this.post(r, true)]]);
       }

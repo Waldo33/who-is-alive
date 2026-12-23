@@ -1633,12 +1633,42 @@ export class Shop {
     return amount;
   }
 
-  async drawName(id: number): Promise<string> {
-    const m = await this.d.api<{ user?: { first_name?: string; username?: string } }>('getChatMember', {
+  async drawProfile(id: number) {
+    const m = await this.d.api<{ user?: { id?: number; first_name?: string; username?: string } }>('getChatMember', {
       chat_id: this.d.channelId, user_id: id,
     });
-    const name = m?.user?.first_name?.replace(/[\s\u202a-\u202e\u2066-\u2069]+/gu, ' ').slice(0, 48) ?? '';
-    return [name, m?.user?.username && '@' + m.user.username].filter(Boolean).join(' ');
+    const u = m?.user;
+    if (u?.id !== undefined && u.id !== id) throw new Error('wrong_user');
+    const name = u?.first_name?.replace(/[\s\u202a-\u202e\u2066-\u2069]+/gu, ' ').replace(/@/g, '＠').slice(0, 48) ?? '';
+    const username = u?.username && /^[a-zA-Z0-9_]{1,32}$/.test(u.username) ? u.username : undefined;
+    return { name: [name, username && '@' + username].filter(Boolean).join(' '), username };
+  }
+
+  /** Только личная панель. Сначала закрепляем способ выдачи, затем отмечаем по одному месту.
+   * Обе операции конкурируют с автоматической выдачей за ту же версию записи. */
+  async manualDraw(expected: string, mark?: { slot: number; tg: number }): Promise<ShopReply> {
+    const owner = await this.drawOwner().catch(() => null);
+    if (!owner) return { status: 503, body: { error: 'owner_unavailable' } };
+    const r = await this.drawRecord();
+    if (!r?.winners?.length) return { status: 409, body: { error: 'not_drawn' } };
+    if (r.list.some(e => e.tg === owner) || r.winners.includes(owner))
+      return { status: 409, body: { error: 'owner_in_draw' } };
+    if (Object.keys(r.pending ?? {}).length) return { status: 409, body: { error: 'needs_reconciliation' } };
+    const conflict = { status: 409, body: { error: 'draw_changed' } };
+    if (drawVersion(r) !== expected) return conflict;
+    const locked = drawSender(r);
+    if (locked && locked !== 'manual') return { status: 409, body: { error: 'sender_locked' } };
+    const next: DrawRecord = { ...r, sender: 'manual' };
+    if (mark) {
+      const { slot, tg } = mark;
+      if (locked !== 'manual' || !Number.isInteger(slot) || !PRIZES[slot] ||
+          r.winners[slot] !== tg || !r.list.some(e => e.tg === tg) || r.gifted?.[tg]) return conflict;
+      next.gifted = { ...r.gifted, [tg]: Date.now() };
+    }
+    const l = this.d.ledger;
+    if (!l.premiereDrawSave) return { status: 503, body: { error: 'no_store' } };
+    if (!await l.premiereDrawSave(PREMIERE.draw, next, r)) return conflict;
+    return { status: 200, body: { ok: true } };
   }
 
   /**
