@@ -114,6 +114,29 @@ describe('панель организатора', () => {
     expect(t.send).not.toHaveBeenCalled();
   });
 
+  it('без username использует ID. После истечения кнопок можно вернуться к тому же месту без новой выдачи', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now());
+    const t = await setup();
+    vi.spyOn(t.bot.shop, 'drawProfile').mockResolvedValue({ name: 'Игрок', username: undefined });
+    await t.open();
+    await t.click('Подарю сам');
+    await t.click('Включить');
+    await t.click('Место 3');
+    expect(t.last().reply_markup!.inline_keyboard[0][0]).toMatchObject({ url: 'tg://user?id=103' });
+    expect(t.last().text).toContain('без повторной оплаты');
+    const old = t.button('Отметить');
+    clock.mockReturnValue(Date.now() + 301000);
+    await t.press(old);
+    expect((await t.bot.shop.drawRecord())?.gifted).toBeUndefined();
+    await t.open();
+    await t.click('Место 3');
+    await t.click('Отметить');
+    await t.click('Да, я вручил');
+    expect((await t.bot.shop.drawRecord())?.gifted).toEqual({ 103: Date.now() });
+    expect(t.payments).toEqual([]);
+    expect(t.send).not.toHaveBeenCalled();
+  });
+
   it('если Telegram отклонил ссылку по ID, остаются карточка и подтверждение', async () => {
     const t = await setup(true, true);
     await t.open();

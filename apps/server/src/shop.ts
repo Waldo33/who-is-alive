@@ -1638,7 +1638,7 @@ export class Shop {
       chat_id: this.d.channelId, user_id: id,
     });
     const u = m?.user;
-    if (u?.id !== undefined && u.id !== id) throw new Error('wrong_user');
+    if (u?.id !== id) throw new Error('wrong_user');
     const name = u?.first_name?.replace(/[\s\u202a-\u202e\u2066-\u2069]+/gu, ' ').replace(/@/g, '＠').slice(0, 48) ?? '';
     const username = u?.username && /^[a-zA-Z0-9_]{1,32}$/.test(u.username) ? u.username : undefined;
     return { name: [name, username && '@' + username].filter(Boolean).join(' '), username };

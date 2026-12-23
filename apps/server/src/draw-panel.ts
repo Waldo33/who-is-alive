@@ -152,13 +152,13 @@ export class DrawPanel {
         ])]],
       [['К победителям', () => this.show()]],
     ];
-    const help = '\n\nСверь получателя и историю подарков. В профиле нажми «…» → «Отправить подарок» → Telegram Premium. После оплаты вернись сюда.';
+    const help = '\n\nСверь получателя и историю подарков. В профиле нажми «…» → «Отправить подарок» → Telegram Premium. После оплаты вернись сюда. Если кнопки устарели, открой /draw и отметь тот же приз без повторной оплаты.';
     const privacy = '\nЕсли профиль недоступен, свяжись с победителем и проверь его ID до оплаты.';
     try {
       await this.send(title + help + (profile?.username ? '' : privacy), [[['Открыть профиль', url]], ...rows]);
     } catch (e) {
       // Telegram может отклонить всю клавиатуру с tg://user из-за приватности победителя.
-      if (!(e instanceof TelegramRefusal) || !/BUTTON_USER|BUTTON_URL|USER_ID_INVALID|PRIVACY/i.test(e.message)) throw e;
+      if (!(e instanceof TelegramRefusal) || !/BUTTON_USER|BUTTON_URL|USER_ID_INVALID|PRIVACY|user not found|PEER_ID_INVALID/i.test(e.message)) throw e;
       await this.send(title + help + privacy, rows);
     }
   }
