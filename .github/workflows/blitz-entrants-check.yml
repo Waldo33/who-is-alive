@@ -1,0 +1,37 @@
+# Сверка SQLite и предпросмотра без публикации списка, чисел и хеша.
+name: blitz-entrants-check
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/blitz-entrants-check.yml']
+permissions:
+  contents: read
+concurrency: blitz-entrants-check
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash infra/redacted.sh {0}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: python3 -m venv /tmp/py && /tmp/py/bin/pip install -q cryptography
+      - id: game
+        env:
+          TWC_TOKEN: ${{ secrets.TWC_TOKEN }}
+          SERVER_NAME: massovka-eu
+          FIND_ONLY: '1'
+        run: /tmp/py/bin/python infra/game/provision.py
+      - name: Сверка участников и билетов (только чтение)
+        env:
+          GAME: ${{ steps.game.outputs.ip }}
+        run: |
+          test -n "$GAME"
+          ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20 root@"$GAME" \
+            'sudo -n -u blitz python3 -I -' < tools/audit/blitz-entrants.py
