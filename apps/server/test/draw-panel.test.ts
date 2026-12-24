@@ -34,6 +34,10 @@ async function setup(drawn = true, restricted = false) {
   const send = vi.spyOn(bot.shop.blitzPrizes, 'send').mockResolvedValue(true);
   const hook = (body: object) => bot.handle('POST', '/hook', { 'x-telegram-bot-api-secret-token': bot.hookSecret }, body);
   const open = (id = 42, type = 'private') => hook({ message: { text: '/draw', from: { id }, chat: { id, type } } });
+  const participants = async (id = 42, type = 'private', chat = id) => {
+    await hook({ message: { text: '/participants', from: { id }, chat: { id: chat, type } } });
+    await new Promise(resolve => setImmediate(resolve));
+  };
   const last = () => messages.at(-1)!;
   const button = (text: string) => {
     const b = last().reply_markup!.inline_keyboard.flat().find(x => x.text.includes(text));
@@ -45,12 +49,84 @@ async function setup(drawn = true, restricted = false) {
     await press(button(text));
     await new Promise(resolve => setImmediate(resolve));
   };
-  return { bot, store, messages, payments, open, last, click, press, button, balance, send };
+  return { bot, store, messages, payments, open, participants, last, click, press, button, balance, send };
 }
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe('панель организатора', () => {
+  it('/participants доступна организатору в личке. Сначала игроки без подписки, отдельно от участников', async () => {
+    const t = await setup(false);
+    const raw = vi.fn(async () => Response.json({ list: [
+      { tg: 42, tickets: 100 }, { tg: 101, tickets: 7 }, { tg: 102, tickets: 5 }, { tg: 103, tickets: 4 },
+    ] }));
+    vi.stubGlobal('fetch', raw);
+    const check = vi.spyOn(t.bot.shop, 'channelMembership').mockImplementation(async id => id !== 102);
+    await t.participants(42, 'group');
+    await t.participants(99);
+    await t.participants(42, 'private', 77);
+    expect(raw).not.toHaveBeenCalled();
+    expect(t.messages).toHaveLength(0);
+    await t.participants();
+    expect(check.mock.calls).toEqual([[101], [102]]);
+    expect(t.last().text).toContain('Участников — 1 · билетов — 7');
+    expect(t.last().text).toContain('1. 🔔 Без подписки · 🎟 5\nID 102');
+    expect(t.last().text).toContain('2. ✅ Участвует · 🎟 7\nID 101');
+    expect(t.last().text).not.toMatch(/ID 42|ID 103/);
+    expect(t.last().reply_markup!.inline_keyboard[0][0]).toMatchObject({ url: 'https://t.me/test_user?profile' });
+    expect(t.messages.every(m => m.protect_content && m.chat_id === 42)).toBe(true);
+    expect(await t.bot.shop.drawRecord()).toBeNull();
+    const preview = await t.bot.shop.premiereAdmin({ action: 'preview' }, Date.now());
+    expect(preview.body).toMatchObject({ count: 1, tickets: 7 });
+    expect(preview.body).not.toHaveProperty('list');
+    expect(preview.body).not.toHaveProperty('unsubscribed');
+    check.mockResolvedValue(true);
+    await t.participants();
+    expect(t.last().text).toContain('Участников — 2 · билетов — 12');
+    expect(t.last().text).toContain('без подписки — 0');
+    expect(t.payments).toEqual([]);
+  });
+
+  it('после фиксации открывает сохранённый состав, даже если подписки изменились', async () => {
+    const t = await setup();
+    const check = vi.spyOn(t.bot.shop, 'channelMembership').mockResolvedValue(false);
+    vi.spyOn(t.bot.shop, 'drawProfile').mockRejectedValue(new Error('unavailable'));
+    await t.open();
+    await t.click('Список участников');
+    expect(check).not.toHaveBeenCalled();
+    expect(t.last().text).toContain('Зафиксированный список');
+    expect(t.last().text).toContain('ID 103');
+    expect(t.last().reply_markup!.inline_keyboard[0][0]).toMatchObject({ url: 'tg://user?id=101' });
+    expect(await t.bot.shop.drawRecord()).toEqual(record);
+  });
+
+  it('отказ Telegram для одной ссылки не скрывает остальные профили и не ломает навигацию', async () => {
+    const t = await setup(false, true);
+    const list = Array.from({ length: 7 }, (_, i) => ({ tg: 101 + i, tickets: 5 }));
+    vi.stubGlobal('fetch', async () => Response.json({ list }));
+    vi.spyOn(t.bot.shop, 'drawProfile').mockImplementation(async id =>
+      ({ name: 'Игрок', username: id === 101 ? undefined : 'player' + id }));
+    await t.participants();
+    expect(t.messages.some(m => m.text.includes('ID 101') && m.text.includes('не разрешил'))).toBe(true);
+    expect(t.last().reply_markup!.inline_keyboard[0][0]).toMatchObject({ url: 'https://t.me/player102?profile' });
+    expect(t.last().text).not.toContain('ID 107');
+    await t.click('Далее');
+    expect(t.last().text).toContain('ID 107');
+    await t.click('Назад');
+    expect(t.last().text).toContain('ID 101');
+    expect(t.messages.every(m => m.protect_content)).toBe(true);
+  });
+
+  it('при неизвестной подписке не выдаёт неполный список и не помечает игрока как отписавшегося', async () => {
+    const t = await setup(false);
+    vi.stubGlobal('fetch', async () => Response.json({ list: record.list }));
+    vi.spyOn(t.bot.shop, 'channelMembership').mockResolvedValue(null);
+    await t.participants();
+    await vi.waitFor(() => expect(t.last().text).toContain('Не все подписки подтверждены'), { timeout: 3000 });
+    expect(t.messages.map(m => m.text).join()).not.toMatch(/ID 101|Без подписки/);
+    expect(await t.bot.shop.drawRecord()).toBeNull();
+  });
+
   it('только личный чат владельца, чужие и просроченные нажатия не принимаются', async () => {
     const t = await setup();
     await t.open(42, 'group');

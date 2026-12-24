@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { PREMIERE, premierePhase } from '@kto/game-core';
 import { PRIZES, drandTime, drawSender, drawVersion } from './premiere-draw';
-import type { DrawRecord } from './premiere-draw';
+import type { DrawRecord, Entrant } from './premiere-draw';
 import { TelegramRefusal, type Shop, type ShopDeps, type ShopReply } from './shop';
 
 type Sender = Exclude<NonNullable<DrawRecord['sender']>, 'manual'>;
@@ -9,6 +9,9 @@ type Action = { action: 'freeze'; digest: string } | { action: 'draw' }
   | { action: 'gift'; sender: Sender; slot?: number; expected: string };
 type Button = [string, (() => Promise<void>) | string];
 type Callback = { id: string; from: { id: number }; data?: string; message?: { message_id: number; chat: { id: number; type?: string } } };
+const profileUrl = (tg: number, username?: string) => username ? `https://t.me/${username}?profile` : `tg://user?id=${tg}`;
+const profileRefused = (e: unknown) => e instanceof TelegramRefusal &&
+  /BUTTON_USER|BUTTON_URL|USER_ID_INVALID|PRIVACY|user not found|PEER_ID_INVALID/i.test(e.message);
 const label = { blitz: 'Блиц-клуб', massovka: 'Массовка', manual: 'организатор' };
 const msk = (t: number) => new Date(t).toLocaleString('ru-RU', {
   timeZone: 'Europe/Moscow', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
@@ -54,9 +57,14 @@ export class DrawPanel {
     }
   }
 
-  async open(id: number) {
+  async open(id: number, view: 'main' | 'participants' = 'main') {
     if (id !== await this.shop.drawOwner()) return;
     if (this.busy) return this.send('Предыдущий шаг ещё выполняется. Дождись отчёта.');
+    if (view === 'participants') {
+      // Не держим вебхук открытым во время проверки подписок.
+      void this.run(() => this.participants());
+      return;
+    }
     await this.run(() => this.show());
   }
 
@@ -120,6 +128,59 @@ export class DrawPanel {
     await this.send(lines.join('\n'), rows);
   }
 
+  private async participants() {
+    const owner = await this.shop.drawOwner();
+    const record = await this.shop.drawRecord();
+    if (record) {
+      if (record.list.some(e => e.tg === owner)) return this.send(errors.owner_in_draw);
+      return this.participantPage(record.list, null, 0);
+    }
+    await this.send('Проверяю билеты и подписки. Список останется открытым.');
+    const checked = await this.shop.checkedEntrants(owner);
+    if ('status' in checked) return this.send(this.notice('preview', checked));
+    return this.participantPage(checked.list, checked.unsubscribed, 0);
+  }
+
+  private async participantPage(list: Entrant[], missing: Entrant[] | null, start: number) {
+    const size = 6;
+    const lines = [
+      missing === null ? '🔒 Зафиксированный список' : '🎟 Предпросмотр · список ещё не зафиксирован',
+      `Участников — ${list.length} · билетов — ${list.reduce((sum, e) => sum + e.tickets, 0)}`,
+    ];
+    if (missing) lines.push(`Набрали 5+ билетов, но без подписки — ${missing.length}`);
+    const all = [...(missing ?? []), ...list];
+    const page = await Promise.all(all.slice(start, start + size).map(async ({ tg, tickets }, i) => {
+      const profile = await this.shop.drawProfile(tg).catch(() => null);
+      const n = start + i + 1;
+      const status = n <= (missing?.length ?? 0) ? '🔔 Без подписки' : '✅ Участвует';
+      const text = `${n}. ${status} · 🎟 ${tickets}\nID ${tg} · ${profile?.name || 'Игрок'}`;
+      const url = profileUrl(tg, profile?.username);
+      const button: Button = [`${n}. Открыть профиль · ${profile?.username ? '@' + profile.username : tg}`, url];
+      return { text, button, byId: !profile?.username };
+    }));
+    const nav: Button[] = [];
+    if (start > 0) nav.push(['← Назад', () => this.participantPage(list, missing, start - size)]);
+    if (start + size < all.length) nav.push(['Далее →', () => this.participantPage(list, missing, start + size)]);
+    const rows: Button[][] = nav.length ? [nav] : [];
+    rows.push([['К розыгрышу', () => this.show()]]);
+    const text = [lines.join('\n'), ...page.map(p => p.text)].join('\n\n');
+    try {
+      await this.send(text, [...page.map(p => [p.button]), ...rows]);
+    } catch (e) {
+      // Telegram может отклонить всю клавиатуру из-за одной ссылки по ID.
+      if (!profileRefused(e) || !page.some(p => p.byId)) throw e;
+      for (const p of page.filter(p => p.byId)) {
+        try {
+          await this.send(p.text, [[p.button]]);
+        } catch (err) {
+          if (!profileRefused(err)) throw err;
+          await this.send(p.text + '\nTelegram не разрешил ссылку на этот профиль.');
+        }
+      }
+      await this.send(text, [...page.filter(p => !p.byId).map(p => [p.button]), ...rows]);
+    }
+  }
+
   private async winners(r: DrawRecord): Promise<string[]> {
     return Promise.all((r.winners ?? []).map(async (tg, i) => {
       const name = await this.shop.drawProfile(tg).then(p => p.name).catch(() => '');
@@ -143,7 +204,7 @@ export class DrawPanel {
     const tg = r.winners![slot];
     const profile = await this.shop.drawProfile(tg).catch(() => null);
     const title = `Место ${slot + 1} · Premium на ${PRIZES[slot].months} мес.\n${profile?.name || 'Игрок'} · ID ${tg}`;
-    const url = profile?.username ? `https://t.me/${profile.username}?profile` : `tg://user?id=${tg}`;
+    const url = profileUrl(tg, profile?.username);
     const rows: Button[][] = [
       [['✅ Отметить вручённым', () => this.send(
         title + '\n\nПроверил в Telegram, что подписка отправлена этому победителю? Бот только сохранит отметку.', [
@@ -158,7 +219,7 @@ export class DrawPanel {
       await this.send(title + help + (profile?.username ? '' : privacy), [[['Открыть профиль', url]], ...rows]);
     } catch (e) {
       // Telegram может отклонить всю клавиатуру с tg://user из-за приватности победителя.
-      if (!(e instanceof TelegramRefusal) || !/BUTTON_USER|BUTTON_URL|USER_ID_INVALID|PRIVACY|user not found|PEER_ID_INVALID/i.test(e.message)) throw e;
+      if (!profileRefused(e)) throw e;
       await this.send(title + help + privacy, rows);
     }
   }
@@ -252,6 +313,7 @@ export class DrawPanel {
         } else if (r.winners.length) rows.push([['📝 Итоги для канала', () => this.post(r, true)]]);
       }
     }
+    rows.push([['👥 Список участников', () => this.participants()]]);
     rows.push([['🔄 Обновить', () => this.show()]]);
     await this.send(lines.filter(s => s !== undefined).join('\n'), rows);
   }

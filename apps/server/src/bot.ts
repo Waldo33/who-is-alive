@@ -595,9 +595,10 @@ export class Bot {
           else if (u?.callback_query?.data === 'nudge:off') await this.nudges.onCallback(u.callback_query);
           else if (u?.callback_query?.data?.startsWith('draw:')) await this.drawPanel.click(u.callback_query);
           else if (u?.callback_query) await this.shop.onCallback(u.callback_query);
-          else if (u?.message?.text === '/draw' || u?.message?.text === '/start draw') {
+          else if (u?.message?.text === '/draw' || u?.message?.text === '/start draw' || u?.message?.text === '/participants') {
             const m = u.message;
-            if (m.chat.type === 'private' && m.from && m.from.id === m.chat.id && !m.from.is_bot) await this.drawPanel.open(m.from.id);
+            if (m.chat.type === 'private' && m.from && m.from.id === m.chat.id && !m.from.is_bot)
+              await this.drawPanel.open(m.from.id, m.text === '/participants' ? 'participants' : 'main');
           }
           // бесплатный стикерпак по внешней ссылке t.me/<бот>?start=stickers (только в личке: пак — этого игрока)
           else if (u?.message?.text === '/start stickers' && u.message.chat.type === 'private' && u.message.from) await this.shop.claimInChat(u.message.from);

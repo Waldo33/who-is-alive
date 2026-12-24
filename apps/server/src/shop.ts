@@ -1671,6 +1671,35 @@ export class Shop {
     return { status: 200, body: { ok: true } };
   }
 
+  /** Общая проверка для личного списка, предпросмотра и фиксации. ID не попадают в ответ preview. */
+  async checkedEntrants(owner: number): Promise<{ list: Entrant[]; unsubscribed: Entrant[] } | ShopReply> {
+    if (!this.d.channelId?.trim()) return { status: 503, body: { error: 'no_channel' } };
+    // Premium — только за Блиц-клуб (решение владельца 08.12.2026): контрамарки Массовки в список не идут
+    let raw: Entrant[];
+    try {
+      raw = await (this.d.entrants ?? ((min: number) => blitzEntrants(min)))(PREMIERE_ENTRY);
+    } catch (e) {
+      this.d.log('warn', 'premiere_freeze', errFields(e));
+      return { status: 502, body: { error: 'no_blitz' } };
+    }
+    const list: Entrant[] = [];
+    const unsubscribed: Entrant[] = [];
+    for (const e of raw) {
+      if (e.tg === owner) continue;
+      let subscribed = await this.channelMembership(e.tg);
+      if (subscribed === null) {
+        // Один повтор при сбое Telegram. Если ответ всё ещё неизвестен, список неполный:
+        // оставляем предыдущий freeze нетронутым, новый хеш не публикуем.
+        await delay(1000);
+        subscribed = await this.channelMembership(e.tg);
+        if (subscribed === null) return { status: 502, body: { error: 'subscription_unavailable' } };
+      }
+      if (subscribed) list.push({ tg: e.tg, tickets: e.tickets });
+      else unsubscribed.push({ tg: e.tg, tickets: e.tickets });
+    }
+    return { list, unsubscribed };
+  }
+
   /**
    * Жеребьёвка «Новогодней премьеры» (изнутри машины: /internal/premiere, кнопка premiere-draw.yml; правила —
    * premiere-draw.ts). Шаги по порядку, каждый можно повторить:
@@ -1697,29 +1726,10 @@ export class Shop {
     if (b?.action === 'freeze' || b?.action === 'preview') {
       if (b.action === 'freeze' && premierePhase(now) !== 'after') return { status: 409, body: { error: 'season_on' } };
       if (rec?.winners) return { status: 409, body: { error: 'already_drawn', ...brief(rec) } };
-      if (!this.d.channelId?.trim()) return { status: 503, body: { error: 'no_channel' } };
       const at = typeof b.at === 'number' && b.at > now ? b.at : Date.parse(`${PREMIERE.draw}T18:00:00+03:00`);
-      // Premium — только за Блиц-клуб (решение владельца 08.12.2026): контрамарки Массовки в список не идут
-      let raw: Entrant[];
-      try {
-        raw = await (this.d.entrants ?? ((min: number) => blitzEntrants(min)))(PREMIERE_ENTRY);
-      } catch (e) {
-        this.d.log('warn', 'premiere_freeze', errFields(e));
-        return { status: 502, body: { error: 'no_blitz' } };
-      }
-      const list: Entrant[] = [];
-      for (const e of raw) {
-        if (e.tg === owner) continue;
-        let subscribed = await this.channelMembership(e.tg);
-        if (subscribed === null) {
-          // Один повтор при сбое Telegram. Если ответ всё ещё неизвестен, список неполный:
-          // оставляем предыдущий freeze нетронутым, новый хеш не публикуем.
-          await delay(1000);
-          subscribed = await this.channelMembership(e.tg);
-          if (subscribed === null) return { status: 502, body: { error: 'subscription_unavailable' } };
-        }
-        if (subscribed) list.push({ tg: e.tg, tickets: e.tickets });
-      }
+      const checked = await this.checkedEntrants(owner!);
+      if ('status' in checked) return checked;
+      const { list } = checked;
       const text = entrantsText(list);
       const next: DrawRecord = { frozenAt: now, list, digest: sha256(text), round: drandRound(Math.max(at, now + 60_000)) };
       if (b.action === 'preview') return { status: 200, body: brief(next) };
