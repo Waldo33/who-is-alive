@@ -336,12 +336,15 @@ fi
 # ───────────── проверка копии: раз в неделю восстановить в черновую базу и посчитать строки ─────────────
 # копия, которую нельзя восстановить, — не копия (docs/infra-plan.md › этап 4); итог — файл для сторожа
 if [ -f /etc/massovka-grafana/pgro.env ]; then
-  cat > /opt/massovka/bin/backup-check.sh <<'EOF'
+  sed "s/{{ game_site }}/$GS/g" > /opt/massovka/bin/backup-check.sh <<'EOF'
 #!/bin/sh
 # последняя копия базы игры → черновая база massovka_restore_check → сколько событий и игроков → удалить
 out=/var/lib/postgresql/backup-check.status
-f=$(ls -1t /var/backups/massovka-"$(cat /etc/massovka/game-site 2>/dev/null || echo msk)"/*.dump 2>/dev/null | head -1)
-if [ -z "$f" ]; then echo "fail нет копий" > "$out"; exit 1; fi
+# Как в ночном pg_dump, регион подставляется при установке: postgres не может читать /etc/massovka.
+dir=/var/backups/massovka-{{ game_site }}
+if [ ! -r "$dir" ] || [ ! -x "$dir" ]; then echo "fail недоступна папка $dir" > "$out"; exit 1; fi
+f=$(ls -1t "$dir"/*.dump 2>/dev/null | head -1)
+if [ -z "$f" ]; then echo "fail нет копий в $dir" > "$out"; exit 1; fi
 dropdb --if-exists massovka_restore_check 2>/dev/null
 if ! createdb massovka_restore_check || ! pg_restore --no-owner --no-privileges -d massovka_restore_check "$f" 2>/tmp/backup-check.err; then
   echo "fail не восстановилась: $(basename "$f") $(tail -1 /tmp/backup-check.err)" > "$out"
@@ -358,6 +361,7 @@ EOF
   unit massovka-backup-check.service >/dev/null <<'EOF'
 [Unit]
 Description=Массовка: проверка, что копия базы игры восстанавливается
+After=massovka-msk-backup.service
 [Service]
 Type=oneshot
 User=postgres
@@ -374,8 +378,16 @@ WantedBy=timers.target
 EOF
   systemctl enable massovka-backup-check.timer >/dev/null 2>&1
   systemctl restart massovka-backup-check.timer
-  # первая проверка — сразу
-  [ -s /var/lib/postgresql/backup-check.status ] || systemctl start --no-block massovka-backup-check.service
+  # После исправления пути перепроверить «нет копий» сразу, не ждать следующего понедельника.
+  status=/var/lib/postgresql/backup-check.status
+  if [ ! -s "$status" ] || grep -q '^fail нет копий' "$status"; then
+    # В публичном журнале выкладки — только результат, без содержимого базы и сообщений pg_restore.
+    if timeout 90s systemctl start massovka-backup-check.service && grep -q '^ok ' "$status"; then
+      say "Пробное восстановление копии игры ($GS) прошло успешно"
+    else
+      echo "::warning::Пробное восстановление копии игры ($GS) не подтверждено за 90 с"
+    fi
+  fi
 fi
 sleep 3
 say "наблюдение готово: $(systemctl is-active victoria-metrics victoria-logs grafana node_exporter systemd-journal-upload | tr '\n' ' ')"

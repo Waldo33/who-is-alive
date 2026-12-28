@@ -223,8 +223,8 @@
             mode: '0755'
 
         - name: backup-check.sh
-          ansible.builtin.copy:
-            src: backup-check.sh
+          ansible.builtin.template:
+            src: backup-check.sh.j2
             dest: /opt/massovka/bin/backup-check.sh
             mode: '0755'
 
